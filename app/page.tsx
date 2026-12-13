@@ -1923,6 +1923,245 @@ const SearchBox = React.memo(function SearchBox({ onSearch, placeholder, classNa
   );
 });
 
+// ============================================================
+// AI ASSISTANT (Google Gemini) — chat tab
+// ------------------------------------------------------------
+// The browser never sees the Gemini API key. This panel calls
+// /api/gemini (app/api/gemini/route.ts), which holds GEMINI_API_KEY
+// on the server. Shop data is only sent when the user ticks the box
+// (or taps a shop-data suggestion), and never includes customer
+// names or phone numbers.
+// ============================================================
+type AiMsg = { role: 'user' | 'model'; text: string };
+
+// Keeps the conversation when the user switches tabs (cleared on page refresh).
+let __aiChatCache: AiMsg[] = [];
+
+// Tiny markdown renderer: **bold** and "* " / "- " bullets (no extra dependency).
+function AiRichText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split('\n').map((line, i) => {
+        const bullet = /^\s*[*-]\s+/.test(line);
+        const clean = line.replace(/^\s*[*-]\s+/, '');
+        const parts = clean.split(/(\*\*[^*]+\*\*)/g).map((p, j) =>
+          p.length > 4 && p.startsWith('**') && p.endsWith('**')
+            ? <strong key={j}>{p.slice(2, -2)}</strong>
+            : <React.Fragment key={j}>{p}</React.Fragment>
+        );
+        return (
+          <div key={i} className={bullet ? 'pl-3' : ''} style={line.trim() ? undefined : { height: '0.5em' }}>
+            {bullet ? '• ' : ''}{parts}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
+  isDarkMode: boolean;
+  t: (en: string, bn: string) => string;
+  language: string;
+  getContext: () => string;
+}) {
+  const [messages, setMessages] = useState<AiMsg[]>(() => __aiChatCache);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [useData, setUseData] = useState(false);
+  const [error, setError] = useState("");
+  const endRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => { __aiChatCache = messages; }, [messages]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages, loading, error]);
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const send = async (raw: string, forceData = false) => {
+    const text = raw.trim().slice(0, 1500);
+    if (!text || loading) return;
+    const next: AiMsg[] = [...messages, { role: 'user', text }];
+    setMessages(next);
+    setInput("");
+    setError("");
+    setLoading(true);
+
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    const timer = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      const res = await fetch('/api/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: next.slice(-12),
+          context: (useData || forceData) ? getContext() : "",
+          lang: language,
+        }),
+        signal: ctrl.signal,
+      });
+      const data = await res.json().catch(() => ({} as any));
+      if (!res.ok || !data.reply) throw new Error(data.error || "");
+      setMessages(m => [...m, { role: 'model', text: String(data.reply) }]);
+    } catch (e: any) {
+      // Take the failed question back out of the chat and put it in the box so it can be re-sent.
+      setMessages(m => m.slice(0, -1));
+      setInput(text);
+      setError(
+        e?.name === 'AbortError'
+          ? t("The AI took too long. Please try again.", "AI উত্তর দিতে দেরি করছে। আবার চেষ্টা করুন।")
+          : (e?.message || t("Could not reach the AI. Check your internet and try again.", "AI-তে পৌঁছানো যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"))
+      );
+    } finally {
+      clearTimeout(timer);
+      setLoading(false);
+    }
+  };
+
+  const chips: { label: string; prompt: string; shopData: boolean }[] = [
+    {
+      label: t("📦 Low stock & expiry", "📦 কম স্টক ও মেয়াদ"),
+      prompt: t(
+        "Using my shop data, which medicines are out of stock, low, expired or expiring soon? Give a short reorder priority list.",
+        "আমার দোকানের ডেটা দেখে বলো কোন ওষুধ শেষ, কম আছে, মেয়াদোত্তীর্ণ বা শিগগির মেয়াদ শেষ হবে। অর্ডার দেওয়ার একটা ছোট অগ্রাধিকার তালিকা দাও।"
+      ),
+      shopData: true,
+    },
+    {
+      label: t("📊 Sales summary", "📊 বিক্রয়ের সারাংশ"),
+      prompt: t(
+        "Summarize today's sales and the last 7 days, the best-selling medicines, and the outstanding due.",
+        "আজকের ও গত ৭ দিনের বিক্রয়, সবচেয়ে বেশি বিক্রি হওয়া ওষুধ এবং মোট বাকির সারাংশ দাও।"
+      ),
+      shopData: true,
+    },
+    {
+      label: t("💊 Medicine info", "💊 ওষুধের তথ্য"),
+      prompt: t(
+        "What is Napa (Paracetamol) used for, and what precautions should a customer be told?",
+        "Napa (প্যারাসিটামল) কী কাজে লাগে এবং কাস্টমারকে কী কী সতর্কতা জানানো উচিত?"
+      ),
+      shopData: false,
+    },
+  ];
+
+  const subText = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+
+  return (
+    <div className="max-w-3xl mx-auto">
+      <div className={`flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[420px] rounded-2xl border ccard cc-indigo overflow-hidden ${isDarkMode ? 'bg-slate-800/60' : 'bg-white'}`}>
+
+        {/* Header */}
+        <div className={`flex items-center justify-between gap-2 px-4 py-3 border-b ${isDarkMode ? 'border-slate-700' : 'border-slate-200'}`}>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xl">🤖</span>
+            <div className="min-w-0">
+              <div className="font-black text-sm truncate">{t("AI Assistant", "এআই সহকারী")}</div>
+              <div className={`text-xs truncate ${subText}`}>Google Gemini</div>
+            </div>
+          </div>
+          {messages.length > 0 && (
+            <button
+              onClick={() => { abortRef.current?.abort(); setMessages([]); setError(""); setLoading(false); }}
+              className={`text-xs font-bold px-3 py-1.5 rounded-lg border transition ${isDarkMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+            >
+              {t("New chat", "নতুন চ্যাট")}
+            </button>
+          )}
+        </div>
+
+        {/* Messages */}
+        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {messages.length === 0 && (
+            <div className="py-6 px-2 text-center">
+              <div className="text-4xl mb-2">🤖</div>
+              <div className="font-black text-sm mb-1">{t("Ask me about medicines or your shop", "ওষুধ বা আপনার দোকান সম্পর্কে জিজ্ঞাসা করুন")}</div>
+              <div className={`text-xs mb-4 ${subText}`}>
+                {t("Shop questions need the shop-data box below to be ticked (the suggestions below tick it for you).", "দোকানের প্রশ্নের জন্য নিচের শপ-ডেটা বক্স টিক দিতে হবে (নিচের সাজেশনগুলো নিজে থেকেই টিক দেয়)।")}
+              </div>
+              <div className="flex flex-wrap justify-center gap-2">
+                {chips.map(c => (
+                  <button
+                    key={c.label}
+                    onClick={() => { if (c.shopData) setUseData(true); send(c.prompt, c.shopData); }}
+                    className={`text-sm font-bold px-3 py-2 rounded-lg border transition ${isDarkMode ? 'border-slate-600 text-slate-200 hover:bg-slate-700' : 'border-slate-200 text-slate-700 hover:bg-indigo-50'}`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {messages.map((m, i) => (
+            <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[88%] px-3 py-2 rounded-lg text-sm leading-relaxed break-words ${
+                m.role === 'user'
+                  ? 'bg-indigo-500 text-white whitespace-pre-wrap'
+                  : isDarkMode ? 'bg-slate-700 text-slate-100' : 'bg-slate-100 text-slate-800'
+              }`}>
+                {m.role === 'user' ? m.text : <AiRichText text={m.text} />}
+              </div>
+            </div>
+          ))}
+
+          {loading && (
+            <div className="flex justify-start">
+              <div className={`px-3 py-2 rounded-lg text-sm ${isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-100 text-slate-500'}`}>
+                {t("Thinking...", "ভাবছি...")}
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <div className={`px-3 py-2 rounded-lg text-sm font-bold border ${isDarkMode ? 'bg-red-900/40 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700'}`}>
+              ⚠️ {error}
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        {/* Input */}
+        <div className={`border-t p-3 ${isDarkMode ? 'border-slate-700' : 'border-slate-200'}`}>
+          <label className={`flex items-start gap-2 text-xs mb-2 cursor-pointer select-none ${subText}`}>
+            <input type="checkbox" checked={useData} onChange={e => setUseData(e.target.checked)} className="mt-0.5" />
+            <span>{t(
+              "Include shop stock & sales summary (sent to Google; no customer names or phones)",
+              "দোকানের স্টক ও বিক্রয়ের সারাংশ সহ পাঠান (Google-এ যাবে; কাস্টমারের নাম/ফোন যায় না)"
+            )}</span>
+          </label>
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={input}
+              maxLength={1500}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as any).isComposing) {
+                  e.preventDefault();
+                  send(input);
+                }
+              }}
+              placeholder={t("Type your question...", "আপনার প্রশ্ন লিখুন...")}
+              className={`flex-1 min-w-0 px-3 py-2 rounded-lg border text-sm ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200'}`}
+            />
+            <button
+              onClick={() => send(input)}
+              disabled={loading || !input.trim()}
+              className="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white font-black text-sm transition disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {t("Send", "পাঠান")}
+            </button>
+          </div>
+          <div className={`text-[11px] mt-2 ${subText}`}>
+            {t("AI can make mistakes. For medicine decisions, check with a doctor or pharmacist.", "AI ভুল করতে পারে। ওষুধ সংক্রান্ত সিদ্ধান্তে ডাক্তার বা ফার্মাসিস্টের পরামর্শ নিন।")}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Home() {
 
   // ============================================================
@@ -2164,6 +2403,7 @@ export default function Home() {
     expense_delete: true,
     expense_view_history: true,
     expense_view_profit: true,
+    ai_assistant: true,
   });
 
   const [adminVisibleModules, setAdminVisibleModules] = useState<{ [key: string]: boolean }>({
@@ -2189,6 +2429,7 @@ export default function Home() {
     monthly_report_due_collection: true, monthly_report_purchase: true, monthly_report_returns: true,
     expense_tracker: true, expense_add: true, expense_edit: true, expense_delete: true,
     expense_view_history: true, expense_view_profit: true,
+    ai_assistant: true,
   });
 
   // ============================================================
@@ -2274,7 +2515,7 @@ export default function Home() {
     "purchase_history","company_purchase_history","invoices",
     "due_list","monthly_due","due_collection","report","closing_report",
     "returns","settings","modules_menu","daily_report","monthly_report",
-    "reconciliation"
+    "reconciliation","ai_assistant"
   ];
   const getTabFromHash = () => {
     if (typeof window === 'undefined') return "pos";
@@ -7678,6 +7919,66 @@ export default function Home() {
   }
 
   // ============================================================
+  // AI ASSISTANT — builds a compact, anonymous shop summary that is
+  // sent to Gemini ONLY when the user asks for shop-aware answers.
+  // No customer names/phones. Sales/profit/due are included only if
+  // this user's role is allowed to see them in the app.
+  // ============================================================
+  const buildAiContext = (): string => {
+    const now = new Date();
+    const todayISO = toLocalISODate(now);
+    const thr = parseInt(lowStockThreshold) || 10;
+    const fmt = (n: number) => Math.round(n * 100) / 100;
+    const lines: string[] = [];
+    lines.push(`Shop: ${pharmacyName}. Today: ${todayISO}. Currency: ${currencySymbol}.`);
+    lines.push(`Medicines in inventory: ${medicines.length}.`);
+
+    const medLine = (m: any) => `- ${m.name} | stock ${m.stock} | expires ${m.expire || 'n/a'}${m.supplier ? ` | supplier ${m.supplier}` : ''}`;
+    const soonLimit = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
+    const isExpired = (m: any) => !!m.expire && new Date(m.expire) < now;
+    const expiresSoon = (m: any) => !!m.expire && new Date(m.expire) >= now && new Date(m.expire) <= soonLimit;
+
+    const outOfStock = medicines.filter(m => m.stock === 0);
+    const low = medicines.filter(m => m.stock > 0 && m.stock <= (m.lowStockAlert || thr)).sort((a, b) => a.stock - b.stock);
+    const expired = medicines.filter(m => m.stock > 0 && isExpired(m));
+    const soon = medicines.filter(m => m.stock > 0 && expiresSoon(m));
+
+    lines.push(`Out of stock: ${outOfStock.length}. Low stock: ${low.length}. Expired (still in stock): ${expired.length}. Expiring within 90 days: ${soon.length}.`);
+    if (outOfStock.length) lines.push(`Out of stock list (up to 30): ${outOfStock.slice(0, 30).map(m => m.name).join(', ')}`);
+    if (low.length) { lines.push('Low stock (lowest first, up to 25):'); low.slice(0, 25).forEach(m => lines.push(medLine(m))); }
+    if (expired.length) { lines.push('Expired but still in stock (up to 15):'); expired.slice(0, 15).forEach(m => lines.push(medLine(m))); }
+    if (soon.length) { lines.push('Expiring within 90 days (up to 15):'); soon.slice(0, 15).forEach(m => lines.push(medLine(m))); }
+
+    if (checkShouldRenderTabOption("daily_sale_view")) {
+      const weekAgo = toLocalISODate(new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000));
+      const inRange = (inv: any, from: string) => {
+        if (!inv?.timestamp) return false;
+        const d = toLocalISODate(new Date(inv.timestamp));
+        return d >= from && d <= todayISO;
+      };
+      const todays = invoices.filter(i => inRange(i, todayISO));
+      const week = invoices.filter(i => inRange(i, weekAgo));
+      const sum = (list: any[], key: string) => list.reduce((s: number, i: any) => s + (i[key] || 0), 0);
+      lines.push(`Sales today: ${fmt(sum(todays, 'finalBill'))} from ${todays.length} invoices. Sales last 7 days: ${fmt(sum(week, 'finalBill'))} from ${week.length} invoices.`);
+      if (checkShouldRenderTabOption("daily_profit_view")) {
+        lines.push(`Profit today: ${fmt(sum(todays, 'profit'))}. Profit last 7 days: ${fmt(sum(week, 'profit'))}.`);
+      }
+      const sold: Record<string, number> = {};
+      week.forEach((inv: any) => (inv.items || []).forEach((it: any) => {
+        sold[it.name] = (sold[it.name] || 0) + (parseInt(it.qty) || 0);
+      }));
+      const top = Object.entries(sold).sort((a, b) => b[1] - a[1]).slice(0, 8);
+      if (top.length) lines.push(`Best sellers last 7 days (qty): ${top.map(([n, q]) => `${n} ${q}`).join(', ')}`);
+    }
+
+    if (checkShouldRenderTabOption("due_list_view")) {
+      lines.push(`Outstanding customer due: ${fmt(dueList.reduce((s: number, d: any) => s + (d.totalDue || 0), 0))} across ${dueList.length} customers.`);
+    }
+
+    return lines.join('\n').slice(0, 7500);
+  };
+
+  // ============================================================
   // MAIN APP
   // ============================================================
   return (
@@ -7927,6 +8228,13 @@ export default function Home() {
                 <button style={S.item(activeTab==="analytics")} onClick={()=>{playSound('tab');navigateTab("analytics");}}>
                   <span style={{color: activeTab==="analytics" ? '#818cf8':'#475569', flexShrink:0}}>{Icon.dash}</span>
                   <span style={{flex:1}}>{t("Dashboard","ড্যাশবোর্ড")}</span>
+                </button>
+              )}
+
+              {checkShouldRenderTabOption("ai_assistant") && (
+                <button style={S.item(activeTab==="ai_assistant")} onClick={()=>{playSound('tab');navigateTab("ai_assistant");}}>
+                  <span style={{color: activeTab==="ai_assistant" ? '#818cf8':'#475569', flexShrink:0}}><span style={{fontSize:'15px',lineHeight:1}}>🤖</span></span>
+                  <span style={{flex:1}}>{t("AI Assistant","এআই সহকারী")}</span>
                 </button>
               )}
 
@@ -8216,6 +8524,11 @@ export default function Home() {
                 {checkShouldRenderTabOption("closing_report") && (
                   <button onClick={() => { playSound('tab'); navigateTab("closing_report"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "closing_report" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">📅</span><span>{t("Closing", "ক্লোজিং")}</span>
+                  </button>
+                )}
+                {checkShouldRenderTabOption("ai_assistant") && (
+                  <button onClick={() => { playSound('tab'); navigateTab("ai_assistant"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "ai_assistant" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                    <span className="text-xl">🤖</span><span>{t("AI", "এআই")}</span>
                   </button>
                 )}
                 {currentUserRole === "ADMIN" && (
@@ -9152,6 +9465,15 @@ export default function Home() {
             </div>
             );
           })()}
+
+          {/* =========================================================
+              AI ASSISTANT (Google Gemini)
+          ========================================================= */}
+          {activeTab === "ai_assistant" && checkShouldRenderTabOption("ai_assistant") && (
+            <div key="ai-tab" className="animate-tab-content">
+              <AiAssistantPanel isDarkMode={isDarkMode} t={t} language={language} getContext={buildAiContext} />
+            </div>
+          )}
 
           {/* =========================================================
               TAB 3: STOCK / INVENTORY
@@ -12180,6 +12502,7 @@ export default function Home() {
                 items: [
                   { key: "pos",              label: t("Sell / POS", "বিক্রয়") },
                   { key: "analytics",        label: t("Dashboard", "ড্যাশবোর্ড") },
+                  { key: "ai_assistant",     label: t("AI Assistant", "এআই সহকারী") },
                   { key: "inventory",        label: t("Stock / Inventory", "স্টক") },
                   { key: "procurement",      label: t("Stock In (Purchase)", "মাল কিনুন") },
                   { key: "purchase_history", label: t("Purchase History", "ক্রয় ইতিহাস") },
