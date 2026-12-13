@@ -3144,6 +3144,46 @@ export default function Home() {
   };
 
   // ============================================================
+  // AI ASSISTANT — daily token-usage meter (client-side, per device)
+  // ------------------------------------------------------------
+  // Gemini returns usageMetadata.totalTokenCount per call; /api/gemini
+  // forwards it back as `usage`. We keep a running total for "today"
+  // in localStorage (device-local, like theme/sound) purely so the
+  // meter in the panel has something real to show. It auto-resets the
+  // first time a new calendar day is seen.
+  //
+  // IMPORTANT: this hook must stay up here, BEFORE any conditional
+  // `return` later in this component (e.g. the Access-Locked screen).
+  // Hooks must run in the same order on every render — placing a hook
+  // after an early return breaks that order and crashes the whole app
+  // with React error #269 ("Rendered fewer hooks than expected").
+  // ============================================================
+  const todayKeyForUsage = () => toLocalISODate(new Date());
+  const [aiUsage, setAiUsage] = useState<{ used: number; limit: number; day: string }>(() => {
+    if (typeof window === 'undefined') return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: '' };
+    try {
+      const raw = localStorage.getItem('madina_v7_ai_token_usage');
+      const parsed = raw ? JSON.parse(raw) : null;
+      const today = toLocalISODate(new Date());
+      if (parsed && parsed.day === today) return { used: parsed.used || 0, limit: AI_DAILY_TOKEN_LIMIT, day: today };
+      return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: today };
+    } catch {
+      return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: toLocalISODate(new Date()) };
+    }
+  });
+
+  const recordAiUsage = useCallback((totalTokens: number) => {
+    setAiUsage(prev => {
+      const today = todayKeyForUsage();
+      const next = prev.day === today
+        ? { used: prev.used + (totalTokens || 0), limit: AI_DAILY_TOKEN_LIMIT, day: today }
+        : { used: (totalTokens || 0), limit: AI_DAILY_TOKEN_LIMIT, day: today };
+      try { localStorage.setItem('madina_v7_ai_token_usage', JSON.stringify(next)); } catch { /* ignore quota errors */ }
+      return next;
+    });
+  }, []);
+
+  // ============================================================
   // SYNC STATUS STATE
   // ============================================================
   // 'idle'    — not yet attempted
@@ -8331,40 +8371,6 @@ export default function Home() {
       return { ok: false, summary: `The fix failed: ${e?.message || 'unknown error'}. Nothing was changed.` };
     }
   };
-
-  // ============================================================
-  // AI ASSISTANT — daily token-usage meter (client-side, per device)
-  // ------------------------------------------------------------
-  // Gemini returns usageMetadata.totalTokenCount per call; /api/gemini
-  // forwards it back as `usage`. We keep a running total for "today"
-  // in localStorage (device-local, like theme/sound) purely so the
-  // meter in the panel has something real to show. It auto-resets the
-  // first time a new calendar day is seen.
-  // ============================================================
-  const todayKeyForUsage = () => toLocalISODate(new Date());
-  const [aiUsage, setAiUsage] = useState<{ used: number; limit: number; day: string }>(() => {
-    if (typeof window === 'undefined') return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: '' };
-    try {
-      const raw = localStorage.getItem('madina_v7_ai_token_usage');
-      const parsed = raw ? JSON.parse(raw) : null;
-      const today = toLocalISODate(new Date());
-      if (parsed && parsed.day === today) return { used: parsed.used || 0, limit: AI_DAILY_TOKEN_LIMIT, day: today };
-      return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: today };
-    } catch {
-      return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: toLocalISODate(new Date()) };
-    }
-  });
-
-  const recordAiUsage = useCallback((totalTokens: number) => {
-    setAiUsage(prev => {
-      const today = todayKeyForUsage();
-      const next = prev.day === today
-        ? { used: prev.used + (totalTokens || 0), limit: AI_DAILY_TOKEN_LIMIT, day: today }
-        : { used: (totalTokens || 0), limit: AI_DAILY_TOKEN_LIMIT, day: today };
-      try { localStorage.setItem('madina_v7_ai_token_usage', JSON.stringify(next)); } catch { /* ignore quota errors */ }
-      return next;
-    });
-  }, []);
 
   // ============================================================
   // MAIN APP
