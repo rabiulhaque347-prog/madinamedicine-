@@ -131,8 +131,8 @@ const DATA_ROOT = (() => {
 // the full auth flow runs exactly as before.
 const DEV_BYPASS_LOGIN = typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' ||
-   window.location.hostname === '127.0.0.1' ||
-   window.location.hostname === '0.0.0.0');
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname === '0.0.0.0');
 
 const fbUrl = (key: string) =>
   `${FIREBASE_CONFIG.databaseURL}/${DATA_ROOT}/${key}.json`;
@@ -778,7 +778,7 @@ const probeRevSupport = (): Promise<boolean> => {
 
 const fbListenAll = (onChange: (data: Record<string, string>) => void): (() => void) => {
   if (!isFirebaseConfigured() || typeof window === 'undefined' || typeof EventSource === 'undefined') {
-    return () => {};
+    return () => { };
   }
   let es: EventSource | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1036,7 +1036,7 @@ const createSound = (type: 'success' | 'click' | 'error' | 'add' | 'login' | 'no
     }
     // Note: we intentionally do NOT close the context here anymore —
     // it's shared/reused across all sounds (see getSharedAudioContext).
-  } catch {}
+  } catch { }
 };
 
 
@@ -1821,8 +1821,8 @@ const LiveDateText = React.memo(function LiveDateText() {
   return <>{val}</>;
 });
 
-const DAY_NAMES_EN = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
-const DAY_NAMES_BN = ['রবিবার','সোমবার','মঙ্গলবার','বুধবার','বৃহস্পতিবার','শুক্রবার','শনিবার'];
+const DAY_NAMES_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAY_NAMES_BN = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
 const LiveDayText = React.memo(function LiveDayText({ language }: { language: string }) {
   const compute = () => language === 'bn' ? DAY_NAMES_BN[new Date().getDay()] : DAY_NAMES_EN[new Date().getDay()];
   const [val, setVal] = useState(compute);
@@ -1853,7 +1853,7 @@ const ProductCard = React.memo(function ProductCard({ med, onAdd, isDarkMode, cu
     <button
       onClick={() => onAdd(med)}
       disabled={med.stock === 0 || isExpired}
-     
+
       className={`p-2.5 rounded-xl border ccard cc-teal text-left transition hover:shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:border-indigo-500/50' : 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm'}`}
     >
       <div className="font-black text-sm truncate mb-1">{med.name}</div>
@@ -1932,10 +1932,114 @@ const SearchBox = React.memo(function SearchBox({ onSearch, placeholder, classNa
 // (or taps a shop-data suggestion), and never includes customer
 // names or phone numbers.
 // ============================================================
-type AiMsg = { role: 'user' | 'model'; text: string };
+type AiSource = { title: string; uri: string };
 
-// Keeps the conversation when the user switches tabs (cleared on page refresh).
+type AiMsg =
+  | { role: 'user' | 'model'; text: string; sources?: AiSource[] }
+  | { role: 'action'; text: string; ok: boolean };
+
+type AiPendingAction = { name: string; args: any; label: string };
+
+type AiUsage = { used: number; limit: number; day: string };
+
+const AI_DAILY_TOKEN_LIMIT = 100000; // soft visual cap for the meter, not an API limit
+
+const AI_READ_ONLY_TOOLS = new Set(['get_shop_diagnostics', 'find_medicines']);
+
+// Gemini functionDeclarations the model may call. Keep this list in sync
+// with the `case` branches inside runAiTool() further down the file.
+const AI_TOOL_DECLARATIONS = [
+  {
+    name: 'get_shop_diagnostics',
+    description: "Read-only. Returns a live snapshot of the pharmacy's stock, expiry, sales and due data so you can diagnose a reported problem before fixing it.",
+    parameters: { type: 'OBJECT', properties: {} },
+  },
+  {
+    name: 'find_medicines',
+    description: 'Read-only. Searches the inventory by (partial) name and returns id, stock, expiry and price for matches, so you can resolve the exact medicine before adjusting it.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { query: { type: 'STRING', description: 'Medicine name or part of it' } },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'adjust_stock',
+    description: 'Corrects the stock quantity of one medicine and records the change in the stock-movement ledger and audit log. Use find_medicines first if unsure of the exact name.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        medicine: { type: 'STRING', description: 'Exact medicine name or its #id' },
+        new_stock: { type: 'NUMBER', description: 'The corrected stock quantity (whole units)' },
+        reason: { type: 'STRING', description: 'Short reason for the correction, shown in the audit log' },
+      },
+      required: ['medicine', 'new_stock'],
+    },
+  },
+  {
+    name: 'fix_expiry_date',
+    description: "Corrects a medicine's expiry date.",
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        medicine: { type: 'STRING', description: 'Exact medicine name or its #id' },
+        new_expiry: { type: 'STRING', description: 'New expiry date, format YYYY-MM-DD' },
+      },
+      required: ['medicine', 'new_expiry'],
+    },
+  },
+  {
+    name: 'update_shop_settings',
+    description: 'Updates one or more shop-wide settings: currency symbol, VAT percentage, low-stock alert threshold, and/or the receipt footer message. Omit any field you are not changing.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        currency_symbol: { type: 'STRING' },
+        vat_percentage: { type: 'NUMBER' },
+        low_stock_threshold: { type: 'NUMBER' },
+        receipt_footer: { type: 'STRING' },
+      },
+    },
+  },
+  {
+    name: 'add_audit_note',
+    description: 'Logs a short note to the audit trail — use this to record a diagnosis or a recommendation that was not an automatic fix.',
+    parameters: {
+      type: 'OBJECT',
+      properties: { note: { type: 'STRING' } },
+      required: ['note'],
+    },
+  },
+];
+
+// Human-readable one-line label for a pending tool call, shown on the confirm card.
+function describeAiTool(name: string, args: any, t: (en: string, bn: string) => string): string {
+  switch (name) {
+    case 'adjust_stock':
+      return t(`Set stock of "${args?.medicine}" to ${args?.new_stock}${args?.reason ? ` — ${args.reason}` : ''}`,
+        `"${args?.medicine}"-এর স্টক ${args?.new_stock}-এ পরিবর্তন করবে${args?.reason ? ` — ${args.reason}` : ''}`);
+    case 'fix_expiry_date':
+      return t(`Set expiry of "${args?.medicine}" to ${args?.new_expiry}`,
+        `"${args?.medicine}"-এর মেয়াদ ${args?.new_expiry} করবে`);
+    case 'update_shop_settings': {
+      const parts: string[] = [];
+      if (args?.currency_symbol) parts.push(`currency → ${args.currency_symbol}`);
+      if (args?.vat_percentage !== undefined) parts.push(`VAT → ${args.vat_percentage}%`);
+      if (args?.low_stock_threshold !== undefined) parts.push(`low-stock alert → ${args.low_stock_threshold}`);
+      if (args?.receipt_footer) parts.push(`receipt footer updated`);
+      return t(`Update settings: ${parts.join(', ') || '(nothing changed)'}`, `সেটিংস পরিবর্তন: ${parts.join(', ') || '(কিছু বদলায়নি)'}`);
+    }
+    case 'add_audit_note':
+      return t(`Log a note to the audit trail: "${args?.note}"`, `অডিট লগে নোট রাখবে: "${args?.note}"`);
+    default:
+      return `${name}(${JSON.stringify(args)})`;
+  }
+}
+
+// Keeps the conversation (display + raw Gemini turns) when the user switches
+// tabs — cleared on a full page refresh.
 let __aiChatCache: AiMsg[] = [];
+let __aiHistoryCache: any[] = [];
 
 // Tiny markdown renderer: **bold** and "* " / "- " bullets (no extra dependency).
 function AiRichText({ text }: { text: string }) {
@@ -1959,33 +2063,54 @@ function AiRichText({ text }: { text: string }) {
   );
 }
 
-function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
+function AiUsageMeter({ usage, isDarkMode, t }: { usage: AiUsage; isDarkMode: boolean; t: (en: string, bn: string) => string }) {
+  const pct = Math.min(100, Math.round((usage.used / Math.max(1, usage.limit)) * 100));
+  const tone = pct >= 90 ? 'bg-red-500' : pct >= 65 ? 'bg-amber-500' : 'bg-emerald-500';
+  return (
+    <div className="px-4 pt-2 pb-1">
+      <div className="flex items-center justify-between text-[11px] font-bold mb-1">
+        <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Today's AI usage", "আজকের AI ব্যবহার")}</span>
+        <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{usage.used.toLocaleString()} / {usage.limit.toLocaleString()} {t("tokens", "টোকেন")}</span>
+      </div>
+      <div className={`h-1.5 w-full rounded-full overflow-hidden ${isDarkMode ? 'bg-slate-700' : 'bg-slate-200'}`}>
+        <div className={`h-full rounded-full transition-all duration-500 ${tone}`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function AiAssistantPanel({ isDarkMode, t, language, getContext, tools, onRunTool, usage, recordUsage }: {
   isDarkMode: boolean;
   t: (en: string, bn: string) => string;
   language: string;
   getContext: () => string;
+  tools: typeof AI_TOOL_DECLARATIONS;
+  onRunTool: (name: string, args: any) => Promise<{ ok: boolean; summary: string }>;
+  usage: AiUsage;
+  recordUsage: (totalTokens: number) => void;
 }) {
   const [messages, setMessages] = useState<AiMsg[]>(() => __aiChatCache);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [useData, setUseData] = useState(false);
   const [error, setError] = useState("");
+  const [pendingAction, setPendingAction] = useState<AiPendingAction | null>(null);
+  const [applyingAction, setApplyingAction] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const historyRef = useRef<any[]>(__aiHistoryCache);
 
   useEffect(() => { __aiChatCache = messages; }, [messages]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages, loading, error]);
+  useEffect(() => { __aiHistoryCache = historyRef.current; }, [messages]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages, loading, error, pendingAction]);
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const send = async (raw: string, forceData = false) => {
-    const text = raw.trim().slice(0, 1500);
-    if (!text || loading) return;
-    const next: AiMsg[] = [...messages, { role: 'user', text }];
-    setMessages(next);
-    setInput("");
-    setError("");
-    setLoading(true);
+  const appendDisplay = (m: AiMsg) => setMessages(prev => [...prev, m]);
 
+  // One round-trip to /api/gemini. Either lands on a final text reply, or
+  // (for a read-only tool) auto-resolves and recurses, or (for a mutating
+  // tool) stops and surfaces a confirm card.
+  const runTurn = async (contextForThisCall: string): Promise<void> => {
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     const timer = setTimeout(() => ctrl.abort(), 30000);
@@ -1994,19 +2119,38 @@ function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          messages: next.slice(-12),
-          context: (useData || forceData) ? getContext() : "",
+          history: historyRef.current.slice(-24),
+          context: contextForThisCall,
           lang: language,
+          tools,
         }),
         signal: ctrl.signal,
       });
       const data = await res.json().catch(() => ({} as any));
-      if (!res.ok || !data.reply) throw new Error(data.error || "");
-      setMessages(m => [...m, { role: 'model', text: String(data.reply) }]);
+      if (!res.ok) throw new Error(data?.error || "");
+      if (data?.usage?.totalTokenCount) recordUsage(data.usage.totalTokenCount);
+
+      if (data?.functionCall?.name) {
+        const { name, args } = data.functionCall;
+        historyRef.current.push({ role: 'model', parts: [{ functionCall: { name, args } }] });
+
+        if (AI_READ_ONLY_TOOLS.has(name)) {
+          const result = await onRunTool(name, args);
+          historyRef.current.push({ role: 'user', parts: [{ functionResponse: { name, response: { result: result.summary } } }] });
+          await runTurn("");
+          return;
+        }
+
+        setPendingAction({ name, args, label: describeAiTool(name, args, t) });
+        return;
+      }
+
+      const replyText = String(data?.reply || "").trim();
+      if (!replyText) throw new Error("");
+      historyRef.current.push({ role: 'model', parts: [{ text: replyText }] });
+      const sources: AiSource[] | undefined = Array.isArray(data?.sources) && data.sources.length ? data.sources : undefined;
+      appendDisplay({ role: 'model', text: replyText, sources });
     } catch (e: any) {
-      // Take the failed question back out of the chat and put it in the box so it can be re-sent.
-      setMessages(m => m.slice(0, -1));
-      setInput(text);
       setError(
         e?.name === 'AbortError'
           ? t("The AI took too long. Please try again.", "AI উত্তর দিতে দেরি করছে। আবার চেষ্টা করুন।")
@@ -2014,8 +2158,43 @@ function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
       );
     } finally {
       clearTimeout(timer);
-      setLoading(false);
     }
+  };
+
+  const send = async (raw: string, forceData = false) => {
+    const text = raw.trim().slice(0, 1500);
+    if (!text || loading) return;
+    appendDisplay({ role: 'user', text });
+    historyRef.current.push({ role: 'user', parts: [{ text }] });
+    setInput("");
+    setError("");
+    setLoading(true);
+    await runTurn((useData || forceData) ? getContext() : "");
+    setLoading(false);
+  };
+
+  const confirmPendingAction = async () => {
+    if (!pendingAction) return;
+    setApplyingAction(true);
+    const { name, args } = pendingAction;
+    const result = await onRunTool(name, args);
+    appendDisplay({ role: 'action', text: result.summary, ok: result.ok });
+    historyRef.current.push({ role: 'user', parts: [{ functionResponse: { name, response: { result: result.summary } } }] });
+    setPendingAction(null);
+    setApplyingAction(false);
+    setLoading(true);
+    await runTurn("");
+    setLoading(false);
+  };
+
+  const cancelPendingAction = () => {
+    if (!pendingAction) return;
+    const { name } = pendingAction;
+    historyRef.current.push({ role: 'user', parts: [{ functionResponse: { name, response: { result: 'The user declined to apply this change.' } } }] });
+    appendDisplay({ role: 'action', text: t("Declined — no changes were made.", "বাতিল — কোনো পরিবর্তন হয়নি।"), ok: false });
+    setPendingAction(null);
+    setLoading(true);
+    runTurn("").finally(() => setLoading(false));
   };
 
   const chips: { label: string; prompt: string; shopData: boolean }[] = [
@@ -2028,6 +2207,14 @@ function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
       shopData: true,
     },
     {
+      label: t("🛠️ Find & fix a problem", "🛠️ সমস্যা খুঁজে ঠিক করো"),
+      prompt: t(
+        "Run diagnostics on my shop data, tell me the single most important problem you find, and fix it if you can.",
+        "আমার দোকানের ডেটা পরীক্ষা করে সবচেয়ে বড় সমস্যাটা বলো, এবং পারলে সেটা ঠিক করে দাও।"
+      ),
+      shopData: true,
+    },
+    {
       label: t("📊 Sales summary", "📊 বিক্রয়ের সারাংশ"),
       prompt: t(
         "Summarize today's sales and the last 7 days, the best-selling medicines, and the outstanding due.",
@@ -2036,12 +2223,12 @@ function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
       shopData: true,
     },
     {
-      label: t("💊 Medicine info", "💊 ওষুধের তথ্য"),
+      label: t("🌐 Check current market price", "🌐 বর্তমান বাজার দাম দেখো"),
       prompt: t(
-        "What is Napa (Paracetamol) used for, and what precautions should a customer be told?",
-        "Napa (প্যারাসিটামল) কী কাজে লাগে এবং কাস্টমারকে কী কী সতর্কতা জানানো উচিত?"
+        "Look up the current retail price of Napa (Paracetamol) 500mg in Bangladesh, and tell me how it compares to what I'm selling it for.",
+        "Napa (প্যারাসিটামল) ৫০০mg-এর বর্তমান খুচরা দাম বাংলাদেশে কত দেখো, এবং আমি যে দামে বিক্রি করছি তার সাথে তুলনা করো।"
       ),
-      shopData: false,
+      shopData: true,
     },
   ];
 
@@ -2049,42 +2236,47 @@ function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
 
   return (
     <div className="max-w-3xl mx-auto">
-      <div className={`flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[420px] rounded-2xl border ccard cc-indigo overflow-hidden ${isDarkMode ? 'bg-slate-800/60' : 'bg-white'}`}>
+      <div className={`flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[460px] rounded-[28px] border overflow-hidden backdrop-blur-xl shadow-xl ${isDarkMode ? 'bg-slate-900/70 border-slate-700/60' : 'bg-white/80 border-white'}`}>
 
         {/* Header */}
-        <div className={`flex items-center justify-between gap-2 px-4 py-3 border-b ${isDarkMode ? 'border-slate-700' : 'border-slate-200'}`}>
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xl">🤖</span>
+        <div className={`flex items-center justify-between gap-3 px-5 py-4 border-b ${isDarkMode ? 'border-slate-700/60' : 'border-slate-100'}`}>
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-emerald-400 flex items-center justify-center text-lg shadow-lg shadow-indigo-500/20 shrink-0">
+              🤖
+              <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-white dark:border-slate-900" />
+            </div>
             <div className="min-w-0">
-              <div className="font-black text-sm truncate">{t("AI Assistant", "এআই সহকারী")}</div>
-              <div className={`text-xs truncate ${subText}`}>Google Gemini</div>
+              <div className="font-black text-sm tracking-tight truncate">{t("AI Assistant", "এআই সহকারী")}</div>
+              <div className={`text-[11px] truncate ${subText}`}>{t("Reads & fixes your shop data, and can look things up online", "আপনার শপের ডেটা দেখতে-ঠিক করতে পারে, ইন্টারনেট থেকেও তথ্য আনতে পারে")}</div>
             </div>
           </div>
           {messages.length > 0 && (
             <button
-              onClick={() => { abortRef.current?.abort(); setMessages([]); setError(""); setLoading(false); }}
-              className={`text-xs font-bold px-3 py-1.5 rounded-lg border transition ${isDarkMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+              onClick={() => { abortRef.current?.abort(); setMessages([]); historyRef.current = []; setError(""); setLoading(false); setPendingAction(null); }}
+              className={`text-[11px] font-bold px-3 py-1.5 rounded-full border transition shrink-0 ${isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
             >
               {t("New chat", "নতুন চ্যাট")}
             </button>
           )}
         </div>
 
+        <AiUsageMeter usage={usage} isDarkMode={isDarkMode} t={t} />
+
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-3 space-y-3">
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {messages.length === 0 && (
             <div className="py-6 px-2 text-center">
-              <div className="text-4xl mb-2">🤖</div>
+              <div className="w-16 h-16 mx-auto mb-3 rounded-3xl bg-gradient-to-br from-indigo-500/10 via-violet-500/10 to-emerald-400/10 flex items-center justify-center text-3xl">🤖</div>
               <div className="font-black text-sm mb-1">{t("Ask me about medicines or your shop", "ওষুধ বা আপনার দোকান সম্পর্কে জিজ্ঞাসা করুন")}</div>
               <div className={`text-xs mb-4 ${subText}`}>
-                {t("Shop questions need the shop-data box below to be ticked (the suggestions below tick it for you).", "দোকানের প্রশ্নের জন্য নিচের শপ-ডেটা বক্স টিক দিতে হবে (নিচের সাজেশনগুলো নিজে থেকেই টিক দেয়)।")}
+                {t("Shop questions need the shop-data box below (the suggestions tick it for you). I can also search the internet for things like current prices, and I'll ask before changing anything.", "দোকানের প্রশ্নের জন্য নিচের শপ-ডেটা বক্স দরকার (সাজেশনগুলো নিজে থেকেই টিক দেয়)। বর্তমান দাম ইত্যাদির জন্য আমি ইন্টারনেট থেকেও খুঁজতে পারি, আর কিছু বদলানোর আগে জিজ্ঞাসা করে নেব।")}
               </div>
               <div className="flex flex-wrap justify-center gap-2">
                 {chips.map(c => (
                   <button
                     key={c.label}
                     onClick={() => { if (c.shopData) setUseData(true); send(c.prompt, c.shopData); }}
-                    className={`text-sm font-bold px-3 py-2 rounded-lg border transition ${isDarkMode ? 'border-slate-600 text-slate-200 hover:bg-slate-700' : 'border-slate-200 text-slate-700 hover:bg-indigo-50'}`}
+                    className={`text-xs font-bold px-3 py-2 rounded-full border transition ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-200 text-slate-700 hover:bg-indigo-50'}`}
                   >
                     {c.label}
                   </button>
@@ -2093,28 +2285,88 @@ function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
             </div>
           )}
 
-          {messages.map((m, i) => (
-            <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[88%] px-3 py-2 rounded-lg text-sm leading-relaxed break-words ${
-                m.role === 'user'
-                  ? 'bg-indigo-500 text-white whitespace-pre-wrap'
-                  : isDarkMode ? 'bg-slate-700 text-slate-100' : 'bg-slate-100 text-slate-800'
-              }`}>
-                {m.role === 'user' ? m.text : <AiRichText text={m.text} />}
+          {messages.map((m, i) => {
+            if (m.role === 'action') {
+              return (
+                <div key={i} className="flex justify-center">
+                  <div className={`max-w-[92%] px-3 py-2 rounded-xl text-[12px] font-bold flex items-start gap-2 border ${m.ok
+                      ? (isDarkMode ? 'bg-emerald-900/30 border-emerald-500/30 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700')
+                      : (isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-500')
+                    }`}>
+                    <span>{m.ok ? '✅' : '↩️'}</span>
+                    <span className="whitespace-pre-wrap break-words">{m.text}</span>
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <div key={i} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                <div className={`max-w-[88%] px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed break-words ${m.role === 'user'
+                    ? 'bg-gradient-to-br from-indigo-500 to-violet-500 text-white whitespace-pre-wrap rounded-br-md'
+                    : (isDarkMode ? 'bg-slate-800 text-slate-100' : 'bg-slate-100 text-slate-800') + ' rounded-bl-md'
+                  }`}>
+                  {m.role === 'user' ? m.text : <AiRichText text={m.text} />}
+                </div>
+                {m.role === 'model' && m.sources && m.sources.length > 0 && (
+                  <div className={`max-w-[88%] mt-1 flex flex-wrap gap-1.5 px-1`}>
+                    <span className={`text-[10px] font-bold ${subText}`}>{t("🌐 From the web:", "🌐 ওয়েব থেকে:")}</span>
+                    {m.sources.slice(0, 3).map((s, si) => (
+                      <a
+                        key={si}
+                        href={s.uri}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border truncate max-w-[160px] ${isDarkMode ? 'border-slate-700 text-indigo-300 hover:bg-slate-800' : 'border-slate-200 text-indigo-600 hover:bg-indigo-50'}`}
+                        title={s.title}
+                      >
+                        {s.title || s.uri}
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {pendingAction && (
+            <div className="flex justify-start">
+              <div className={`max-w-[92%] px-4 py-3 rounded-2xl border text-sm ${isDarkMode ? 'bg-slate-800/80 border-indigo-500/40' : 'bg-indigo-50/80 border-indigo-200'}`}>
+                <div className="flex items-center gap-2 font-black text-xs uppercase tracking-wide text-indigo-500 mb-1.5">
+                  <span>🔧</span><span>{t("Proposed change", "প্রস্তাবিত পরিবর্তন")}</span>
+                </div>
+                <div className={`text-sm font-semibold mb-3 ${isDarkMode ? 'text-slate-100' : 'text-slate-700'}`}>{pendingAction.label}</div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={confirmPendingAction}
+                    disabled={applyingAction}
+                    className="px-4 py-1.5 rounded-full bg-indigo-500 hover:bg-indigo-600 text-white font-black text-xs transition disabled:opacity-50"
+                  >
+                    {applyingAction ? t("Applying...", "প্রয়োগ হচ্ছে...") : t("Apply", "প্রয়োগ করো")}
+                  </button>
+                  <button
+                    onClick={cancelPendingAction}
+                    disabled={applyingAction}
+                    className={`px-4 py-1.5 rounded-full border font-bold text-xs transition disabled:opacity-50 ${isDarkMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-slate-300 text-slate-600 hover:bg-white'}`}
+                  >
+                    {t("Dismiss", "বাতিল")}
+                  </button>
+                </div>
               </div>
             </div>
-          ))}
+          )}
 
-          {loading && (
+          {loading && !pendingAction && (
             <div className="flex justify-start">
-              <div className={`px-3 py-2 rounded-lg text-sm ${isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-100 text-slate-500'}`}>
-                {t("Thinking...", "ভাবছি...")}
+              <div className={`px-4 py-2.5 rounded-2xl rounded-bl-md text-sm flex items-center gap-1 ${isDarkMode ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-400'}`}>
+                <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:-0.3s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:-0.15s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce" />
               </div>
             </div>
           )}
 
           {error && (
-            <div className={`px-3 py-2 rounded-lg text-sm font-bold border ${isDarkMode ? 'bg-red-900/40 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700'}`}>
+            <div className={`px-3 py-2 rounded-xl text-sm font-bold border ${isDarkMode ? 'bg-red-900/40 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700'}`}>
               ⚠️ {error}
             </div>
           )}
@@ -2122,12 +2374,12 @@ function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
         </div>
 
         {/* Input */}
-        <div className={`border-t p-3 ${isDarkMode ? 'border-slate-700' : 'border-slate-200'}`}>
-          <label className={`flex items-start gap-2 text-xs mb-2 cursor-pointer select-none ${subText}`}>
+        <div className={`border-t p-3.5 ${isDarkMode ? 'border-slate-700/60' : 'border-slate-100'}`}>
+          <label className={`flex items-start gap-2 text-[11px] mb-2 cursor-pointer select-none ${subText}`}>
             <input type="checkbox" checked={useData} onChange={e => setUseData(e.target.checked)} className="mt-0.5" />
             <span>{t(
-              "Include shop stock & sales summary (sent to Google; no customer names or phones)",
-              "দোকানের স্টক ও বিক্রয়ের সারাংশ সহ পাঠান (Google-এ যাবে; কাস্টমারের নাম/ফোন যায় না)"
+              "Let the AI read live shop data this message (stock, sales, due — never customer names or phones)",
+              "এই মেসেজে AI-কে লাইভ শপ ডেটা দেখতে দিন (স্টক, বিক্রয়, বাকি — কাস্টমারের নাম/ফোন নয়)"
             )}</span>
           </label>
           <div className="flex gap-2">
@@ -2142,19 +2394,20 @@ function AiAssistantPanel({ isDarkMode, t, language, getContext }: {
                   send(input);
                 }
               }}
-              placeholder={t("Type your question...", "আপনার প্রশ্ন লিখুন...")}
-              className={`flex-1 min-w-0 px-3 py-2 rounded-lg border text-sm ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200'}`}
+              placeholder={t("Type your question or describe a problem...", "আপনার প্রশ্ন বা সমস্যা লিখুন...")}
+              className={`flex-1 min-w-0 px-4 py-2.5 rounded-full border text-sm outline-none focus:ring-2 focus:ring-indigo-500/30 transition ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-200'}`}
             />
             <button
               onClick={() => send(input)}
-              disabled={loading || !input.trim()}
-              className="px-4 py-2 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white font-black text-sm transition disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={loading || !input.trim() || !!pendingAction}
+              className="w-10 h-10 shrink-0 rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 hover:brightness-110 text-white font-black text-sm transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center shadow-lg shadow-indigo-500/30"
+              aria-label={t("Send", "পাঠান")}
             >
-              {t("Send", "পাঠান")}
+              ➤
             </button>
           </div>
-          <div className={`text-[11px] mt-2 ${subText}`}>
-            {t("AI can make mistakes. For medicine decisions, check with a doctor or pharmacist.", "AI ভুল করতে পারে। ওষুধ সংক্রান্ত সিদ্ধান্তে ডাক্তার বা ফার্মাসিস্টের পরামর্শ নিন।")}
+          <div className={`text-[10px] mt-2 ${subText}`}>
+            {t("AI can make mistakes, web info may be out of date, and every change needs your tap to apply. For medicine decisions, check with a doctor or pharmacist.", "AI ভুল করতে পারে, ওয়েবের তথ্য পুরনো হতে পারে, এবং প্রতিটি পরিবর্তনের জন্য আপনার অনুমোদন লাগবে। ওষুধ সংক্রান্ত সিদ্ধান্তে ডাক্তার/ফার্মাসিস্টের পরামর্শ নিন।")}
           </div>
         </div>
       </div>
@@ -2187,7 +2440,7 @@ export default function Home() {
   const [forgotOtpExpiresAt, setForgotOtpExpiresAt] = useState(0);
   const [showLoginPass, setShowLoginPass] = useState(false);
 
-  const handleLogoSecretTap = useCallback(() => {}, []);
+  const handleLogoSecretTap = useCallback(() => { }, []);
   const logoTapCount = 0;
 
   // ============================================================
@@ -2454,9 +2707,9 @@ export default function Home() {
   const [loginLoading, setLoginLoading] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [openGroups, setOpenGroups] = useState<Record<string,boolean>>({ inventory: false, purchases: false, sales: false, reports: false, admin: false });
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ inventory: false, purchases: false, sales: false, reports: false, admin: false });
   const toggleGroup = (g: string) => setOpenGroups(prev => ({ ...prev, [g]: !prev[g] }));
-  const [toastQueue, setToastQueue] = useState<{id:number,msg:string,type:'success'|'error'|'info'}[]>([]);
+  const [toastQueue, setToastQueue] = useState<{ id: number, msg: string, type: 'success' | 'error' | 'info' }[]>([]);
   const toastIdRef = useRef(0);
 
   // Only play sound for a small set of IMPORTANT actions (login, errors,
@@ -2464,11 +2717,11 @@ export default function Home() {
   // generic click, add-to-cart, print, save — are skipped entirely, since
   // firing on every single click/navigation was a real source of lag.
   const IMPORTANT_SOUNDS = useMemo(() => new Set(['login', 'error', 'checkout', 'success', 'warning']), []);
-  const playSound = useCallback((type: 'success'|'click'|'error'|'add'|'login'|'notify'|'delete'|'checkout'|'tab'|'warning'|'print'|'save') => {
+  const playSound = useCallback((type: 'success' | 'click' | 'error' | 'add' | 'login' | 'notify' | 'delete' | 'checkout' | 'tab' | 'warning' | 'print' | 'save') => {
     if (soundEnabled && IMPORTANT_SOUNDS.has(type)) createSound(type);
   }, [soundEnabled, IMPORTANT_SOUNDS]);
 
-  const addToast = useCallback((msg: string, type: 'success'|'error'|'info' = 'success') => {
+  const addToast = useCallback((msg: string, type: 'success' | 'error' | 'info' = 'success') => {
     const id = ++toastIdRef.current;
     setToastQueue(q => [...q, { id, msg, type }]);
     setTimeout(() => setToastQueue(q => q.filter(t => t.id !== id)), 3500);
@@ -2511,11 +2764,11 @@ export default function Home() {
   // This enables browser Back/Forward navigation between sections,
   // bookmarkable URLs, and YouTube-style navigation UX.
   const validTabs = [
-    "pos","analytics","inventory","procurement","new_product",
-    "purchase_history","company_purchase_history","invoices",
-    "due_list","monthly_due","due_collection","report","closing_report",
-    "returns","settings","modules_menu","daily_report","monthly_report",
-    "reconciliation","ai_assistant"
+    "pos", "analytics", "inventory", "procurement", "new_product",
+    "purchase_history", "company_purchase_history", "invoices",
+    "due_list", "monthly_due", "due_collection", "report", "closing_report",
+    "returns", "settings", "modules_menu", "daily_report", "monthly_report",
+    "reconciliation", "ai_assistant"
   ];
   const getTabFromHash = () => {
     if (typeof window === 'undefined') return "pos";
@@ -2549,7 +2802,7 @@ export default function Home() {
     const onHashChange = () => setActiveTab(getTabFromHash());
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ── Edit / Modal Back-Button Tracking ───────────────────────
@@ -2597,8 +2850,8 @@ export default function Home() {
   const bdMedicineNamesListRef = useRef<string[]>([]);
   useEffect(() => { bdMedicineNamesListRef.current = bdMedicineNamesList; }, [bdMedicineNamesList]);
   // Stores per-medicine metadata: { name, buyPrice, sellPrice, company, category }
-  const [bdMedNameMetadata, setBdMedNameMetadata] = useState<{name:string; buyPrice:number; sellPrice:number; company:string; category?:string}[]>([]);
-  const bdMedNameMetadataRef = useRef<{name:string; buyPrice:number; sellPrice:number; company:string; category?:string}[]>([]);
+  const [bdMedNameMetadata, setBdMedNameMetadata] = useState<{ name: string; buyPrice: number; sellPrice: number; company: string; category?: string }[]>([]);
+  const bdMedNameMetadataRef = useRef<{ name: string; buyPrice: number; sellPrice: number; company: string; category?: string }[]>([]);
   useEffect(() => { bdMedNameMetadataRef.current = bdMedNameMetadata; }, [bdMedNameMetadata]);
 
   // ============================================================
@@ -2662,9 +2915,9 @@ export default function Home() {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit'
     }).formatToParts(new Date());
-    return `${parts.find(p=>p.type==='year')!.value}-${parts.find(p=>p.type==='month')!.value}-${parts.find(p=>p.type==='day')!.value}`;
+    return `${parts.find(p => p.type === 'year')!.value}-${parts.find(p => p.type === 'month')!.value}-${parts.find(p => p.type === 'day')!.value}`;
   });
-  const [reconTab, setReconTab] = useState<'summary'|'sales'|'cash'|'due'|'stock'|'profit'|'purchase'|'return'|'expense'|'eod'|'audit'>('summary');
+  const [reconTab, setReconTab] = useState<'summary' | 'sales' | 'cash' | 'due' | 'stock' | 'profit' | 'purchase' | 'return' | 'expense' | 'eod' | 'audit'>('summary');
 
   // ── Daily / Monthly Report states ───────────────────────────
   const [dailyReportDate, setDailyReportDate] = useState(() => {
@@ -2700,7 +2953,7 @@ export default function Home() {
   // isDarkMode is derived: true for all non-light themes' dark-style backgrounds
   const isDarkMode = themeMode !== "light";
 
-;
+  ;
 
   const themeClass = (lightCls: string, darkCls: string) => {
     if (themeMode === 'light') return lightCls;
@@ -2810,7 +3063,7 @@ export default function Home() {
   const [pUnitPriceBox, setPUnitPriceBox] = useState("");
   const [pTotalCost, setPTotalCost] = useState("");
   const [pRetailPrice, setPRetailPrice] = useState("");
-  const [pMedicineSuggestions, setPMedicineSuggestions] = useState<{name:string; buyPrice:number; sellPrice:number; company:string; category?:string}[]>([]);
+  const [pMedicineSuggestions, setPMedicineSuggestions] = useState<{ name: string; buyPrice: number; sellPrice: number; company: string; category?: string }[]>([]);
   const [showMedicineSuggestions, setShowMedicineSuggestions] = useState(false);
   const [pRackLocation, setPRackLocation] = useState("");
   const [pLowStockAlert, setPLowStockAlert] = useState("");
@@ -2831,7 +3084,7 @@ export default function Home() {
   const [npCategory, setNpCategory] = useState("Tablet");
   const [npCompanySuggestions, setNpCompanySuggestions] = useState<string[]>([]);
   const [showNpCompanySuggestions, setShowNpCompanySuggestions] = useState(false);
-  const [npMedSuggestions, setNpMedSuggestions] = useState<{name:string; buyPrice:number; sellPrice:number; company:string; category?:string}[]>([]);
+  const [npMedSuggestions, setNpMedSuggestions] = useState<{ name: string; buyPrice: number; sellPrice: number; company: string; category?: string }[]>([]);
   const [showNpMedSuggestions, setShowNpMedSuggestions] = useState(false);
   const npCompanyRef = useRef<HTMLDivElement>(null);
   const npMedRef = useRef<HTMLDivElement>(null);
@@ -2918,7 +3171,7 @@ export default function Home() {
     };
     saveListeners.add(listener);
     return () => { saveListeners.delete(listener); };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ============================================================
@@ -3335,7 +3588,7 @@ export default function Home() {
     });
 
     return () => unsubscribe();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isMounted]);
 
   // Live clock now lives in isolated LiveTimeText/LiveDateText/LiveDayText
@@ -3911,7 +4164,7 @@ export default function Home() {
 
     // Await every Firebase write before showing success. All three run in parallel
     // to minimise latency; a single failure is surfaced to the user.
-    const [okMedNames, okMedMeta, okPurchases, okStock, ] = await Promise.all([
+    const [okMedNames, okMedMeta, okPurchases, okStock,] = await Promise.all([
       cloudSet('madina_v7_mednames', JSON.stringify(currentMedNames)),
       cloudSet('madina_v7_medmeta', JSON.stringify(bdMedNameMetadata)),
       cloudSet('madina_v7_purchases', JSON.stringify(newPurchaseLogs)),
@@ -3966,7 +4219,7 @@ export default function Home() {
     }
   };
 
-  const handleNpMedSelect = (item: {name:string; buyPrice:number; sellPrice:number; company:string; category?:string}) => {
+  const handleNpMedSelect = (item: { name: string; buyPrice: number; sellPrice: number; company: string; category?: string }) => {
     setNpMedicineName(item.name);
     if (item.buyPrice > 0) setNpBuyPrice(item.buyPrice.toString());
     if (item.sellPrice > 0) setNpSalePrice(item.sellPrice.toString());
@@ -4340,18 +4593,18 @@ export default function Home() {
         fbGet('madina_v7_meds'),
       ]);
 
-      const invoicesList: any[]       = rawInvoices      ? JSON.parse(rawInvoices)      : [];
-      const purchasesList: any[]      = rawPurchases      ? JSON.parse(rawPurchases)      : [];
-      const dueListArr: any[]         = rawDueList        ? JSON.parse(rawDueList)        : [];
-      const dueCLog: any[]            = rawDueCLog        ? JSON.parse(rawDueCLog)        : [];
-      const paymentLedgerArr: any[]   = rawPaymentLedger  ? JSON.parse(rawPaymentLedger)  : [];
-      const cashLedgerArr: any[]      = rawCashLedger     ? JSON.parse(rawCashLedger)     : [];
-      const stockMovArr: any[]        = rawStockMovements ? JSON.parse(rawStockMovements) : [];
-      const expenseArr: any[]         = rawExpenses       ? JSON.parse(rawExpenses)       : [];
-      const medsArr: any[]            = rawMeds           ? JSON.parse(rawMeds)           : [];
+      const invoicesList: any[] = rawInvoices ? JSON.parse(rawInvoices) : [];
+      const purchasesList: any[] = rawPurchases ? JSON.parse(rawPurchases) : [];
+      const dueListArr: any[] = rawDueList ? JSON.parse(rawDueList) : [];
+      const dueCLog: any[] = rawDueCLog ? JSON.parse(rawDueCLog) : [];
+      const paymentLedgerArr: any[] = rawPaymentLedger ? JSON.parse(rawPaymentLedger) : [];
+      const cashLedgerArr: any[] = rawCashLedger ? JSON.parse(rawCashLedger) : [];
+      const stockMovArr: any[] = rawStockMovements ? JSON.parse(rawStockMovements) : [];
+      const expenseArr: any[] = rawExpenses ? JSON.parse(rawExpenses) : [];
+      const medsArr: any[] = rawMeds ? JSON.parse(rawMeds) : [];
 
       const issues: any[] = [];
-      const addIssue = (severity: 'ERROR'|'WARNING'|'INFO', category: string, description: string, detail?: any) => {
+      const addIssue = (severity: 'ERROR' | 'WARNING' | 'INFO', category: string, description: string, detail?: any) => {
         issues.push({ severity, category, description, detail, ts: new Date().toISOString() });
       };
 
@@ -4384,7 +4637,7 @@ export default function Home() {
       // ── 2. SALES RECONCILIATION ─────────────────────────────
       const completedInvoices = invoicesList.filter((i: any) => !i.status || i.status === 'completed');
       const salesRevenue = completedInvoices.reduce((s: number, i: any) => s + (i.finalBill || 0), 0);
-      const salesProfit  = completedInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
+      const salesProfit = completedInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
 
       // Check invoices with no transactionId
       const invNoTxn = invoicesList.filter((i: any) => !i.transactionId);
@@ -4420,7 +4673,7 @@ export default function Home() {
         addIssue('ERROR', 'Cash', `${payNoInvoice.length} SALE_PAYMENT entry(ies) have no matching invoice (orphan payments)`, { paymentIds: payNoInvoice.map((p: any) => p.paymentId) });
 
       // ── 4. CASH LEDGER RECONCILIATION ──────────────────────
-      const cashIn  = cashLedgerArr.filter((c: any) => c.direction === 'IN').reduce((s: number, c: any) => s + (c.amount || 0), 0);
+      const cashIn = cashLedgerArr.filter((c: any) => c.direction === 'IN').reduce((s: number, c: any) => s + (c.amount || 0), 0);
       const cashOut = cashLedgerArr.filter((c: any) => c.direction === 'OUT').reduce((s: number, c: any) => s + (c.amount || 0), 0);
       // Net cash from ledger: IN - OUT
       const ledgerNetCash = cashIn - cashOut;
@@ -4652,10 +4905,10 @@ export default function Home() {
       } catch { return false; }
     };
 
-    const dayInvoices   = (report.invoicesList as any[]).filter((i: any) => isSameDay(i.timestamp || i.date || ''));
-    const dayPurchases  = (report.purchasesList as any[]).filter((p: any) => isSameDay(p.timestamp || String(p.dateString || '').split('|')[0].trim()));
-    const dayDueCLog    = (report.dueCLog as any[]).filter((d: any) => isSameDay(d.date || ''));
-    const dayExpenses   = (report.expenseArr as any[]).filter((e: any) => isSameDay(e.timestamp || e.date || e.dateString || ''));
+    const dayInvoices = (report.invoicesList as any[]).filter((i: any) => isSameDay(i.timestamp || i.date || ''));
+    const dayPurchases = (report.purchasesList as any[]).filter((p: any) => isSameDay(p.timestamp || String(p.dateString || '').split('|')[0].trim()));
+    const dayDueCLog = (report.dueCLog as any[]).filter((d: any) => isSameDay(d.date || ''));
+    const dayExpenses = (report.expenseArr as any[]).filter((e: any) => isSameDay(e.timestamp || e.date || e.dateString || ''));
     const dayCashLedger = (report.cashLedgerArr as any[]).filter((c: any) => isSameDay(c.timestamp || ''));
 
     // FIX #7: grossSales uses finalBill which is ALREADY reduced at return time
@@ -4669,27 +4922,27 @@ export default function Home() {
     //     (i.e. finalBill IS the net amount for returned invoices).
     // We choose the latter — netSales = sum of finalBill (already net) — which is
     // the simplest and matches computeSalesAndProfit's accounting rule.
-    const netSales      = dayInvoices.reduce((s: number, i: any) => s + (i.finalBill || 0), 0);
+    const netSales = dayInvoices.reduce((s: number, i: any) => s + (i.finalBill || 0), 0);
     // grossSales shows the pre-return total for display context
-    const grossSales    = dayInvoices.reduce((s: number, i: any) => {
+    const grossSales = dayInvoices.reduce((s: number, i: any) => {
       const base = i.finalBill || 0;
       const refund = i.isReturned ? (i.returnDetails?.refundedAmount || 0) : 0;
       return s + base + refund;
     }, 0);
-    const cashSales     = dayInvoices.reduce((s: number, i: any) => s + Math.min(i.cashReceived ?? i.finalBill ?? 0, (i.finalBill ?? 0) + (i.returnDetails?.refundedAmount || 0)), 0);
-    const creditSales   = dayInvoices.reduce((s: number, i: any) => s + Math.max(0, i.due || 0), 0);
+    const cashSales = dayInvoices.reduce((s: number, i: any) => s + Math.min(i.cashReceived ?? i.finalBill ?? 0, (i.finalBill ?? 0) + (i.returnDetails?.refundedAmount || 0)), 0);
+    const creditSales = dayInvoices.reduce((s: number, i: any) => s + Math.max(0, i.due || 0), 0);
     const totalDueCreatedDay = creditSales;
     const totalDueCollectedDay = dayDueCLog.reduce((s: number, d: any) => s + (d.amount || 0), 0);
     // refund je din deya hoyeche sei din-er hisabe
-    const refundsDay    = dayCashLedger.filter((c: any) => c.type === 'REFUND').reduce((s: number, c: any) => s + (c.amount || 0), 0);
-    const expensesDay   = dayExpenses.reduce((s: number, e: any) => s + (e.amount || 0), 0);
-    const purchasesDay  = dayPurchases.reduce((s: number, p: any) => s + (p.totalCost || 0), 0);
-    const profitDay     = dayInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
-    const numSales      = dayInvoices.length;
-    const numReturns    = dayInvoices.filter((i: any) => i.isReturned).length;
+    const refundsDay = dayCashLedger.filter((c: any) => c.type === 'REFUND').reduce((s: number, c: any) => s + (c.amount || 0), 0);
+    const expensesDay = dayExpenses.reduce((s: number, e: any) => s + (e.amount || 0), 0);
+    const purchasesDay = dayPurchases.reduce((s: number, p: any) => s + (p.totalCost || 0), 0);
+    const profitDay = dayInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
+    const numSales = dayInvoices.length;
+    const numReturns = dayInvoices.filter((i: any) => i.isReturned).length;
 
     // Cash equation (ledger-based)
-    const cashInDay  = dayCashLedger.filter((c: any) => c.direction === 'IN').reduce((s: number, c: any) => s + (c.amount || 0), 0);
+    const cashInDay = dayCashLedger.filter((c: any) => c.direction === 'IN').reduce((s: number, c: any) => s + (c.amount || 0), 0);
     const cashOutDay = dayCashLedger.filter((c: any) => c.direction === 'OUT').reduce((s: number, c: any) => s + (c.amount || 0), 0);
     const ledgerNetDay = cashInDay - cashOutDay;
 
@@ -4939,7 +5192,7 @@ export default function Home() {
     if (!pendingSaleTxRef.current) {
       pendingSaleTxRef.current = {
         transactionId: `TXN-${Date.now()}-${genId()}`,
-        invoiceId:     `M-${Date.now()}-${genId()}`,
+        invoiceId: `M-${Date.now()}-${genId()}`,
       };
     }
     const { transactionId, invoiceId } = pendingSaleTxRef.current;
@@ -4999,20 +5252,20 @@ export default function Home() {
       //   Round-trip B: ONE atomic PATCH with ALL changes
       let stockValidation: Awaited<ReturnType<typeof validateAndPrepareStock>>;
       let invoices: any[], dueList: any[], dueCollectionLog: any[],
-          preFetchPaymentLedger: any[], preFetchCashLedger: any[], preFetchStockMovements: any[];
+        preFetchPaymentLedger: any[], preFetchCashLedger: any[], preFetchStockMovements: any[];
 
       try {
         [stockValidation,
-         invoices, dueList, dueCollectionLog,
-         preFetchPaymentLedger, preFetchCashLedger, preFetchStockMovements] = await Promise.all([
-          validateAndPrepareStock(soldQtyByMedId, t),
-          fetchLatestList('madina_v7_invoices', invoicesRef.current, true),
-          fetchLatestList('madina_v7_due_list', dueListRef.current, true),
-          fetchLatestList('madina_v7_due_collection_log', dueCollectionLogRef.current, true),
-          fetchLatestList('madina_v7_payment_ledger', paymentLedgerRef.current, true),
-          fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current, true),
-          fetchLatestList('madina_v7_stock_movements', stockMovementsRef.current, true),
-        ]) as any;
+          invoices, dueList, dueCollectionLog,
+          preFetchPaymentLedger, preFetchCashLedger, preFetchStockMovements] = await Promise.all([
+            validateAndPrepareStock(soldQtyByMedId, t),
+            fetchLatestList('madina_v7_invoices', invoicesRef.current, true),
+            fetchLatestList('madina_v7_due_list', dueListRef.current, true),
+            fetchLatestList('madina_v7_due_collection_log', dueCollectionLogRef.current, true),
+            fetchLatestList('madina_v7_payment_ledger', paymentLedgerRef.current, true),
+            fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current, true),
+            fetchLatestList('madina_v7_stock_movements', stockMovementsRef.current, true),
+          ]) as any;
       } catch {
         playSound('error');
         alert(t(
@@ -5041,7 +5294,7 @@ export default function Home() {
 
       // Stock validation passed — updatedMeds and preDeductMeds are ready.
       // Nothing has been written to Firebase yet.
-      const updatedMeds   = stockValidation.updatedMeds;
+      const updatedMeds = stockValidation.updatedMeds;
       const preDeductMeds = stockValidation.preDeductMeds;
 
       // ── STEP 2b: Build stock movement entries ─────────────────
@@ -5061,13 +5314,13 @@ export default function Home() {
       const freshExistingDue = selectedExistingDue
         ? dueList.find((d: any) => d.id === selectedExistingDue.id)
         : null;
-      const prevDueAmt  = freshExistingDue ? freshExistingDue.totalDue : 0;
-      const grandTotal  = currentFinalBill + prevDueAmt;
+      const prevDueAmt = freshExistingDue ? freshExistingDue.totalDue : 0;
+      const grandTotal = currentFinalBill + prevDueAmt;
       const cashGivenNum = parseFloat(cashReceived) || 0;
-      const dueAmt      = Math.max(0, grandTotal - cashGivenNum);
-      const paidCash    = Math.min(cashGivenNum, grandTotal);
-      const netProfit   = currentFinalBill - totalCost;
-      const newBillDue  = Math.max(0, currentFinalBill - paidCash);
+      const dueAmt = Math.max(0, grandTotal - cashGivenNum);
+      const paidCash = Math.min(cashGivenNum, grandTotal);
+      const netProfit = currentFinalBill - totalCost;
+      const newBillDue = Math.max(0, currentFinalBill - paidCash);
 
       const today = new Date();
       const formattedTime = today.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -5102,7 +5355,7 @@ export default function Home() {
 
       if (freshExistingDue) {
         const cashForPrevDue = Math.max(0, paidCash - currentFinalBill);
-        const prevDuePaid    = Math.min(prevDueAmt, cashForPrevDue);
+        const prevDuePaid = Math.min(prevDueAmt, cashForPrevDue);
         if (prevDuePaid > 0) {
           const newPrevDue = prevDueAmt - prevDuePaid;
           const logEntry = {
@@ -5126,7 +5379,7 @@ export default function Home() {
       }
 
       if (dueAmt > 0 && newBillDue > 0) {
-        const effectiveName  = customerName.trim() || t("Regular Customer", "সাধারণ গ্রাহক");
+        const effectiveName = customerName.trim() || t("Regular Customer", "সাধারণ গ্রাহক");
         const effectivePhone = customerPhone || "N/A";
         const existingDueIdx = updatedDueList.findIndex(
           d => d.customerName.toLowerCase() === effectiveName.toLowerCase() && d.phone === effectivePhone
@@ -5156,16 +5409,16 @@ export default function Home() {
 
       // Build payment + cash ledger entries
       const freshPaymentLedger = preFetchPaymentLedger;
-      const freshCashLedger    = preFetchCashLedger;
+      const freshCashLedger = preFetchCashLedger;
       const txnAlreadyInPaymentLedger = freshPaymentLedger.some((p: any) => p.transactionId === transactionId);
       let updatedPaymentLedger = freshPaymentLedger;
-      let updatedCashLedger    = freshCashLedger;
+      let updatedCashLedger = freshCashLedger;
 
       if (!txnAlreadyInPaymentLedger) {
-        const paymentId    = `PAY-${Date.now()}-${genId()}`;
-        const cashId       = `CASH-${Date.now()}-${genId()}`;
+        const paymentId = `PAY-${Date.now()}-${genId()}`;
+        const cashId = `CASH-${Date.now()}-${genId()}`;
         const effectiveCash = cashReceived !== "" ? (parseFloat(cashReceived) || 0) : currentFinalBill;
-        const actualCashIn  = Math.min(paidCash, currentFinalBill); // purono baki alada DUE_COLLECTION entry-te jay
+        const actualCashIn = Math.min(paidCash, currentFinalBill); // purono baki alada DUE_COLLECTION entry-te jay
 
         updatedPaymentLedger = [{
           paymentId,
@@ -5198,9 +5451,9 @@ export default function Home() {
         }
 
         if (freshExistingDue) {
-          const effectiveCashIn2  = Math.min(effectiveCash, grandTotal);
+          const effectiveCashIn2 = Math.min(effectiveCash, grandTotal);
           const cashForPrevDueChk = Math.max(0, effectiveCashIn2 - currentFinalBill);
-          const prevDuePaidChk    = Math.min(prevDueAmt, cashForPrevDueChk);
+          const prevDuePaidChk = Math.min(prevDueAmt, cashForPrevDueChk);
           if (prevDuePaidChk > 0) {
             updatedCashLedger = [{
               ledgerId: `CASH-DUE-${Date.now()}-${genId()}`,
@@ -5243,15 +5496,15 @@ export default function Home() {
       //                           in the same committed/uncommitted state.
       addToast(t("⏳ Saving sale...", "⏳ বিক্রয় সংরক্ষণ হচ্ছে..."), 'info');
       const commitResult = await cloudMultiSet({
-        madina_v7_meds:               JSON.stringify(updatedMeds),          // ← stock + invoice in ONE PATCH
-        madina_v7_invoices:           JSON.stringify(updatedInvoices),
-        madina_v7_due_list:           JSON.stringify(updatedDueList),
+        madina_v7_meds: JSON.stringify(updatedMeds),          // ← stock + invoice in ONE PATCH
+        madina_v7_invoices: JSON.stringify(updatedInvoices),
+        madina_v7_due_list: JSON.stringify(updatedDueList),
         madina_v7_due_collection_log: JSON.stringify(updatedDueCollectionLog),
-        madina_v7_sales:              finalTotalSales.toString(),
-        madina_v7_profit:             finalTotalProfit.toString(),
-        madina_v7_payment_ledger:     JSON.stringify(updatedPaymentLedger),
-        madina_v7_cash_ledger:        JSON.stringify(updatedCashLedger),
-        madina_v7_stock_movements:    JSON.stringify(updatedStockMovements),
+        madina_v7_sales: finalTotalSales.toString(),
+        madina_v7_profit: finalTotalProfit.toString(),
+        madina_v7_payment_ledger: JSON.stringify(updatedPaymentLedger),
+        madina_v7_cash_ledger: JSON.stringify(updatedCashLedger),
+        madina_v7_stock_movements: JSON.stringify(updatedStockMovements),
       });
 
       // ── Handle timeout: verify by reading the invoice back ───────────────────
@@ -5446,7 +5699,7 @@ export default function Home() {
       const fetchedMedsRaw = await fbGet('madina_v7_meds');
       let priorMedsForReturn: any[] = medicinesRef.current;
       if (fetchedMedsRaw) {
-        try { priorMedsForReturn = JSON.parse(fetchedMedsRaw); } catch {}
+        try { priorMedsForReturn = JSON.parse(fetchedMedsRaw); } catch { }
       }
 
       // ── STEP 3: Idempotency — verify this invoice isn't already returned ─
@@ -5513,33 +5766,33 @@ export default function Home() {
 
       // ── STEP 5: Build payment + cash ledger entries ───────────
       let updatedReturnPaymentLedger = freshPaymentLedger;
-      let updatedReturnCashLedger    = freshCashLedger;
+      let updatedReturnCashLedger = freshCashLedger;
 
       if (returnActionType === "CASH_REFUND" && calculatedRefundAmount > 0) {
         const refundPayEntry = {
-          paymentId:         `PAY-REFUND-${Date.now()}-${genId()}`,
-          transactionId:     refundTransactionId,
+          paymentId: `PAY-REFUND-${Date.now()}-${genId()}`,
+          transactionId: refundTransactionId,
           originalInvoiceId: selectedInvoiceForReturn.invoiceId,
-          customer:          selectedInvoiceForReturn.customer,
-          amount:            calculatedRefundAmount,
-          paymentMethod:     selectedInvoiceForReturn.paymentMethod || 'Cash',
-          paymentType:       'REFUND' as const,
-          timestamp:         today.toISOString(),
-          dateString:        refundDate,
+          customer: selectedInvoiceForReturn.customer,
+          amount: calculatedRefundAmount,
+          paymentMethod: selectedInvoiceForReturn.paymentMethod || 'Cash',
+          paymentType: 'REFUND' as const,
+          timestamp: today.toISOString(),
+          dateString: refundDate,
         };
         updatedReturnPaymentLedger = [refundPayEntry, ...freshPaymentLedger];
 
         const refundCashEntry = {
-          ledgerId:          `CASH-REFUND-${Date.now()}-${genId()}`,
-          transactionId:     refundTransactionId,
+          ledgerId: `CASH-REFUND-${Date.now()}-${genId()}`,
+          transactionId: refundTransactionId,
           originalInvoiceId: selectedInvoiceForReturn.invoiceId,
-          customer:          selectedInvoiceForReturn.customer,
-          amount:            calculatedRefundAmount,
-          type:              'REFUND' as const,
-          direction:         'OUT' as const,
-          paymentMethod:     selectedInvoiceForReturn.paymentMethod || 'Cash',
-          timestamp:         today.toISOString(),
-          dateString:        refundDate,
+          customer: selectedInvoiceForReturn.customer,
+          amount: calculatedRefundAmount,
+          type: 'REFUND' as const,
+          direction: 'OUT' as const,
+          paymentMethod: selectedInvoiceForReturn.paymentMethod || 'Cash',
+          timestamp: today.toISOString(),
+          dateString: refundDate,
         };
         updatedReturnCashLedger = [refundCashEntry, ...freshCashLedger];
       }
@@ -5574,12 +5827,12 @@ export default function Home() {
       // Stock is written AFTER this succeeds so there is no window where
       // stock is restored but the invoice still shows "not returned".
       let returnWriteResult = await cloudMultiSet({
-        madina_v7_invoices:        JSON.stringify(updatedInvoices),
-        madina_v7_due_list:        JSON.stringify(updatedDueList),
-        madina_v7_sales:           returnedSales.toString(),
-        madina_v7_profit:          returnedProfit.toString(),
-        madina_v7_payment_ledger:  JSON.stringify(updatedReturnPaymentLedger),
-        madina_v7_cash_ledger:     JSON.stringify(updatedReturnCashLedger),
+        madina_v7_invoices: JSON.stringify(updatedInvoices),
+        madina_v7_due_list: JSON.stringify(updatedDueList),
+        madina_v7_sales: returnedSales.toString(),
+        madina_v7_profit: returnedProfit.toString(),
+        madina_v7_payment_ledger: JSON.stringify(updatedReturnPaymentLedger),
+        madina_v7_cash_ledger: JSON.stringify(updatedReturnCashLedger),
         madina_v7_stock_movements: JSON.stringify(updatedReturnMovements),
       });
 
@@ -5766,33 +6019,33 @@ export default function Home() {
         (p: any) => p.transactionId === dueTransactionId
       );
       let updatedPaymentLedger = freshPaymentLedger;
-      let updatedCashLedger    = freshCashLedger;
+      let updatedCashLedger = freshCashLedger;
 
       if (!txAlreadyInPaymentLedger) {
         const duePayEntry = {
-          paymentId:     `PAY-DUE-${Date.now()}-${genId()}`,
+          paymentId: `PAY-DUE-${Date.now()}-${genId()}`,
           transactionId: dueTransactionId,
-          customer:      duePaymentModal.customerName,
-          phone:         duePaymentModal.phone || "N/A",
-          amount:        payAmt,
+          customer: duePaymentModal.customerName,
+          phone: duePaymentModal.phone || "N/A",
+          amount: payAmt,
           paymentMethod: 'Cash',   // due collection is always cash unless extended later
-          paymentType:   'DUE_COLLECTION' as const,
-          timestamp:     today.toISOString(),
-          dateString:    formattedDate,
+          paymentType: 'DUE_COLLECTION' as const,
+          timestamp: today.toISOString(),
+          dateString: formattedDate,
         };
         updatedPaymentLedger = [duePayEntry, ...freshPaymentLedger];
 
         // Phase 3: Cash ledger entry — cash IN for the collected amount
         const dueCashEntry = {
-          ledgerId:      `CASH-DUE-${Date.now()}-${genId()}`,
+          ledgerId: `CASH-DUE-${Date.now()}-${genId()}`,
           transactionId: dueTransactionId,
-          customer:      duePaymentModal.customerName,
-          amount:        payAmt,
-          type:          'DUE_COLLECTION' as const,
-          direction:     'IN' as const,
+          customer: duePaymentModal.customerName,
+          amount: payAmt,
+          type: 'DUE_COLLECTION' as const,
+          direction: 'IN' as const,
           paymentMethod: 'Cash',
-          timestamp:     today.toISOString(),
-          dateString:    formattedDate,
+          timestamp: today.toISOString(),
+          dateString: formattedDate,
         };
         updatedCashLedger = [dueCashEntry, ...freshCashLedger];
       }
@@ -5808,11 +6061,11 @@ export default function Home() {
       // written together to keep all devices in sync.
       let dueWriteResult = await cloudMultiSet({
         madina_v7_due_collection_log: JSON.stringify(updatedLog),
-        madina_v7_due_list:           JSON.stringify(updatedDueList),
-        madina_v7_sales:              newTotalSales.toString(),
-        madina_v7_profit:             newTotalProfit.toString(),
-        madina_v7_payment_ledger:     JSON.stringify(updatedPaymentLedger),
-        madina_v7_cash_ledger:        JSON.stringify(updatedCashLedger),
+        madina_v7_due_list: JSON.stringify(updatedDueList),
+        madina_v7_sales: newTotalSales.toString(),
+        madina_v7_profit: newTotalProfit.toString(),
+        madina_v7_payment_ledger: JSON.stringify(updatedPaymentLedger),
+        madina_v7_cash_ledger: JSON.stringify(updatedCashLedger),
       });
 
       // ── UNKNOWN: verify by reading the due_collection_log back ─
@@ -5929,16 +6182,16 @@ export default function Home() {
       // Closing Cash = Opening Cash + Cash IN - Cash OUT (expenses are Cash OUT).
       const freshCashLedger = await fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current);
       const expenseCashEntry = {
-        ledgerId:        `CASH-EXP-${Date.now()}-${genId()}`,
-        transactionId:   expenseTransactionId,
-        category:        finalCategory,
-        note:            expenseNote || '',
-        amount:          amt,
-        type:            'EXPENSE' as const,
-        direction:       'OUT' as const,
-        paymentMethod:   expensePaymentMethod,
-        timestamp:       today.toISOString(),
-        dateString:      newEntry.dateString,
+        ledgerId: `CASH-EXP-${Date.now()}-${genId()}`,
+        transactionId: expenseTransactionId,
+        category: finalCategory,
+        note: expenseNote || '',
+        amount: amt,
+        type: 'EXPENSE' as const,
+        direction: 'OUT' as const,
+        paymentMethod: expensePaymentMethod,
+        timestamp: today.toISOString(),
+        dateString: newEntry.dateString,
       };
       const updatedCashLedger = [expenseCashEntry, ...freshCashLedger];
       setCashLedger(updatedCashLedger);
@@ -5946,7 +6199,7 @@ export default function Home() {
       // Write both atomically so expense and cash ledger never diverge.
       // We set the expense list optimistically above; now confirm the write.
       const writeOk = await cloudMultiSet({
-        madina_v7_expenses:    JSON.stringify(updated),
+        madina_v7_expenses: JSON.stringify(updated),
         madina_v7_cash_ledger: JSON.stringify(updatedCashLedger),
       });
       if (!writeOk) {
@@ -5998,7 +6251,7 @@ export default function Home() {
     setCashLedger(updatedCashAfterExpenseDel);
 
     await cloudMultiSet({
-      madina_v7_expenses:    JSON.stringify(updated),
+      madina_v7_expenses: JSON.stringify(updated),
       madina_v7_cash_ledger: JSON.stringify(updatedCashAfterExpenseDel),
     });
     playSound('delete');
@@ -6866,7 +7119,7 @@ export default function Home() {
             'info'
           );
         }
-      } catch {}
+      } catch { }
     };
     if (isLoggedIn) {
       const timer = setTimeout(checkDailyBackupReminder, 3000);
@@ -6907,7 +7160,7 @@ export default function Home() {
       }
     }, 5000);
     return () => clearTimeout(timer);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoggedIn, isMounted]);
 
   // ============================================================
@@ -7229,8 +7482,8 @@ export default function Home() {
     const deleteWriteResult = await cloudMultiSet({
       madina_v7_invoices: JSON.stringify(updatedInvoices),
       madina_v7_due_list: JSON.stringify(updatedDueList),
-      madina_v7_sales:    newSales.toString(),
-      madina_v7_profit:   newProfit.toString(),
+      madina_v7_sales: newSales.toString(),
+      madina_v7_profit: newProfit.toString(),
     });
 
     if (deleteWriteResult !== 'ok') {
@@ -7439,12 +7692,12 @@ export default function Home() {
       <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex flex-col items-center justify-center gap-4">
         <style>{CSS_SPIN}</style>
         <div className="relative">
-          <div style={{animation:'spin-slow 2s linear infinite'}} className="w-16 h-16 rounded-full border-4 border-indigo-500/20 border-t-indigo-400"></div>
+          <div style={{ animation: 'spin-slow 2s linear infinite' }} className="w-16 h-16 rounded-full border-4 border-indigo-500/20 border-t-indigo-400"></div>
           <div className="absolute inset-0 flex items-center justify-center">
             <span className="text-2xl">💊</span>
           </div>
         </div>
-        <p style={{animation:'fadein 0.5s ease'}} className="text-indigo-400 font-bold text-sm tracking-widest uppercase">Loading...</p>
+        <p style={{ animation: 'fadein 0.5s ease' }} className="text-indigo-400 font-bold text-sm tracking-widest uppercase">Loading...</p>
       </div>
     );
   }
@@ -7644,225 +7897,225 @@ export default function Home() {
               </div>
 
               <div className="lg-rise lg-d1">
-            {!showForgotPass ? (
-              <div key="signin" className="lg-fade">
+                {!showForgotPass ? (
+                  <div key="signin" className="lg-fade">
 
-                {/* Role switch — sliding pill */}
-                <div className={`relative grid grid-cols-2 p-[3px] rounded-lg mb-4 ${dk ? 'bg-slate-950/70 ring-1 ring-slate-800' : 'bg-slate-100'}`}>
-                  <div
-                    className={`lg-slide absolute top-[3px] bottom-[3px] left-[3px] rounded-md ${dk ? 'bg-slate-700' : 'bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12)]'}`}
-                    style={{ width: 'calc(50% - 3px)', transform: loginRole === "admin" ? 'translateX(0)' : 'translateX(100%)' }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setLoginRole("admin")}
-                    className={`relative z-10 h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-300 ${loginRole === "admin" ? (dk ? 'text-white' : 'text-slate-900') : (dk ? 'text-slate-500 hover:text-slate-300' : 'text-slate-500 hover:text-slate-700')}`}
-                  >
-                    <LgShield className="w-3 h-3" /> {t("Admin", "অ্যাডমিন")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLoginRole("staff")}
-                    className={`relative z-10 h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-300 ${loginRole === "staff" ? (dk ? 'text-white' : 'text-slate-900') : (dk ? 'text-slate-500 hover:text-slate-300' : 'text-slate-500 hover:text-slate-700')}`}
-                  >
-                    <LgUsers className="w-3 h-3" /> {t("Staff", "স্টাফ")}
-                  </button>
-                </div>
-
-                <div className={`flex flex-col gap-3 ${loginShake ? 'lg-shake' : ''}`}>
-                  <div>
-                    <label className={labelCls}>{t("Username", "ইউজারনেম")}</label>
-                    <div className="relative group">
-                      <LgUser className={iconCls} />
-                      <input
-                        type="text"
-                        name="username"
-                        autoComplete="username"
-                        value={loginUsername}
-                        onChange={e => setLoginUsername(e.target.value)}
-                        onKeyDown={e => e.key === "Enter" && handleLogin()}
-                        placeholder={t("Enter username", "ইউজারনেম লিখুন")}
-                        className={inputCls}
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <label className={labelCls}>{t("Password", "পাসওয়ার্ড")}</label>
-                      <button
-                        type="button"
-                        onClick={() => { setShowForgotPass(true); setForgotStep("send"); setForgotError(""); setForgotCodeInput(""); setForgotNewUsername(""); setForgotNewPass(""); }}
-                        className="text-[11.5px] font-medium text-indigo-500 hover:text-indigo-600 -mt-1 transition-colors"
-                      >
-                        {t("Forgot?", "ভুলে গেছেন?")}
-                      </button>
-                    </div>
-                    <div className="relative group">
-                      <LgLock className={iconCls} />
-                      <input
-                        type={showLoginPass ? "text" : "password"}
-                        name="password"
-                        autoComplete="current-password"
-                        value={loginPassword}
-                        onChange={e => setLoginPassword(e.target.value)}
-                        onKeyDown={e => e.key === "Enter" && handleLogin()}
-                        placeholder={t("Enter password", "পাসওয়ার্ড লিখুন")}
-                        className={`${inputCls} !pr-9`}
+                    {/* Role switch — sliding pill */}
+                    <div className={`relative grid grid-cols-2 p-[3px] rounded-lg mb-4 ${dk ? 'bg-slate-950/70 ring-1 ring-slate-800' : 'bg-slate-100'}`}>
+                      <div
+                        className={`lg-slide absolute top-[3px] bottom-[3px] left-[3px] rounded-md ${dk ? 'bg-slate-700' : 'bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12)]'}`}
+                        style={{ width: 'calc(50% - 3px)', transform: loginRole === "admin" ? 'translateX(0)' : 'translateX(100%)' }}
                       />
                       <button
                         type="button"
-                        onClick={() => setShowLoginPass(!showLoginPass)}
-                        aria-label={showLoginPass ? "Hide password" : "Show password"}
-                        className={`absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center transition-colors ${dk ? 'text-slate-500 hover:text-slate-300 hover:bg-slate-800' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'}`}
+                        onClick={() => setLoginRole("admin")}
+                        className={`relative z-10 h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-300 ${loginRole === "admin" ? (dk ? 'text-white' : 'text-slate-900') : (dk ? 'text-slate-500 hover:text-slate-300' : 'text-slate-500 hover:text-slate-700')}`}
                       >
-                        {showLoginPass ? <LgEyeOff className="w-3.5 h-3.5" /> : <LgEye className="w-3.5 h-3.5" />}
+                        <LgShield className="w-3 h-3" /> {t("Admin", "অ্যাডমিন")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLoginRole("staff")}
+                        className={`relative z-10 h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-300 ${loginRole === "staff" ? (dk ? 'text-white' : 'text-slate-900') : (dk ? 'text-slate-500 hover:text-slate-300' : 'text-slate-500 hover:text-slate-700')}`}
+                      >
+                        <LgUsers className="w-3 h-3" /> {t("Staff", "স্টাফ")}
                       </button>
                     </div>
-                  </div>
 
-                  {loginError && (
-                    <div key={loginError + String(loginShake)} className={`lg-fade flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
-                      <LgAlert className="w-4 h-4 shrink-0" />
-                      <span>{loginError}</span>
-                    </div>
-                  )}
-
-                  <button type="button" onClick={handleLogin} disabled={loginLoading} className={primaryBtnCls}>
-                    {loginLoading ? (
-                      <>
-                        <span className={`lg-spin w-4 h-4 rounded-full border-2 ${dk ? 'border-slate-900/25 border-t-slate-900' : 'border-white/30 border-t-white'}`} />
-                        {t("Verifying...", "যাচাই হচ্ছে...")}
-                      </>
-                    ) : (
-                      <>
-                        {t("Sign in", "লগইন")}
-                        <LgArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/btn:translate-x-0.5" />
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div key="reset" className="lg-fade">
-                <div className="flex items-center gap-2 mb-5">
-                  <button
-                    type="button"
-                    onClick={() => { setShowForgotPass(false); setForgotStep("send"); setForgotCodeInput(""); setForgotNewUsername(""); setForgotNewPass(""); setForgotError(""); }}
-                    aria-label={t("Back to Login", "লগইনে ফিরুন")}
-                    className={`w-8 h-8 -ml-1 rounded-lg flex items-center justify-center transition-colors ${dk ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
-                  >
-                    <LgArrowLeft className="w-4 h-4" />
-                  </button>
-                  <h3 className={`text-[15px] font-semibold ${dk ? 'text-white' : 'text-slate-900'}`}>{t("Reset password", "পাসওয়ার্ড রিসেট")}</h3>
-                </div>
-
-                {/* Step indicator */}
-                <div className="flex gap-1.5 mb-5">
-                  {[0, 1, 2].map(i => (
-                    <div key={i} className={`h-1 flex-1 rounded-full transition-colors duration-500 ${i <= stepIdx ? 'bg-indigo-500' : (dk ? 'bg-slate-800' : 'bg-slate-200')}`} />
-                  ))}
-                </div>
-
-                {forgotStep === "send" && (
-                  <div key="s-send" className="lg-fade flex flex-col gap-3">
-                    <p className={`text-[13px] leading-relaxed ${mutedCls}`}>{t(
-                      "We'll send a one-time code to your Telegram to verify it's really you.",
-                      "আপনার পরিচয় যাচাইয়ের জন্য টেলিগ্রামে একটি ওয়ান-টাইম কোড পাঠানো হবে।"
-                    )}</p>
-                    {forgotError && (
-                      <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
-                        <LgAlert className="w-4 h-4 shrink-0" /><span>{forgotError}</span>
+                    <div className={`flex flex-col gap-3 ${loginShake ? 'lg-shake' : ''}`}>
+                      <div>
+                        <label className={labelCls}>{t("Username", "ইউজারনেম")}</label>
+                        <div className="relative group">
+                          <LgUser className={iconCls} />
+                          <input
+                            type="text"
+                            name="username"
+                            autoComplete="username"
+                            value={loginUsername}
+                            onChange={e => setLoginUsername(e.target.value)}
+                            onKeyDown={e => e.key === "Enter" && handleLogin()}
+                            placeholder={t("Enter username", "ইউজারনেম লিখুন")}
+                            className={inputCls}
+                          />
+                        </div>
                       </div>
-                    )}
-                    <button type="button" onClick={handleSendResetCode} disabled={forgotSending} className={primaryBtnCls}>
-                      {forgotSending ? (
-                        <>
-                          <span className={`lg-spin w-4 h-4 rounded-full border-2 ${dk ? 'border-slate-900/25 border-t-slate-900' : 'border-white/30 border-t-white'}`} />
-                          {t("Sending...", "পাঠানো হচ্ছে...")}
-                        </>
-                      ) : (
-                        <><LgSend className="w-4 h-4" /> {t("Send code to Telegram", "টেলিগ্রামে কোড পাঠান")}</>
+
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <label className={labelCls}>{t("Password", "পাসওয়ার্ড")}</label>
+                          <button
+                            type="button"
+                            onClick={() => { setShowForgotPass(true); setForgotStep("send"); setForgotError(""); setForgotCodeInput(""); setForgotNewUsername(""); setForgotNewPass(""); }}
+                            className="text-[11.5px] font-medium text-indigo-500 hover:text-indigo-600 -mt-1 transition-colors"
+                          >
+                            {t("Forgot?", "ভুলে গেছেন?")}
+                          </button>
+                        </div>
+                        <div className="relative group">
+                          <LgLock className={iconCls} />
+                          <input
+                            type={showLoginPass ? "text" : "password"}
+                            name="password"
+                            autoComplete="current-password"
+                            value={loginPassword}
+                            onChange={e => setLoginPassword(e.target.value)}
+                            onKeyDown={e => e.key === "Enter" && handleLogin()}
+                            placeholder={t("Enter password", "পাসওয়ার্ড লিখুন")}
+                            className={`${inputCls} !pr-9`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowLoginPass(!showLoginPass)}
+                            aria-label={showLoginPass ? "Hide password" : "Show password"}
+                            className={`absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center transition-colors ${dk ? 'text-slate-500 hover:text-slate-300 hover:bg-slate-800' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'}`}
+                          >
+                            {showLoginPass ? <LgEyeOff className="w-3.5 h-3.5" /> : <LgEye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {loginError && (
+                        <div key={loginError + String(loginShake)} className={`lg-fade flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
+                          <LgAlert className="w-4 h-4 shrink-0" />
+                          <span>{loginError}</span>
+                        </div>
                       )}
-                    </button>
-                  </div>
-                )}
 
-                {forgotStep === "verify" && (
-                  <div key="s-verify" className="lg-fade flex flex-col gap-3">
-                    <p className={`text-[13px] leading-relaxed ${mutedCls}`}>{t("Enter the 6-digit code sent to your Telegram.", "আপনার টেলিগ্রামে পাঠানো ৬-সংখ্যার কোডটি লিখুন।")}</p>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      value={forgotCodeInput}
-                      onChange={e => setForgotCodeInput(e.target.value.replace(/\D/g, ""))}
-                      onKeyDown={e => e.key === "Enter" && handleVerifyResetCode()}
-                      placeholder="••••••"
-                      className={`w-full h-11 rounded-lg border text-center text-lg tracking-[0.6em] font-mono outline-none transition-all duration-200 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 ${dk ? 'bg-slate-950/60 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}
-                    />
-                    {forgotError && (
-                      <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
-                        <LgAlert className="w-4 h-4 shrink-0" /><span>{forgotError}</span>
+                      <button type="button" onClick={handleLogin} disabled={loginLoading} className={primaryBtnCls}>
+                        {loginLoading ? (
+                          <>
+                            <span className={`lg-spin w-4 h-4 rounded-full border-2 ${dk ? 'border-slate-900/25 border-t-slate-900' : 'border-white/30 border-t-white'}`} />
+                            {t("Verifying...", "যাচাই হচ্ছে...")}
+                          </>
+                        ) : (
+                          <>
+                            {t("Sign in", "লগইন")}
+                            <LgArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/btn:translate-x-0.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div key="reset" className="lg-fade">
+                    <div className="flex items-center gap-2 mb-5">
+                      <button
+                        type="button"
+                        onClick={() => { setShowForgotPass(false); setForgotStep("send"); setForgotCodeInput(""); setForgotNewUsername(""); setForgotNewPass(""); setForgotError(""); }}
+                        aria-label={t("Back to Login", "লগইনে ফিরুন")}
+                        className={`w-8 h-8 -ml-1 rounded-lg flex items-center justify-center transition-colors ${dk ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                      >
+                        <LgArrowLeft className="w-4 h-4" />
+                      </button>
+                      <h3 className={`text-[15px] font-semibold ${dk ? 'text-white' : 'text-slate-900'}`}>{t("Reset password", "পাসওয়ার্ড রিসেট")}</h3>
+                    </div>
+
+                    {/* Step indicator */}
+                    <div className="flex gap-1.5 mb-5">
+                      {[0, 1, 2].map(i => (
+                        <div key={i} className={`h-1 flex-1 rounded-full transition-colors duration-500 ${i <= stepIdx ? 'bg-indigo-500' : (dk ? 'bg-slate-800' : 'bg-slate-200')}`} />
+                      ))}
+                    </div>
+
+                    {forgotStep === "send" && (
+                      <div key="s-send" className="lg-fade flex flex-col gap-3">
+                        <p className={`text-[13px] leading-relaxed ${mutedCls}`}>{t(
+                          "We'll send a one-time code to your Telegram to verify it's really you.",
+                          "আপনার পরিচয় যাচাইয়ের জন্য টেলিগ্রামে একটি ওয়ান-টাইম কোড পাঠানো হবে।"
+                        )}</p>
+                        {forgotError && (
+                          <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
+                            <LgAlert className="w-4 h-4 shrink-0" /><span>{forgotError}</span>
+                          </div>
+                        )}
+                        <button type="button" onClick={handleSendResetCode} disabled={forgotSending} className={primaryBtnCls}>
+                          {forgotSending ? (
+                            <>
+                              <span className={`lg-spin w-4 h-4 rounded-full border-2 ${dk ? 'border-slate-900/25 border-t-slate-900' : 'border-white/30 border-t-white'}`} />
+                              {t("Sending...", "পাঠানো হচ্ছে...")}
+                            </>
+                          ) : (
+                            <><LgSend className="w-4 h-4" /> {t("Send code to Telegram", "টেলিগ্রামে কোড পাঠান")}</>
+                          )}
+                        </button>
                       </div>
                     )}
-                    <button type="button" onClick={handleVerifyResetCode} className={primaryBtnCls}>
-                      {t("Verify code", "কোড যাচাই করুন")}
-                      <LgArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/btn:translate-x-0.5" />
-                    </button>
-                    <button type="button" onClick={handleSendResetCode} disabled={forgotSending} className="text-[13px] font-medium text-indigo-500 hover:text-indigo-600 text-center transition-colors disabled:opacity-60">
-                      {forgotSending ? t("Sending...", "পাঠানো হচ্ছে...") : t("Didn't get it? Resend code", "পাননি? আবার পাঠান")}
-                    </button>
-                  </div>
-                )}
 
-                {forgotStep === "newpass" && (
-                  <div key="s-new" className="lg-fade flex flex-col gap-3">
-                    <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-emerald-50 border-emerald-100 text-emerald-700'}`}>
-                      <LgCheck className="w-4 h-4 shrink-0" />
-                      <span>{t("Identity verified. Set your new login.", "পরিচয় যাচাই হয়েছে। নতুন লগইন দিন।")}</span>
-                    </div>
-                    <div>
-                      <label className={labelCls}>{t("New Username", "নতুন ইউজারনেম")}</label>
-                      <div className="relative group">
-                        <LgUser className={iconCls} />
+                    {forgotStep === "verify" && (
+                      <div key="s-verify" className="lg-fade flex flex-col gap-3">
+                        <p className={`text-[13px] leading-relaxed ${mutedCls}`}>{t("Enter the 6-digit code sent to your Telegram.", "আপনার টেলিগ্রামে পাঠানো ৬-সংখ্যার কোডটি লিখুন।")}</p>
                         <input
                           type="text"
-                          value={forgotNewUsername}
-                          onChange={e => setForgotNewUsername(e.target.value)}
-                          placeholder={t("New username", "নতুন ইউজারনেম")}
-                          className={inputCls}
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          value={forgotCodeInput}
+                          onChange={e => setForgotCodeInput(e.target.value.replace(/\D/g, ""))}
+                          onKeyDown={e => e.key === "Enter" && handleVerifyResetCode()}
+                          placeholder="••••••"
+                          className={`w-full h-11 rounded-lg border text-center text-lg tracking-[0.6em] font-mono outline-none transition-all duration-200 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 ${dk ? 'bg-slate-950/60 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}
                         />
-                      </div>
-                    </div>
-                    <div>
-                      <label className={labelCls}>{t("New Password", "নতুন পাসওয়ার্ড")}</label>
-                      <div className="relative group">
-                        <LgLock className={iconCls} />
-                        <input
-                          type="password"
-                          autoComplete="new-password"
-                          value={forgotNewPass}
-                          onChange={e => setForgotNewPass(e.target.value)}
-                          onKeyDown={e => e.key === "Enter" && handleResetCredentials()}
-                          placeholder={t("New password", "নতুন পাসওয়ার্ড")}
-                          className={inputCls}
-                        />
-                      </div>
-                    </div>
-                    {forgotError && (
-                      <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
-                        <LgAlert className="w-4 h-4 shrink-0" /><span>{forgotError}</span>
+                        {forgotError && (
+                          <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
+                            <LgAlert className="w-4 h-4 shrink-0" /><span>{forgotError}</span>
+                          </div>
+                        )}
+                        <button type="button" onClick={handleVerifyResetCode} className={primaryBtnCls}>
+                          {t("Verify code", "কোড যাচাই করুন")}
+                          <LgArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/btn:translate-x-0.5" />
+                        </button>
+                        <button type="button" onClick={handleSendResetCode} disabled={forgotSending} className="text-[13px] font-medium text-indigo-500 hover:text-indigo-600 text-center transition-colors disabled:opacity-60">
+                          {forgotSending ? t("Sending...", "পাঠানো হচ্ছে...") : t("Didn't get it? Resend code", "পাননি? আবার পাঠান")}
+                        </button>
                       </div>
                     )}
-                    <button type="button" onClick={handleResetCredentials} className={primaryBtnCls}>
-                      {t("Save new login", "নতুন লগইন সংরক্ষণ")}
-                    </button>
+
+                    {forgotStep === "newpass" && (
+                      <div key="s-new" className="lg-fade flex flex-col gap-3">
+                        <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-emerald-50 border-emerald-100 text-emerald-700'}`}>
+                          <LgCheck className="w-4 h-4 shrink-0" />
+                          <span>{t("Identity verified. Set your new login.", "পরিচয় যাচাই হয়েছে। নতুন লগইন দিন।")}</span>
+                        </div>
+                        <div>
+                          <label className={labelCls}>{t("New Username", "নতুন ইউজারনেম")}</label>
+                          <div className="relative group">
+                            <LgUser className={iconCls} />
+                            <input
+                              type="text"
+                              value={forgotNewUsername}
+                              onChange={e => setForgotNewUsername(e.target.value)}
+                              placeholder={t("New username", "নতুন ইউজারনেম")}
+                              className={inputCls}
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className={labelCls}>{t("New Password", "নতুন পাসওয়ার্ড")}</label>
+                          <div className="relative group">
+                            <LgLock className={iconCls} />
+                            <input
+                              type="password"
+                              autoComplete="new-password"
+                              value={forgotNewPass}
+                              onChange={e => setForgotNewPass(e.target.value)}
+                              onKeyDown={e => e.key === "Enter" && handleResetCredentials()}
+                              placeholder={t("New password", "নতুন পাসওয়ার্ড")}
+                              className={inputCls}
+                            />
+                          </div>
+                        </div>
+                        {forgotError && (
+                          <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
+                            <LgAlert className="w-4 h-4 shrink-0" /><span>{forgotError}</span>
+                          </div>
+                        )}
+                        <button type="button" onClick={handleResetCredentials} className={primaryBtnCls}>
+                          {t("Save new login", "নতুন লগইন সংরক্ষণ")}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
-              </div>
-            )}
               </div>
 
               {/* Footer — clock + language switch */}
@@ -7979,6 +8232,141 @@ export default function Home() {
   };
 
   // ============================================================
+  // AI ASSISTANT — tool executor
+  // ------------------------------------------------------------
+  // Every branch here matches one entry in AI_TOOL_DECLARATIONS above.
+  // Mutating branches reuse the SAME race-safe cloud helpers the rest of
+  // the app uses (updateMedicinesOnCloud / appendStockMovements /
+  // appendAuditEntry / handleUpdateAdvancedConfig), so an AI-applied fix
+  // is indistinguishable in the ledgers from a human-applied one — it is
+  // fully auditable and never bypasses Firebase sync.
+  // ============================================================
+  const findMedicineForAi = (nameOrId: string): any | null => {
+    const list = medicinesRef.current;
+    if (!nameOrId) return null;
+    const byId = list.find(m => String(m.id) === String(nameOrId).replace(/^#/, ''));
+    if (byId) return byId;
+    const lower = String(nameOrId).trim().toLowerCase();
+    const exact = list.find(m => (m.name || '').toLowerCase() === lower);
+    if (exact) return exact;
+    const partial = list.filter(m => (m.name || '').toLowerCase().includes(lower));
+    return partial.length === 1 ? partial[0] : null;
+  };
+
+  const runAiTool = async (name: string, args: any): Promise<{ ok: boolean; summary: string }> => {
+    try {
+      switch (name) {
+        case 'get_shop_diagnostics': {
+          return { ok: true, summary: buildAiContext() };
+        }
+
+        case 'find_medicines': {
+          const q = String(args?.query || '').trim().toLowerCase();
+          const matches = medicinesRef.current
+            .filter(m => (m.name || '').toLowerCase().includes(q))
+            .slice(0, 10)
+            .map(m => `#${m.id} ${m.name} | stock ${m.stock} | expires ${m.expire || 'n/a'} | price ${m.price}`);
+          return { ok: true, summary: matches.length ? matches.join('\n') : `No medicine matching "${args?.query}" was found.` };
+        }
+
+        case 'adjust_stock': {
+          const med = findMedicineForAi(args?.medicine);
+          if (!med) return { ok: false, summary: `Could not find exactly one medicine matching "${args?.medicine}". Use find_medicines first to get the exact name or #id.` };
+          const newStock = Math.max(0, Math.round(Number(args?.new_stock)));
+          if (!Number.isFinite(newStock)) return { ok: false, summary: 'new_stock must be a valid number.' };
+          const oldStock = med.stock;
+          const ok = await updateMedicinesOnCloud(list => list.map(m => m.id === med.id ? { ...m, stock: newStock } : m));
+          if (ok) {
+            const now = new Date();
+            await appendStockMovements(buildStockMovementEntries(
+              'ADJUSTMENT', `AI-${Date.now()}`, args?.reason || 'AI assistant stock correction',
+              { [med.id]: Math.abs(newStock - oldStock) }, [{ ...med, stock: oldStock }], now.toISOString(), toLocalISODate(now)
+            ));
+            await appendAuditEntry({ action: 'AI_STOCK_ADJUSTMENT', affectedRecord: med.name, previousValue: oldStock, newValue: newStock, note: args?.reason || '' });
+          }
+          return ok
+            ? { ok: true, summary: `Stock for ${med.name} changed from ${oldStock} to ${newStock}.` }
+            : { ok: false, summary: `Could not save the stock change for ${med.name} — check the connection and try again.` };
+        }
+
+        case 'fix_expiry_date': {
+          const med = findMedicineForAi(args?.medicine);
+          if (!med) return { ok: false, summary: `Could not find exactly one medicine matching "${args?.medicine}". Use find_medicines first.` };
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(args?.new_expiry || ''))) return { ok: false, summary: 'new_expiry must be in YYYY-MM-DD format.' };
+          const oldExpire = med.expire;
+          const ok = await updateMedicinesOnCloud(list => list.map(m => m.id === med.id ? { ...m, expire: args.new_expiry } : m));
+          if (ok) await appendAuditEntry({ action: 'AI_EXPIRY_FIX', affectedRecord: med.name, previousValue: oldExpire, newValue: args.new_expiry });
+          return ok
+            ? { ok: true, summary: `Expiry for ${med.name} changed from ${oldExpire || 'n/a'} to ${args.new_expiry}.` }
+            : { ok: false, summary: `Could not save the expiry change for ${med.name} — check the connection and try again.` };
+        }
+
+        case 'update_shop_settings': {
+          const nextCurrency = args?.currency_symbol ?? currencySymbol;
+          const nextVat = args?.vat_percentage !== undefined ? String(args.vat_percentage) : vatPercentage;
+          const nextThreshold = args?.low_stock_threshold !== undefined ? String(Math.max(0, Math.round(Number(args.low_stock_threshold)))) : lowStockThreshold;
+          const nextFooter = args?.receipt_footer ?? receiptFooterMsg;
+          const changed: string[] = [];
+          if (args?.currency_symbol) changed.push(`currency → ${nextCurrency}`);
+          if (args?.vat_percentage !== undefined) changed.push(`VAT → ${nextVat}%`);
+          if (args?.low_stock_threshold !== undefined) changed.push(`low-stock alert → ${nextThreshold}`);
+          if (args?.receipt_footer) changed.push('receipt footer updated');
+          if (!changed.length) return { ok: false, summary: 'No settings fields were given to change.' };
+          handleUpdateAdvancedConfig(nextCurrency, nextVat, nextThreshold, nextFooter);
+          await appendAuditEntry({ action: 'AI_SETTINGS_UPDATE', note: changed.join(', ') });
+          return { ok: true, summary: `Settings updated: ${changed.join(', ')}.` };
+        }
+
+        case 'add_audit_note': {
+          const note = String(args?.note || '').trim();
+          if (!note) return { ok: false, summary: 'No note text was given.' };
+          await appendAuditEntry({ action: 'AI_NOTE', note });
+          return { ok: true, summary: `Note logged: "${note}"` };
+        }
+
+        default:
+          return { ok: false, summary: `Unknown tool: ${name}` };
+      }
+    } catch (e: any) {
+      return { ok: false, summary: `The fix failed: ${e?.message || 'unknown error'}. Nothing was changed.` };
+    }
+  };
+
+  // ============================================================
+  // AI ASSISTANT — daily token-usage meter (client-side, per device)
+  // ------------------------------------------------------------
+  // Gemini returns usageMetadata.totalTokenCount per call; /api/gemini
+  // forwards it back as `usage`. We keep a running total for "today"
+  // in localStorage (device-local, like theme/sound) purely so the
+  // meter in the panel has something real to show. It auto-resets the
+  // first time a new calendar day is seen.
+  // ============================================================
+  const todayKeyForUsage = () => toLocalISODate(new Date());
+  const [aiUsage, setAiUsage] = useState<{ used: number; limit: number; day: string }>(() => {
+    if (typeof window === 'undefined') return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: '' };
+    try {
+      const raw = localStorage.getItem('madina_v7_ai_token_usage');
+      const parsed = raw ? JSON.parse(raw) : null;
+      const today = toLocalISODate(new Date());
+      if (parsed && parsed.day === today) return { used: parsed.used || 0, limit: AI_DAILY_TOKEN_LIMIT, day: today };
+      return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: today };
+    } catch {
+      return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: toLocalISODate(new Date()) };
+    }
+  });
+
+  const recordAiUsage = useCallback((totalTokens: number) => {
+    setAiUsage(prev => {
+      const today = todayKeyForUsage();
+      const next = prev.day === today
+        ? { used: prev.used + (totalTokens || 0), limit: AI_DAILY_TOKEN_LIMIT, day: today }
+        : { used: (totalTokens || 0), limit: AI_DAILY_TOKEN_LIMIT, day: today };
+      try { localStorage.setItem('madina_v7_ai_token_usage', JSON.stringify(next)); } catch { /* ignore quota errors */ }
+      return next;
+    });
+  }, []);
+
+  // ============================================================
   // MAIN APP
   // ============================================================
   return (
@@ -8003,11 +8391,10 @@ export default function Home() {
         {toastQueue.map((toast, idx) => (
           <div
             key={toast.id}
-            className={`animate-toast-in pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl shadow-sm border text-sm font-bold min-w-[220px] max-w-xs ${
-              toast.type === 'success' ? (isDarkMode ? 'bg-emerald-900/90 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700') :
-              toast.type === 'error' ? (isDarkMode ? 'bg-red-900/90 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700') :
-              (isDarkMode ? 'bg-slate-800/90 border-slate-600/40 text-slate-200' : 'bg-white border-slate-200 text-slate-700')
-            }`}
+            className={`animate-toast-in pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl shadow-sm border text-sm font-bold min-w-[220px] max-w-xs ${toast.type === 'success' ? (isDarkMode ? 'bg-emerald-900/90 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700') :
+                toast.type === 'error' ? (isDarkMode ? 'bg-red-900/90 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700') :
+                  (isDarkMode ? 'bg-slate-800/90 border-slate-600/40 text-slate-200' : 'bg-white border-slate-200 text-slate-700')
+              }`}
           >
             <span className="text-base flex-shrink-0">
               {toast.type === 'success' ? '✅' : toast.type === 'error' ? '❌' : 'ℹ️'}
@@ -8078,18 +8465,17 @@ export default function Home() {
         <div className="flex items-center gap-2 text-sm">
           {/* Cloud Sync Status Badge */}
           {isFirebaseConfigured() && syncStatus !== 'idle' && (
-            <div className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl text-sm font-bold border transition ${
-              syncStatus === 'syncing' ? (isDarkMode ? 'bg-blue-500/20 border-blue-500/40 text-blue-400' : 'bg-blue-50 border-blue-200 text-blue-600') :
-              syncStatus === 'synced'  ? (isDarkMode ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400' : 'bg-emerald-50 border-emerald-200 text-emerald-600') :
-                                         (isDarkMode ? 'bg-amber-500/20 border-amber-500/40 text-amber-400' : 'bg-amber-50 border-amber-200 text-amber-600')
-            }`}>
-              {syncStatus === 'syncing' ? <><span style={{animation:'spin-slow 1s linear infinite',display:'inline-block'}}>⟳</span> {t("Syncing...", "সিঙ্ক...")}</> :
-               syncStatus === 'synced'  ? <>☁️ {t("Synced", "সিঙ্কড")}</> :
-                                          <>⚠️ {t("Offline", "অফলাইন")}</>}
+            <div className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl text-sm font-bold border transition ${syncStatus === 'syncing' ? (isDarkMode ? 'bg-blue-500/20 border-blue-500/40 text-blue-400' : 'bg-blue-50 border-blue-200 text-blue-600') :
+                syncStatus === 'synced' ? (isDarkMode ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400' : 'bg-emerald-50 border-emerald-200 text-emerald-600') :
+                  (isDarkMode ? 'bg-amber-500/20 border-amber-500/40 text-amber-400' : 'bg-amber-50 border-amber-200 text-amber-600')
+              }`}>
+              {syncStatus === 'syncing' ? <><span style={{ animation: 'spin-slow 1s linear infinite', display: 'inline-block' }}>⟳</span> {t("Syncing...", "সিঙ্ক...")}</> :
+                syncStatus === 'synced' ? <>☁️ {t("Synced", "সিঙ্কড")}</> :
+                  <>⚠️ {t("Offline", "অফলাইন")}</>}
             </div>
           )}
           {!isFirebaseConfigured() && (
-            <div title={t("Firebase not configured — app cannot save or load data!","Firebase সেটআপ হয়নি — অ্যাপ ডেটা সেভ বা লোড করতে পারবে না!")} className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl text-sm font-bold border cursor-help ${isDarkMode ? 'bg-red-900/40 border-red-700 text-red-400' : 'bg-red-50 border-red-200 text-red-500'}`}>
+            <div title={t("Firebase not configured — app cannot save or load data!", "Firebase সেটআপ হয়নি — অ্যাপ ডেটা সেভ বা লোড করতে পারবে না!")} className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl text-sm font-bold border cursor-help ${isDarkMode ? 'bg-red-900/40 border-red-700 text-red-400' : 'bg-red-50 border-red-200 text-red-500'}`}>
               ⚠️ {t("Not configured", "সেটআপ হয়নি")}
             </div>
           )}
@@ -8133,301 +8519,301 @@ export default function Home() {
         <nav className="hidden md:flex flex-col shrink-0 print:hidden overflow-y-auto" style={{ width: '200px', minWidth: '200px', background: isDarkMode ? '#0f172a' : '#1e293b', borderRight: '1px solid rgba(255,255,255,0.06)' }}>
           {/* Brand area */}
           <div style={{ padding: '14px 12px 12px', borderBottom: '1px solid rgba(255,255,255,0.07)' }}>
-            <div style={{ display:'flex', alignItems:'center', gap:'10px' }}>
-              <div style={{ width:'32px', height:'32px', borderRadius:'8px', background:'linear-gradient(135deg,#6366f1,#4338ca)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, boxShadow:'0 2px 10px rgba(99,102,241,0.45)' }}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: 'linear-gradient(135deg,#6366f1,#4338ca)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, boxShadow: '0 2px 10px rgba(99,102,241,0.45)' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" /><line x1="3" y1="6" x2="21" y2="6" /><path d="M16 10a4 4 0 0 1-8 0" /></svg>
               </div>
-              <div style={{ minWidth:0 }}>
-                <div style={{ fontSize:'14px', fontWeight:800, color:'#f8fafc', letterSpacing:'0.01em', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>Madina POS</div>
-                <div style={{ fontSize:'10px', color:'#64748b', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.09em' }}>{currentUserRole}</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '14px', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Madina POS</div>
+                <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.09em' }}>{currentUserRole}</div>
               </div>
             </div>
           </div>
 
           {/* Nav body */}
-          <div style={{ flex:1, padding:'4px 6px', display:'flex', flexDirection:'column', gap:'1px', overflowY:'auto' }}>
+          <div style={{ flex: 1, padding: '4px 6px', display: 'flex', flexDirection: 'column', gap: '1px', overflowY: 'auto' }}>
 
-          {/* Helper: nav item style */}
-          {(() => {
-            const S = {
-              item: (active: boolean): React.CSSProperties => ({
-                display:'flex', alignItems:'center', gap:'9px', padding:'8px 10px',
-                borderRadius:'7px', cursor:'pointer', border:'none', width:'100%', textAlign:'left' as const,
-                fontSize:'13px', fontWeight: active ? 700 : 600, transition:'background 0.13s, color 0.13s',
-                background: active ? 'rgba(99,102,241,0.25)' : 'transparent',
-                color: active ? '#c7d2fe' : '#cbd5e1',
-              }),
-              subItem: (active: boolean): React.CSSProperties => ({
-                display:'flex', alignItems:'center', justifyContent:'space-between', gap:'6px',
-                padding:'7px 10px 7px 32px', borderRadius:'6px', cursor:'pointer', border:'none',
-                width:'100%', textAlign:'left' as const, fontSize:'12.5px', fontWeight: active ? 700 : 600,
-                transition:'background 0.13s, color 0.13s',
-                background: active ? 'rgba(99,102,241,0.22)' : 'transparent',
-                color: active ? '#c7d2fe' : '#94a3b8',
-              }),
-              group: (active: boolean, open: boolean): React.CSSProperties => ({
-                display:'flex', alignItems:'center', justifyContent:'space-between', gap:'9px',
-                padding:'8px 10px', borderRadius:'7px', cursor:'pointer', border:'none', width:'100%',
-                textAlign:'left' as const, fontSize:'13px', fontWeight: 700,
-                background: active ? 'rgba(255,255,255,0.07)' : 'transparent',
-                color: active ? '#f1f5f9' : '#94a3b8', transition:'background 0.13s, color 0.13s',
-              }),
-              sectionLabel: { fontSize:'10px', fontWeight:800, color:'#475569', textTransform:'uppercase' as const, letterSpacing:'0.12em', padding:'12px 10px 4px', userSelect:'none' as const },
-              badge: (color: string): React.CSSProperties => ({ fontSize:'10px', fontWeight:700, padding:'1px 6px', borderRadius:'10px', background:color, color:'#fff', minWidth:'18px', textAlign:'center' as const, flexShrink:0 }),
-              chevron: (open: boolean): React.CSSProperties => ({ transition:'transform 0.2s', transform: open ? 'rotate(180deg)' : 'rotate(0deg)', flexShrink:0, color:'#64748b' }),
-            };
+            {/* Helper: nav item style */}
+            {(() => {
+              const S = {
+                item: (active: boolean): React.CSSProperties => ({
+                  display: 'flex', alignItems: 'center', gap: '9px', padding: '8px 10px',
+                  borderRadius: '7px', cursor: 'pointer', border: 'none', width: '100%', textAlign: 'left' as const,
+                  fontSize: '13px', fontWeight: active ? 700 : 600, transition: 'background 0.13s, color 0.13s',
+                  background: active ? 'rgba(99,102,241,0.25)' : 'transparent',
+                  color: active ? '#c7d2fe' : '#cbd5e1',
+                }),
+                subItem: (active: boolean): React.CSSProperties => ({
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px',
+                  padding: '7px 10px 7px 32px', borderRadius: '6px', cursor: 'pointer', border: 'none',
+                  width: '100%', textAlign: 'left' as const, fontSize: '12.5px', fontWeight: active ? 700 : 600,
+                  transition: 'background 0.13s, color 0.13s',
+                  background: active ? 'rgba(99,102,241,0.22)' : 'transparent',
+                  color: active ? '#c7d2fe' : '#94a3b8',
+                }),
+                group: (active: boolean, open: boolean): React.CSSProperties => ({
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '9px',
+                  padding: '8px 10px', borderRadius: '7px', cursor: 'pointer', border: 'none', width: '100%',
+                  textAlign: 'left' as const, fontSize: '13px', fontWeight: 700,
+                  background: active ? 'rgba(255,255,255,0.07)' : 'transparent',
+                  color: active ? '#f1f5f9' : '#94a3b8', transition: 'background 0.13s, color 0.13s',
+                }),
+                sectionLabel: { fontSize: '10px', fontWeight: 800, color: '#475569', textTransform: 'uppercase' as const, letterSpacing: '0.12em', padding: '12px 10px 4px', userSelect: 'none' as const },
+                badge: (color: string): React.CSSProperties => ({ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '10px', background: color, color: '#fff', minWidth: '18px', textAlign: 'center' as const, flexShrink: 0 }),
+                chevron: (open: boolean): React.CSSProperties => ({ transition: 'transform 0.2s', transform: open ? 'rotate(180deg)' : 'rotate(0deg)', flexShrink: 0, color: '#64748b' }),
+              };
 
-            const Icon = {
-              pos:     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg>,
-              dash:    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>,
-              inv:     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>,
-              stockin: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2v20M2 12l10 10 10-10"/></svg>,
-              newprod: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>,
-              purch:   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>,
-              company: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>,
-              invoice: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>,
-              due:     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>,
-              duecol:  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>,
-              ret:     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-4.97"/></svg>,
-              exp:     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>,
-              report:  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>,
-              closing: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>,
-              daily:   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
-              monthly: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/></svg>,
-              set:     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>,
-              perm:    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
-              recon:   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>,
-              chevron: <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9"/></svg>,
-            };
+              const Icon = {
+                pos: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" /><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" /></svg>,
+                dash: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /></svg>,
+                inv: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /></svg>,
+                stockin: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2v20M2 12l10 10 10-10" /></svg>,
+                newprod: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>,
+                purch: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" /></svg>,
+                company: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><polyline points="9 22 9 12 15 12 15 22" /></svg>,
+                invoice: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" /></svg>,
+                due: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" /><line x1="1" y1="10" x2="23" y2="10" /></svg>,
+                duecol: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23" /><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>,
+                ret: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="1 4 1 10 7 10" /><path d="M3.51 15a9 9 0 1 0 .49-4.97" /></svg>,
+                exp: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="1" x2="12" y2="23" /><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>,
+                report: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>,
+                closing: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></svg>,
+                daily: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>,
+                monthly: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /><path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01" /></svg>,
+                set: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>,
+                perm: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>,
+                recon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>,
+                chevron: <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>,
+              };
 
-            const inventoryActive = ["inventory","procurement","new_product"].includes(activeTab);
-            const purchasesActive = ["purchase_history","company_purchase_history"].includes(activeTab);
-            const salesActive     = ["invoices","due_list","monthly_due","due_collection","returns","expense_tracker"].includes(activeTab);
-            const reportsActive   = ["report","closing_report","daily_report","monthly_report"].includes(activeTab);
-            const adminActive     = ["modules_menu","reconciliation"].includes(activeTab);
+              const inventoryActive = ["inventory", "procurement", "new_product"].includes(activeTab);
+              const purchasesActive = ["purchase_history", "company_purchase_history"].includes(activeTab);
+              const salesActive = ["invoices", "due_list", "monthly_due", "due_collection", "returns", "expense_tracker"].includes(activeTab);
+              const reportsActive = ["report", "closing_report", "daily_report", "monthly_report"].includes(activeTab);
+              const adminActive = ["modules_menu", "reconciliation"].includes(activeTab);
 
-            const invOpen  = openGroups.inventory || inventoryActive;
-            const purOpen  = openGroups.purchases || purchasesActive;
-            const salOpen  = openGroups.sales     || salesActive;
-            const repOpen  = openGroups.reports   || reportsActive;
-            const admOpen  = openGroups.admin     || adminActive;
+              const invOpen = openGroups.inventory || inventoryActive;
+              const purOpen = openGroups.purchases || purchasesActive;
+              const salOpen = openGroups.sales || salesActive;
+              const repOpen = openGroups.reports || reportsActive;
+              const admOpen = openGroups.admin || adminActive;
 
-            return (<>
-              {/* MAIN */}
-              <div style={S.sectionLabel}>{t("Main","মেইন")}</div>
+              return (<>
+                {/* MAIN */}
+                <div style={S.sectionLabel}>{t("Main", "মেইন")}</div>
 
-              {checkShouldRenderTabOption("pos") && (
-                <button style={S.item(activeTab==="pos")} onClick={()=>{playSound('tab');navigateTab("pos");}}>
-                  <span style={{color: activeTab==="pos" ? '#818cf8':'#475569', flexShrink:0}}>{Icon.pos}</span>
-                  <span style={{flex:1}}>{t("Point of Sale","বিক্রয়")}</span>
-                  {cart.length > 0 && <span style={S.badge('#6366f1')}>{cart.length}</span>}
-                </button>
-              )}
-
-              {checkShouldRenderTabOption("analytics") && (
-                <button style={S.item(activeTab==="analytics")} onClick={()=>{playSound('tab');navigateTab("analytics");}}>
-                  <span style={{color: activeTab==="analytics" ? '#818cf8':'#475569', flexShrink:0}}>{Icon.dash}</span>
-                  <span style={{flex:1}}>{t("Dashboard","ড্যাশবোর্ড")}</span>
-                </button>
-              )}
-
-              {checkShouldRenderTabOption("ai_assistant") && (
-                <button style={S.item(activeTab==="ai_assistant")} onClick={()=>{playSound('tab');navigateTab("ai_assistant");}}>
-                  <span style={{color: activeTab==="ai_assistant" ? '#818cf8':'#475569', flexShrink:0}}><span style={{fontSize:'15px',lineHeight:1}}>🤖</span></span>
-                  <span style={{flex:1}}>{t("AI Assistant","এআই সহকারী")}</span>
-                </button>
-              )}
-
-              {/* INVENTORY GROUP */}
-              {(checkShouldRenderTabOption("inventory") || checkShouldRenderTabOption("procurement")) && (<>
-                <div style={S.sectionLabel}>{t("Inventory","ইনভেন্টরি")}</div>
-                <button style={S.group(inventoryActive, invOpen)} onClick={()=>toggleGroup("inventory")}>
-                  <span style={{display:'flex',alignItems:'center',gap:'10px'}}>
-                    <span style={{color: inventoryActive ? '#e2e8f0':'#475569', flexShrink:0}}>{Icon.inv}</span>
-                    <span>{t("Stock","স্টক")}</span>
-                  </span>
-                  <span style={{...S.chevron(invOpen), color: invOpen ? '#818cf8':'#475569'}}>{Icon.chevron}</span>
-                </button>
-                {invOpen && (<>
-                  {checkShouldRenderTabOption("inventory") && (
-                    <button style={S.subItem(activeTab==="inventory")} onClick={()=>{playSound('tab');navigateTab("inventory");}}>
-                      <span>{t("Stock List","স্টক তালিকা")}</span>
-                      <span style={S.badge(activeTab==="inventory"?'#6366f1':'#334155')}>{medicines.length}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("procurement") && (
-                    <button style={S.subItem(activeTab==="procurement")} onClick={()=>{playSound('tab');navigateTab("procurement");}}>
-                      <span>{t("Stock In","মাল কিনুন")}</span>
-                      <span style={S.badge(activeTab==="procurement"?'#6366f1':'#334155')}>{purchaseList.length}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("procurement") && (
-                    <button style={S.subItem(activeTab==="new_product")} onClick={()=>{playSound('tab');navigateTab("new_product");}}>
-                      <span>{t("Add Product","নতুন পণ্য")}</span>
-                    </button>
-                  )}
-                </>)}
-              </>)}
-
-              {/* PURCHASES GROUP */}
-              {(checkShouldRenderTabOption("purchase_history") || checkShouldRenderTabOption("company_purchase_history_view")) && (<>
-                <div style={S.sectionLabel}>{t("Purchases","ক্রয়")}</div>
-                <button style={S.group(purchasesActive, purOpen)} onClick={()=>toggleGroup("purchases")}>
-                  <span style={{display:'flex',alignItems:'center',gap:'10px'}}>
-                    <span style={{color: purchasesActive ? '#e2e8f0':'#475569', flexShrink:0}}>{Icon.purch}</span>
-                    <span>{t("Purchase History","ক্রয় ইতিহাস")}</span>
-                  </span>
-                  <span style={{...S.chevron(purOpen), color: purOpen ? '#818cf8':'#475569'}}>{Icon.chevron}</span>
-                </button>
-                {purOpen && (<>
-                  {checkShouldRenderTabOption("purchase_history") && (
-                    <button style={S.subItem(activeTab==="purchase_history")} onClick={()=>{playSound('tab');navigateTab("purchase_history");}}>
-                      <span>{t("All Purchases","সব ক্রয়")}</span>
-                      <span style={S.badge(activeTab==="purchase_history"?'#6366f1':'#334155')}>{purchaseList.length}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("company_purchase_history_view") && (
-                    <button style={S.subItem(activeTab==="company_purchase_history")} onClick={()=>{playSound('tab');navigateTab("company_purchase_history");}}>
-                      <span>{t("By Company","কোম্পানি অনু.")}</span>
-                      {companyPurchaseSummary.length > 0 && <span style={S.badge('#7c3aed')}>{companyPurchaseSummary.length}</span>}
-                    </button>
-                  )}
-                </>)}
-              </>)}
-
-              {/* SALES & DUE GROUP */}
-              {(checkShouldRenderTabOption("invoices") || checkShouldRenderTabOption("due_list_view") || checkShouldRenderTabOption("monthly_due_view") || checkShouldRenderTabOption("due_collection_view") || checkShouldRenderTabOption("returns") || checkShouldRenderTabOption("expense_tracker")) && (<>
-                <div style={S.sectionLabel}>{t("Finance","ফিন্যান্স")}</div>
-                <button style={S.group(salesActive, salOpen)} onClick={()=>toggleGroup("sales")}>
-                  <span style={{display:'flex',alignItems:'center',gap:'10px'}}>
-                    <span style={{color: salesActive ? '#e2e8f0':'#475569', flexShrink:0}}>{Icon.invoice}</span>
-                    <span>{t("Sales & Due","বিক্রয় ও বাকি")}</span>
-                  </span>
-                  <span style={{...S.chevron(salOpen), color: salOpen ? '#818cf8':'#475569'}}>{Icon.chevron}</span>
-                </button>
-                {salOpen && (<>
-                  {checkShouldRenderTabOption("invoices") && (
-                    <button style={S.subItem(activeTab==="invoices")} onClick={()=>{playSound('tab');navigateTab("invoices");}}>
-                      <span>{t("Invoices","রশিদ")}</span>
-                      <span style={S.badge(activeTab==="invoices"?'#6366f1':'#334155')}>{invoices.length}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("due_list_view") && (
-                    <button style={S.subItem(activeTab==="due_list")} onClick={()=>{playSound('tab');navigateTab("due_list");}}>
-                      <span>{t("Due List","বাকি তালিকা")}</span>
-                      {dueList.length > 0 && <span style={S.badge('#ef4444')}>{dueList.length}</span>}
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("monthly_due_view") && (
-                    <button style={S.subItem(activeTab==="monthly_due")} onClick={()=>{playSound('tab');navigateTab("monthly_due");}}>
-                      <span>{t("Monthly Due List","মাসিক বাকি তালিকা")}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("due_collection_view") && (
-                    <button style={S.subItem(activeTab==="due_collection")} onClick={()=>{playSound('tab');navigateTab("due_collection");}}>
-                      <span>{t("Due Collection","বাকি আদায়")}</span>
-                      {dueCollectionLog.length > 0 && <span style={S.badge('#10b981')}>{dueCollectionLog.length}</span>}
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("returns") && (
-                    <button style={S.subItem(activeTab==="returns")} onClick={()=>{playSound('tab');navigateTab("returns");}}>
-                      <span>{t("Returns","ফেরত")}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("expense_tracker") && (
-                    <button style={S.subItem(activeTab==="expense_tracker")} onClick={()=>{playSound('tab');navigateTab("expense_tracker");}}>
-                      <span>{t("Expenses","খরচ")}</span>
-                      <span style={S.badge(activeTab==="expense_tracker"?'#6366f1':'#334155')}>{expenseList.length}</span>
-                    </button>
-                  )}
-                </>)}
-              </>)}
-
-              {/* REPORTS GROUP */}
-              {(checkShouldRenderTabOption("report_view") || checkShouldRenderTabOption("closing_report") || checkShouldRenderTabOption("daily_report") || checkShouldRenderTabOption("monthly_report")) && (<>
-                <div style={S.sectionLabel}>{t("Reports","রিপোর্ট")}</div>
-                <button style={S.group(reportsActive, repOpen)} onClick={()=>toggleGroup("reports")}>
-                  <span style={{display:'flex',alignItems:'center',gap:'10px'}}>
-                    <span style={{color: reportsActive ? '#e2e8f0':'#475569', flexShrink:0}}>{Icon.report}</span>
-                    <span>{t("Reports","রিপোর্ট")}</span>
-                  </span>
-                  <span style={{...S.chevron(repOpen), color: repOpen ? '#818cf8':'#475569'}}>{Icon.chevron}</span>
-                </button>
-                {repOpen && (<>
-                  {checkShouldRenderTabOption("report_view") && (
-                    <button style={S.subItem(activeTab==="report")} onClick={()=>{playSound('tab');navigateTab("report");}}>
-                      <span>{t("Sales Report","বিক্রয় রিপোর্ট")}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("closing_report") && (
-                    <button style={S.subItem(activeTab==="closing_report")} onClick={()=>{playSound('tab');navigateTab("closing_report");}}>
-                      <span>{t("Closing Report","ক্লোজিং")}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("daily_report") && (
-                    <button style={S.subItem(activeTab==="daily_report")} onClick={()=>{playSound('tab');navigateTab("daily_report");}}>
-                      <span>{t("Daily Report","দৈনিক")}</span>
-                    </button>
-                  )}
-                  {checkShouldRenderTabOption("monthly_report") && (
-                    <button style={S.subItem(activeTab==="monthly_report")} onClick={()=>{playSound('tab');navigateTab("monthly_report");}}>
-                      <span>{t("Monthly Report","মাসিক")}</span>
-                    </button>
-                  )}
-                </>)}
-              </>)}
-
-              {/* SETTINGS */}
-              {checkShouldRenderTabOption("settings") && (<>
-                <div style={S.sectionLabel}>{t("System","সিস্টেম")}</div>
-                <button style={S.item(activeTab==="settings")} onClick={()=>{playSound('tab');navigateTab("settings");}}>
-                  <span style={{color: activeTab==="settings" ? '#818cf8':'#475569', flexShrink:0}}>{Icon.set}</span>
-                  <span style={{flex:1}}>{t("Settings","সেটিংস")}</span>
-                </button>
-              </>)}
-
-              {/* ADMIN GROUP */}
-              {currentUserRole === "ADMIN" && (<>
-                {!checkShouldRenderTabOption("settings") && <div style={S.sectionLabel}>{t("System","সিস্টেম")}</div>}
-                <button style={S.group(adminActive, admOpen)} onClick={()=>toggleGroup("admin")}>
-                  <span style={{display:'flex',alignItems:'center',gap:'10px'}}>
-                    <span style={{color: adminActive ? '#e2e8f0':'#475569', flexShrink:0}}>{Icon.perm}</span>
-                    <span>{t("Administration","অ্যাডমিন")}</span>
-                  </span>
-                  <span style={{...S.chevron(admOpen), color: admOpen ? '#818cf8':'#475569'}}>{Icon.chevron}</span>
-                </button>
-                {admOpen && (<>
-                  <button style={S.subItem(activeTab==="modules_menu")} onClick={()=>{playSound('tab');navigateTab("modules_menu");}}>
-                    <span>{t("Permissions","অনুমতি")}</span>
+                {checkShouldRenderTabOption("pos") && (
+                  <button style={S.item(activeTab === "pos")} onClick={() => { playSound('tab'); navigateTab("pos"); }}>
+                    <span style={{ color: activeTab === "pos" ? '#818cf8' : '#475569', flexShrink: 0 }}>{Icon.pos}</span>
+                    <span style={{ flex: 1 }}>{t("Point of Sale", "বিক্রয়")}</span>
+                    {cart.length > 0 && <span style={S.badge('#6366f1')}>{cart.length}</span>}
                   </button>
-                  <button style={S.subItem(activeTab==="reconciliation")} onClick={()=>{playSound('tab');navigateTab("reconciliation");}}>
-                    <span>{t("Reconciliation","সমন্বয়")}</span>
+                )}
+
+                {checkShouldRenderTabOption("analytics") && (
+                  <button style={S.item(activeTab === "analytics")} onClick={() => { playSound('tab'); navigateTab("analytics"); }}>
+                    <span style={{ color: activeTab === "analytics" ? '#818cf8' : '#475569', flexShrink: 0 }}>{Icon.dash}</span>
+                    <span style={{ flex: 1 }}>{t("Dashboard", "ড্যাশবোর্ড")}</span>
+                  </button>
+                )}
+
+                {checkShouldRenderTabOption("ai_assistant") && (
+                  <button style={S.item(activeTab === "ai_assistant")} onClick={() => { playSound('tab'); navigateTab("ai_assistant"); }}>
+                    <span style={{ color: activeTab === "ai_assistant" ? '#818cf8' : '#475569', flexShrink: 0 }}><span style={{ fontSize: '15px', lineHeight: 1 }}>🤖</span></span>
+                    <span style={{ flex: 1 }}>{t("AI Assistant", "এআই সহকারী")}</span>
+                  </button>
+                )}
+
+                {/* INVENTORY GROUP */}
+                {(checkShouldRenderTabOption("inventory") || checkShouldRenderTabOption("procurement")) && (<>
+                  <div style={S.sectionLabel}>{t("Inventory", "ইনভেন্টরি")}</div>
+                  <button style={S.group(inventoryActive, invOpen)} onClick={() => toggleGroup("inventory")}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ color: inventoryActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.inv}</span>
+                      <span>{t("Stock", "স্টক")}</span>
+                    </span>
+                    <span style={{ ...S.chevron(invOpen), color: invOpen ? '#818cf8' : '#475569' }}>{Icon.chevron}</span>
+                  </button>
+                  {invOpen && (<>
+                    {checkShouldRenderTabOption("inventory") && (
+                      <button style={S.subItem(activeTab === "inventory")} onClick={() => { playSound('tab'); navigateTab("inventory"); }}>
+                        <span>{t("Stock List", "স্টক তালিকা")}</span>
+                        <span style={S.badge(activeTab === "inventory" ? '#6366f1' : '#334155')}>{medicines.length}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("procurement") && (
+                      <button style={S.subItem(activeTab === "procurement")} onClick={() => { playSound('tab'); navigateTab("procurement"); }}>
+                        <span>{t("Stock In", "মাল কিনুন")}</span>
+                        <span style={S.badge(activeTab === "procurement" ? '#6366f1' : '#334155')}>{purchaseList.length}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("procurement") && (
+                      <button style={S.subItem(activeTab === "new_product")} onClick={() => { playSound('tab'); navigateTab("new_product"); }}>
+                        <span>{t("Add Product", "নতুন পণ্য")}</span>
+                      </button>
+                    )}
+                  </>)}
+                </>)}
+
+                {/* PURCHASES GROUP */}
+                {(checkShouldRenderTabOption("purchase_history") || checkShouldRenderTabOption("company_purchase_history_view")) && (<>
+                  <div style={S.sectionLabel}>{t("Purchases", "ক্রয়")}</div>
+                  <button style={S.group(purchasesActive, purOpen)} onClick={() => toggleGroup("purchases")}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ color: purchasesActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.purch}</span>
+                      <span>{t("Purchase History", "ক্রয় ইতিহাস")}</span>
+                    </span>
+                    <span style={{ ...S.chevron(purOpen), color: purOpen ? '#818cf8' : '#475569' }}>{Icon.chevron}</span>
+                  </button>
+                  {purOpen && (<>
+                    {checkShouldRenderTabOption("purchase_history") && (
+                      <button style={S.subItem(activeTab === "purchase_history")} onClick={() => { playSound('tab'); navigateTab("purchase_history"); }}>
+                        <span>{t("All Purchases", "সব ক্রয়")}</span>
+                        <span style={S.badge(activeTab === "purchase_history" ? '#6366f1' : '#334155')}>{purchaseList.length}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("company_purchase_history_view") && (
+                      <button style={S.subItem(activeTab === "company_purchase_history")} onClick={() => { playSound('tab'); navigateTab("company_purchase_history"); }}>
+                        <span>{t("By Company", "কোম্পানি অনু.")}</span>
+                        {companyPurchaseSummary.length > 0 && <span style={S.badge('#7c3aed')}>{companyPurchaseSummary.length}</span>}
+                      </button>
+                    )}
+                  </>)}
+                </>)}
+
+                {/* SALES & DUE GROUP */}
+                {(checkShouldRenderTabOption("invoices") || checkShouldRenderTabOption("due_list_view") || checkShouldRenderTabOption("monthly_due_view") || checkShouldRenderTabOption("due_collection_view") || checkShouldRenderTabOption("returns") || checkShouldRenderTabOption("expense_tracker")) && (<>
+                  <div style={S.sectionLabel}>{t("Finance", "ফিন্যান্স")}</div>
+                  <button style={S.group(salesActive, salOpen)} onClick={() => toggleGroup("sales")}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ color: salesActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.invoice}</span>
+                      <span>{t("Sales & Due", "বিক্রয় ও বাকি")}</span>
+                    </span>
+                    <span style={{ ...S.chevron(salOpen), color: salOpen ? '#818cf8' : '#475569' }}>{Icon.chevron}</span>
+                  </button>
+                  {salOpen && (<>
+                    {checkShouldRenderTabOption("invoices") && (
+                      <button style={S.subItem(activeTab === "invoices")} onClick={() => { playSound('tab'); navigateTab("invoices"); }}>
+                        <span>{t("Invoices", "রশিদ")}</span>
+                        <span style={S.badge(activeTab === "invoices" ? '#6366f1' : '#334155')}>{invoices.length}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("due_list_view") && (
+                      <button style={S.subItem(activeTab === "due_list")} onClick={() => { playSound('tab'); navigateTab("due_list"); }}>
+                        <span>{t("Due List", "বাকি তালিকা")}</span>
+                        {dueList.length > 0 && <span style={S.badge('#ef4444')}>{dueList.length}</span>}
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("monthly_due_view") && (
+                      <button style={S.subItem(activeTab === "monthly_due")} onClick={() => { playSound('tab'); navigateTab("monthly_due"); }}>
+                        <span>{t("Monthly Due List", "মাসিক বাকি তালিকা")}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("due_collection_view") && (
+                      <button style={S.subItem(activeTab === "due_collection")} onClick={() => { playSound('tab'); navigateTab("due_collection"); }}>
+                        <span>{t("Due Collection", "বাকি আদায়")}</span>
+                        {dueCollectionLog.length > 0 && <span style={S.badge('#10b981')}>{dueCollectionLog.length}</span>}
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("returns") && (
+                      <button style={S.subItem(activeTab === "returns")} onClick={() => { playSound('tab'); navigateTab("returns"); }}>
+                        <span>{t("Returns", "ফেরত")}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("expense_tracker") && (
+                      <button style={S.subItem(activeTab === "expense_tracker")} onClick={() => { playSound('tab'); navigateTab("expense_tracker"); }}>
+                        <span>{t("Expenses", "খরচ")}</span>
+                        <span style={S.badge(activeTab === "expense_tracker" ? '#6366f1' : '#334155')}>{expenseList.length}</span>
+                      </button>
+                    )}
+                  </>)}
+                </>)}
+
+                {/* REPORTS GROUP */}
+                {(checkShouldRenderTabOption("report_view") || checkShouldRenderTabOption("closing_report") || checkShouldRenderTabOption("daily_report") || checkShouldRenderTabOption("monthly_report")) && (<>
+                  <div style={S.sectionLabel}>{t("Reports", "রিপোর্ট")}</div>
+                  <button style={S.group(reportsActive, repOpen)} onClick={() => toggleGroup("reports")}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ color: reportsActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.report}</span>
+                      <span>{t("Reports", "রিপোর্ট")}</span>
+                    </span>
+                    <span style={{ ...S.chevron(repOpen), color: repOpen ? '#818cf8' : '#475569' }}>{Icon.chevron}</span>
+                  </button>
+                  {repOpen && (<>
+                    {checkShouldRenderTabOption("report_view") && (
+                      <button style={S.subItem(activeTab === "report")} onClick={() => { playSound('tab'); navigateTab("report"); }}>
+                        <span>{t("Sales Report", "বিক্রয় রিপোর্ট")}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("closing_report") && (
+                      <button style={S.subItem(activeTab === "closing_report")} onClick={() => { playSound('tab'); navigateTab("closing_report"); }}>
+                        <span>{t("Closing Report", "ক্লোজিং")}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("daily_report") && (
+                      <button style={S.subItem(activeTab === "daily_report")} onClick={() => { playSound('tab'); navigateTab("daily_report"); }}>
+                        <span>{t("Daily Report", "দৈনিক")}</span>
+                      </button>
+                    )}
+                    {checkShouldRenderTabOption("monthly_report") && (
+                      <button style={S.subItem(activeTab === "monthly_report")} onClick={() => { playSound('tab'); navigateTab("monthly_report"); }}>
+                        <span>{t("Monthly Report", "মাসিক")}</span>
+                      </button>
+                    )}
+                  </>)}
+                </>)}
+
+                {/* SETTINGS */}
+                {checkShouldRenderTabOption("settings") && (<>
+                  <div style={S.sectionLabel}>{t("System", "সিস্টেম")}</div>
+                  <button style={S.item(activeTab === "settings")} onClick={() => { playSound('tab'); navigateTab("settings"); }}>
+                    <span style={{ color: activeTab === "settings" ? '#818cf8' : '#475569', flexShrink: 0 }}>{Icon.set}</span>
+                    <span style={{ flex: 1 }}>{t("Settings", "সেটিংস")}</span>
                   </button>
                 </>)}
-              </>)}
-            </>);
-          })()}
+
+                {/* ADMIN GROUP */}
+                {currentUserRole === "ADMIN" && (<>
+                  {!checkShouldRenderTabOption("settings") && <div style={S.sectionLabel}>{t("System", "সিস্টেম")}</div>}
+                  <button style={S.group(adminActive, admOpen)} onClick={() => toggleGroup("admin")}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <span style={{ color: adminActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.perm}</span>
+                      <span>{t("Administration", "অ্যাডমিন")}</span>
+                    </span>
+                    <span style={{ ...S.chevron(admOpen), color: admOpen ? '#818cf8' : '#475569' }}>{Icon.chevron}</span>
+                  </button>
+                  {admOpen && (<>
+                    <button style={S.subItem(activeTab === "modules_menu")} onClick={() => { playSound('tab'); navigateTab("modules_menu"); }}>
+                      <span>{t("Permissions", "অনুমতি")}</span>
+                    </button>
+                    <button style={S.subItem(activeTab === "reconciliation")} onClick={() => { playSound('tab'); navigateTab("reconciliation"); }}>
+                      <span>{t("Reconciliation", "সমন্বয়")}</span>
+                    </button>
+                  </>)}
+                </>)}
+              </>);
+            })()}
 
           </div>{/* end nav body */}
 
           {/* Bottom — clock + user */}
-          <div style={{ borderTop:'1px solid rgba(255,255,255,0.07)', padding:'10px 10px' }}>
-            <div style={{ marginBottom:'8px', padding:'8px 10px', borderRadius:'7px', background:'rgba(255,255,255,0.05)' }}>
-              <div style={{ fontFamily:'monospace', fontWeight:800, fontSize:'14px', color:'#818cf8', letterSpacing:'0.06em', marginBottom:'2px' }}><LiveTimeText /></div>
-              <div style={{ fontSize:'11px', color:'#64748b', fontWeight:600 }}><LiveDateText /></div>
+          <div style={{ borderTop: '1px solid rgba(255,255,255,0.07)', padding: '10px 10px' }}>
+            <div style={{ marginBottom: '8px', padding: '8px 10px', borderRadius: '7px', background: 'rgba(255,255,255,0.05)' }}>
+              <div style={{ fontFamily: 'monospace', fontWeight: 800, fontSize: '14px', color: '#818cf8', letterSpacing: '0.06em', marginBottom: '2px' }}><LiveTimeText /></div>
+              <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}><LiveDateText /></div>
             </div>
-            <div style={{ display:'flex', alignItems:'center', gap:'9px', padding:'8px 10px', borderRadius:'7px', background:'rgba(255,255,255,0.05)' }}>
-              <div style={{ width:'28px', height:'28px', borderRadius:'50%', background: currentUserRole==='ADMIN' ? 'linear-gradient(135deg,#6366f1,#4338ca)' : 'linear-gradient(135deg,#10b981,#059669)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '9px', padding: '8px 10px', borderRadius: '7px', background: 'rgba(255,255,255,0.05)' }}>
+              <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: currentUserRole === 'ADMIN' ? 'linear-gradient(135deg,#6366f1,#4338ca)' : 'linear-gradient(135deg,#10b981,#059669)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
               </div>
-              <div style={{ minWidth:0 }}>
-                <div style={{ fontSize:'10px', color:'#64748b', fontWeight:700, textTransform:'uppercase', letterSpacing:'0.08em' }}>{t("Logged in","লগইন")}</div>
-                <div style={{ fontSize:'12px', color:'#e2e8f0', fontWeight:700, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{currentUserRole === "ADMIN" ? t("Administrator","অ্যাডমিন") : t("Staff","স্টাফ")}</div>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: '10px', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{t("Logged in", "লগইন")}</div>
+                <div style={{ fontSize: '12px', color: '#e2e8f0', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{currentUserRole === "ADMIN" ? t("Administrator", "অ্যাডমিন") : t("Staff", "স্টাফ")}</div>
               </div>
             </div>
             {checkShouldRenderTabOption("backup_restore") && (
-              <button onClick={resetDatabase} style={{ marginTop:'8px', width:'100%', background:'rgba(239,68,68,0.1)', color:'#f87171', border:'1px solid rgba(239,68,68,0.2)', borderRadius:'7px', padding:'7px 10px', fontSize:'11px', fontWeight:700, cursor:'pointer', textTransform:'uppercase', letterSpacing:'0.07em' }}>
-                {t("Reset System","রিসেট")}
+              <button onClick={resetDatabase} style={{ marginTop: '8px', width: '100%', background: 'rgba(239,68,68,0.1)', color: '#f87171', border: '1px solid rgba(239,68,68,0.2)', borderRadius: '7px', padding: '7px 10px', fontSize: '11px', fontWeight: 700, cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                {t("Reset System", "রিসেট")}
               </button>
             )}
           </div>
@@ -8589,7 +8975,7 @@ export default function Home() {
         </nav>
 
         {/* MAIN CONTENT */}
-        <main className="flex-1 p-3 md:p-4 pb-20 md:pb-4 overflow-y-auto print:p-0" style={{WebkitOverflowScrolling:'touch'}}>
+        <main className="flex-1 p-3 md:p-4 pb-20 md:pb-4 overflow-y-auto print:p-0" style={{ WebkitOverflowScrolling: 'touch' }}>
 
           {/* =========================================================
               TAB 1: POS / SELL
@@ -8600,16 +8986,16 @@ export default function Home() {
               {/* Mobile POS split-tab switcher — only visible on small screens */}
               <div className={`lg:hidden flex rounded-xl overflow-hidden border text-sm font-black ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'}`}>
                 <button
-                  onClick={() => (document.getElementById('pos-products') as HTMLElement).scrollIntoView({behavior:'smooth', block:'nearest'})}
+                  onClick={() => (document.getElementById('pos-products') as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
                   className="flex-1 py-2.5 flex items-center justify-center gap-1.5 bg-indigo-500 text-white"
                 >
-                  🔍 {t("Products","পণ্য")} <span className="bg-white/20 px-1.5 py-0.5 rounded text-xs">{filteredMedicines.length}</span>
+                  🔍 {t("Products", "পণ্য")} <span className="bg-white/20 px-1.5 py-0.5 rounded text-xs">{filteredMedicines.length}</span>
                 </button>
                 <button
-                  onClick={() => (document.getElementById('pos-cart') as HTMLElement).scrollIntoView({behavior:'smooth', block:'nearest'})}
+                  onClick={() => (document.getElementById('pos-cart') as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
                   className={`flex-1 py-2.5 flex items-center justify-center gap-1.5 ${cart.length > 0 ? 'bg-indigo-500 text-white' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}
                 >
-                  🛒 {t("Cart","কার্ট")} {cart.length > 0 && <span className={`px-1.5 py-0.5 rounded text-xs ${cart.length > 0 ? 'bg-white/20' : 'bg-slate-500/10'}`}>{cart.length}</span>}
+                  🛒 {t("Cart", "কার্ট")} {cart.length > 0 && <span className={`px-1.5 py-0.5 rounded text-xs ${cart.length > 0 ? 'bg-white/20' : 'bg-slate-500/10'}`}>{cart.length}</span>}
                 </button>
               </div>
 
@@ -8674,7 +9060,7 @@ export default function Home() {
                       className={`flex items-center gap-1.5 text-xs font-black px-2.5 py-1.5 rounded-xl border transition ${selectedExistingDue ? 'bg-red-500 border-red-600 text-white' : customerName ? 'bg-indigo-500 border-indigo-600 text-white' : isDarkMode ? 'bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}
                     >
                       👤 {t("Customer", "গ্রাহক")}
-                      {selectedExistingDue && <span className="ml-1 font-mono">{selectedExistingDue.totalDue.toFixed(0)}৳ {t("due","বাকি")}</span>}
+                      {selectedExistingDue && <span className="ml-1 font-mono">{selectedExistingDue.totalDue.toFixed(0)}৳ {t("due", "বাকি")}</span>}
                     </button>
                   </div>
 
@@ -8716,8 +9102,8 @@ export default function Home() {
                                   {c.phone && <span className="font-mono text-xs text-slate-400 ml-2">{c.phone}</span>}
                                 </span>
                                 {due
-                                  ? <span className="text-red-500 font-mono font-black text-xs">🔴 {due.totalDue.toFixed(1)} {currencySymbol} {t("due","বাকি")}</span>
-                                  : <span className="text-indigo-400 text-xs">✔ {t("no due","বাকি নেই")}</span>
+                                  ? <span className="text-red-500 font-mono font-black text-xs">🔴 {due.totalDue.toFixed(1)} {currencySymbol} {t("due", "বাকি")}</span>
+                                  : <span className="text-indigo-400 text-xs">✔ {t("no due", "বাকি নেই")}</span>
                                 }
                               </button>
                             );
@@ -8742,32 +9128,32 @@ export default function Home() {
                       />
                       {/* Phone suggestions (memoized — see customerPhoneSuggestions) */}
                       {customerPhoneSuggestions.length > 0 && (
-                          <div className={`absolute z-30 left-0 right-0 top-full mt-0.5 rounded-xl border shadow-sm overflow-hidden ${isDarkMode ? 'bg-slate-900/50 backdrop-blur-2xl border-slate-700/40' : 'bg-white/60 backdrop-blur-2xl border-white/40'}`}>
-                            {customerPhoneSuggestions.map((c, i) => {
-                              const due = dueList.find((d: any) => d.phone === c.phone);
-                              return (
-                                <button
-                                  key={i}
-                                  onMouseDown={() => {
-                                    setCustomerPhone(c.phone);
-                                    setCustomerName(c.name);
-                                    if (due) setSelectedExistingDue(due);
-                                    setShowPhoneSuggestions(false);
-                                  }}
-                                  className={`w-full text-left px-3 py-2 text-sm flex justify-between items-center hover:bg-indigo-500/10 transition ${isDarkMode ? 'text-white' : 'text-slate-800'}`}
-                                >
-                                  <span>
-                                    <span className="font-mono font-bold">{c.phone}</span>
-                                    <span className="text-xs text-slate-400 ml-2">{c.name}</span>
-                                  </span>
-                                  {due
-                                    ? <span className="text-red-500 font-mono font-black text-xs">🔴 {due.totalDue.toFixed(1)} {currencySymbol} {t("due","বাকি")}</span>
-                                    : <span className="text-indigo-400 text-xs">✔ {t("no due","বাকি নেই")}</span>
-                                  }
-                                </button>
-                              );
-                            })}
-                          </div>
+                        <div className={`absolute z-30 left-0 right-0 top-full mt-0.5 rounded-xl border shadow-sm overflow-hidden ${isDarkMode ? 'bg-slate-900/50 backdrop-blur-2xl border-slate-700/40' : 'bg-white/60 backdrop-blur-2xl border-white/40'}`}>
+                          {customerPhoneSuggestions.map((c, i) => {
+                            const due = dueList.find((d: any) => d.phone === c.phone);
+                            return (
+                              <button
+                                key={i}
+                                onMouseDown={() => {
+                                  setCustomerPhone(c.phone);
+                                  setCustomerName(c.name);
+                                  if (due) setSelectedExistingDue(due);
+                                  setShowPhoneSuggestions(false);
+                                }}
+                                className={`w-full text-left px-3 py-2 text-sm flex justify-between items-center hover:bg-indigo-500/10 transition ${isDarkMode ? 'text-white' : 'text-slate-800'}`}
+                              >
+                                <span>
+                                  <span className="font-mono font-bold">{c.phone}</span>
+                                  <span className="text-xs text-slate-400 ml-2">{c.name}</span>
+                                </span>
+                                {due
+                                  ? <span className="text-red-500 font-mono font-black text-xs">🔴 {due.totalDue.toFixed(1)} {currencySymbol} {t("due", "বাকি")}</span>
+                                  : <span className="text-indigo-400 text-xs">✔ {t("no due", "বাকি নেই")}</span>
+                                }
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
                     </div>
                   </div>}
@@ -8852,617 +9238,617 @@ export default function Home() {
               TAB 2: DASHBOARD / ANALYTICS  — Pro Edition v3
           ========================================================= */}
           {activeTab === "analytics" && checkShouldRenderTabOption("analytics") && (() => {
-            const bg      = isDarkMode ? '#0f172a' : '#f8fafc';
-            const card    = isDarkMode ? '#1e293b' : '#ffffff';
-            const border  = isDarkMode ? '#334155' : '#e2e8f0';
-            const divClr  = isDarkMode ? '#1e293b' : '#f1f5f9';
-            const tp      = isDarkMode ? '#f1f5f9' : '#0f172a';
-            const ts      = isDarkMode ? '#94a3b8' : '#64748b';
-            const tm      = isDarkMode ? '#475569' : '#9ca3af';
+            const bg = isDarkMode ? '#0f172a' : '#f8fafc';
+            const card = isDarkMode ? '#1e293b' : '#ffffff';
+            const border = isDarkMode ? '#334155' : '#e2e8f0';
+            const divClr = isDarkMode ? '#1e293b' : '#f1f5f9';
+            const tp = isDarkMode ? '#f1f5f9' : '#0f172a';
+            const ts = isDarkMode ? '#94a3b8' : '#64748b';
+            const tm = isDarkMode ? '#475569' : '#9ca3af';
             const inputBg = isDarkMode ? '#0f172a' : '#f8fafc';
 
             // SVG icon components
-            const Icon = ({d, size=16, color='currentColor', strokeWidth=1.8, fill='none'}:any) => (
+            const Icon = ({ d, size = 16, color = 'currentColor', strokeWidth = 1.8, fill = 'none' }: any) => (
               <svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-                {Array.isArray(d) ? d.map((seg:string,i:number)=><path key={i} d={seg}/>) : <path d={d}/>}
+                {Array.isArray(d) ? d.map((seg: string, i: number) => <path key={i} d={seg} />) : <path d={d} />}
               </svg>
             );
-            const IconCircle = ({children, bg, size=36}:any) => (
-              <div style={{width:size, height:size, borderRadius:10, background:bg, display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0}}>
+            const IconCircle = ({ children, bg, size = 36 }: any) => (
+              <div style={{ width: size, height: size, borderRadius: 10, background: bg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 {children}
               </div>
             );
 
             return (
-            <div style={{display:'flex', flexDirection:'column', gap:20, fontFamily:"'Inter',system-ui,sans-serif"}}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 20, fontFamily: "'Inter',system-ui,sans-serif" }}>
 
-              {/* ══ HEADER ══════════════════════════════════════════ */}
-              <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12, paddingBottom:18, borderBottom:`1px solid ${border}`}}>
-                <div>
-                  <div style={{fontSize:22, fontWeight:800, color:tp, letterSpacing:'-0.5px', lineHeight:1.2}}>
-                    {t("Overview","সারসংক্ষেপ")}
+                {/* ══ HEADER ══════════════════════════════════════════ */}
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, paddingBottom: 18, borderBottom: `1px solid ${border}` }}>
+                  <div>
+                    <div style={{ fontSize: 22, fontWeight: 800, color: tp, letterSpacing: '-0.5px', lineHeight: 1.2 }}>
+                      {t("Overview", "সারসংক্ষেপ")}
+                    </div>
+                    <div style={{ fontSize: 13, color: ts, marginTop: 4, display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" /></svg>
+                      <LiveDateText />
+                      <span style={{ width: 3, height: 3, borderRadius: '50%', background: tm, display: 'inline-block' }}></span>
+                      {t("Madina Medicine Corner", "মাদিনা মেডিসিন কর্নার")}
+                    </div>
                   </div>
-                  <div style={{fontSize:13, color:ts, marginTop:4, display:'flex', alignItems:'center', gap:8}}>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-                    <LiveDateText />
-                    <span style={{width:3, height:3, borderRadius:'50%', background:tm, display:'inline-block'}}></span>
-                    {t("Madina Medicine Corner","মাদিনা মেডিসিন কর্নার")}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#16a34a', background: isDarkMode ? 'rgba(34,197,94,0.08)' : '#f0fdf4', border: '1px solid rgba(34,197,94,0.25)', borderRadius: 8, padding: '6px 12px' }}>
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', display: 'inline-block', animation: 'pulse 2s infinite' }}></span>
+                      {t("Live", "লাইভ")}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: ts, background: card, border: `1px solid ${border}`, borderRadius: 8, padding: '6px 12px' }}>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
+                      <span style={{ fontFamily: 'monospace' }}><LiveTimeText /></span>
+                    </div>
                   </div>
                 </div>
-                <div style={{display:'flex', alignItems:'center', gap:8}}>
-                  <div style={{display:'flex', alignItems:'center', gap:6, fontSize:12, fontWeight:600, color:'#16a34a', background: isDarkMode?'rgba(34,197,94,0.08)':'#f0fdf4', border:'1px solid rgba(34,197,94,0.25)', borderRadius:8, padding:'6px 12px'}}>
-                    <span style={{width:6, height:6, borderRadius:'50%', background:'#22c55e', display:'inline-block', animation:'pulse 2s infinite'}}></span>
-                    {t("Live","লাইভ")}
-                  </div>
-                  <div style={{display:'flex', alignItems:'center', gap:6, fontSize:12, fontWeight:600, color:ts, background:card, border:`1px solid ${border}`, borderRadius:8, padding:'6px 12px'}}>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                    <span style={{fontFamily:'monospace'}}><LiveTimeText /></span>
-                  </div>
-                </div>
-              </div>
 
-              {/* ══ ROW 1 · KPI CARDS ═══════════════════════════════ */}
-              <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(210px,1fr))', gap:14}}>
+                {/* ══ ROW 1 · KPI CARDS ═══════════════════════════════ */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(210px,1fr))', gap: 14 }}>
 
-                {checkShouldRenderTabOption("daily_sale_view") && (
-                  <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, padding:'20px 22px', display:'flex', flexDirection:'column', gap:0}}>
-                    <div style={{display:'flex', alignItems:'flex-start', justifyContent:'space-between', marginBottom:16}}>
-                      <div>
-                        <div style={{fontSize:11, fontWeight:700, color:ts, textTransform:'uppercase', letterSpacing:'0.07em', marginBottom:10}}>{t("Today's Sales","আজকের বিক্রয়")}</div>
-                        <div style={{fontSize:30, fontWeight:800, color:tp, fontFamily:'monospace', letterSpacing:'-1px', lineHeight:1}}>
-                          {currencySymbol}{computedDailySalesAmount.toLocaleString()}
+                  {checkShouldRenderTabOption("daily_sale_view") && (
+                    <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
+                        <div>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: ts, textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>{t("Today's Sales", "আজকের বিক্রয়")}</div>
+                          <div style={{ fontSize: 30, fontWeight: 800, color: tp, fontFamily: 'monospace', letterSpacing: '-1px', lineHeight: 1 }}>
+                            {currencySymbol}{computedDailySalesAmount.toLocaleString()}
+                          </div>
                         </div>
-                      </div>
-                      <IconCircle bg={isDarkMode?'rgba(59,130,246,0.12)':'#dbeafe'}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
-                        </svg>
-                      </IconCircle>
-                    </div>
-                    {(()=>{
-                      const todaySale = weeklySalesData.weekSales[6] ?? 0;
-                      const yesterdaySale = weeklySalesData.weekSales[5] ?? 0;
-                      const hasBoth = todaySale > 0 || yesterdaySale > 0;
-                      const pct = yesterdaySale > 0 ? ((todaySale - yesterdaySale) / yesterdaySale) * 100 : (todaySale > 0 ? 100 : 0);
-                      const up = pct >= 0;
-                      const clr = up ? '#16a34a' : '#dc2626';
-                      const bg = up ? (isDarkMode?'rgba(34,197,94,0.1)':'#dcfce7') : (isDarkMode?'rgba(220,38,38,0.1)':'#fee2e2');
-                      // bar shows today vs max of last 7 days
-                      const maxW = Math.max(...weeklySalesData.weekSales, 1);
-                      const barPct = Math.min(Math.round((todaySale / maxW) * 100), 100);
-                      return (<>
-                        <div style={{display:'flex', alignItems:'center', gap:8, marginBottom:14}}>
-                          {hasBoth && yesterdaySale > 0 && (
-                            <span style={{fontSize:11, fontWeight:700, color:clr, background:bg, borderRadius:6, padding:'2px 8px', display:'flex', alignItems:'center', gap:3}}>
-                              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={clr} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points={up?"18 15 12 9 6 15":"6 9 12 15 18 9"}/></svg>
-                              {Math.abs(pct).toFixed(1)}%
-                            </span>
-                          )}
-                          {yesterdaySale === 0 && todaySale > 0 && (
-                            <span style={{fontSize:11, fontWeight:700, color:'#16a34a', background:isDarkMode?'rgba(34,197,94,0.1)':'#dcfce7', borderRadius:6, padding:'2px 8px'}}>{t("New","নতুন")}</span>
-                          )}
-                          <span style={{fontSize:11, color:tm}}>{t("vs yesterday","গতকালের তুলনায়")}</span>
-                          {yesterdaySale > 0 && <span style={{fontSize:10, color:ts, fontFamily:'monospace'}}>({currencySymbol}{yesterdaySale.toLocaleString()})</span>}
-                        </div>
-                        <div style={{height:3, borderRadius:4, background: isDarkMode?'#334155':'#e2e8f0'}}>
-                          <div style={{height:'100%', width:`${barPct}%`, borderRadius:4, background:'linear-gradient(90deg,#3b82f6,#60a5fa)', transition:'width 1s ease'}}></div>
-                        </div>
-                        <div style={{display:'flex', justifyContent:'space-between', marginTop:5}}>
-                          <span style={{fontSize:10, color:tm}}>{t("vs 7-day peak","৭ দিনের সর্বোচ্চের তুলনায়")}</span>
-                          <span style={{fontSize:10, fontWeight:700, color:'#3b82f6', fontFamily:'monospace'}}>{barPct}%</span>
-                        </div>
-                      </>);
-                    })()}
-                  </div>
-                )}
-
-                {checkShouldRenderTabOption("monthly_sale_view") && (
-                  <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, padding:'20px 22px', display:'flex', flexDirection:'column'}}>
-                    <div style={{display:'flex', alignItems:'flex-start', justifyContent:'space-between', marginBottom:16}}>
-                      <div>
-                        <div style={{fontSize:11, fontWeight:700, color:ts, textTransform:'uppercase', letterSpacing:'0.07em', marginBottom:10}}>{t("Monthly Sales","মাসিক বিক্রয়")}</div>
-                        <div style={{fontSize:30, fontWeight:800, color:tp, fontFamily:'monospace', letterSpacing:'-1px', lineHeight:1}}>
-                          {currencySymbol}{computedMonthlySalesAmount>=100000
-                            ? (computedMonthlySalesAmount/1000).toFixed(1)+'k'
-                            : computedMonthlySalesAmount.toLocaleString()}
-                        </div>
-                      </div>
-                      <IconCircle bg={isDarkMode?'rgba(34,197,94,0.12)':'#dcfce7'}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>
-                        </svg>
-                      </IconCircle>
-                    </div>
-                    {(()=>{
-                      const now = new Date();
-                      const curY = now.getFullYear(), curM = now.getMonth();
-                      const prevM = curM === 0 ? 11 : curM - 1;
-                      const prevY = curM === 0 ? curY - 1 : curY;
-                      const lastMonthSales = invoices.reduce((s:number, inv:any) => {
-                        const d = parseCustomDateString(inv.dateString);
-                        return (d.getFullYear() === prevY && d.getMonth() === prevM) ? s + (inv.finalBill||0) : s;
-                      }, 0);
-                      const thisMonthSales = computedMonthlySalesAmount;
-                      const hasBoth = thisMonthSales > 0 || lastMonthSales > 0;
-                      const pct = lastMonthSales > 0 ? ((thisMonthSales - lastMonthSales) / lastMonthSales) * 100 : (thisMonthSales > 0 ? 100 : 0);
-                      const up = pct >= 0;
-                      const clr = up ? '#16a34a' : '#dc2626';
-                      const bg = up ? (isDarkMode?'rgba(34,197,94,0.1)':'#dcfce7') : (isDarkMode?'rgba(220,38,38,0.1)':'#fee2e2');
-                      const maxSales = Math.max(thisMonthSales, lastMonthSales, 1);
-                      const barPct = Math.min(Math.round((thisMonthSales / maxSales) * 100), 100);
-                      return (<>
-                        <div style={{display:'flex', alignItems:'center', gap:8, marginBottom:14}}>
-                          {hasBoth && lastMonthSales > 0 && (
-                            <span style={{fontSize:11, fontWeight:700, color:clr, background:bg, borderRadius:6, padding:'2px 8px', display:'flex', alignItems:'center', gap:3}}>
-                              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={clr} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points={up?"18 15 12 9 6 15":"6 9 12 15 18 9"}/></svg>
-                              {Math.abs(pct).toFixed(1)}%
-                            </span>
-                          )}
-                          {lastMonthSales === 0 && thisMonthSales > 0 && (
-                            <span style={{fontSize:11, fontWeight:700, color:'#16a34a', background:isDarkMode?'rgba(34,197,94,0.1)':'#dcfce7', borderRadius:6, padding:'2px 8px'}}>{t("New","নতুন")}</span>
-                          )}
-                          <span style={{fontSize:11, color:tm}}>{t("vs last month","গত মাসের তুলনায়")}</span>
-                          {lastMonthSales > 0 && <span style={{fontSize:10, color:ts, fontFamily:'monospace'}}>({currencySymbol}{lastMonthSales>=100000?(lastMonthSales/1000).toFixed(1)+'k':lastMonthSales.toLocaleString()})</span>}
-                        </div>
-                        <div style={{height:3, borderRadius:4, background: isDarkMode?'#334155':'#e2e8f0'}}>
-                          <div style={{height:'100%', width:`${barPct}%`, borderRadius:4, background:'linear-gradient(90deg,#22c55e,#4ade80)', transition:'width 1s ease'}}></div>
-                        </div>
-                        <div style={{display:'flex', justifyContent:'space-between', marginTop:5}}>
-                          <span style={{fontSize:10, color:tm}}>{t("vs last month","গত মাসের তুলনায়")}</span>
-                          <span style={{fontSize:10, fontWeight:700, color:'#16a34a', fontFamily:'monospace'}}>{barPct}%</span>
-                        </div>
-                      </>);
-                    })()}
-                  </div>
-                )}
-
-                {checkShouldRenderTabOption("daily_profit_view") && (
-                  <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, padding:'20px 22px', display:'flex', flexDirection:'column'}}>
-                    <div style={{display:'flex', alignItems:'flex-start', justifyContent:'space-between', marginBottom:16}}>
-                      <div>
-                        <div style={{fontSize:11, fontWeight:700, color:ts, textTransform:'uppercase', letterSpacing:'0.07em', marginBottom:10}}>{t("Today's Profit","আজকের লাভ")}</div>
-                        <div style={{fontSize:30, fontWeight:800, color:tp, fontFamily:'monospace', letterSpacing:'-1px', lineHeight:1}}>
-                          {currencySymbol}{computedDailyProfitAmount.toLocaleString()}
-                        </div>
-                      </div>
-                      <IconCircle bg={isDarkMode?'rgba(245,158,11,0.12)':'#fef3c7'}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
-                        </svg>
-                      </IconCircle>
-                    </div>
-                    <div style={{display:'flex', alignItems:'center', gap:8, marginBottom:14}}>
-                      {computedDailySalesAmount>0 && (
-                        <span style={{fontSize:11, fontWeight:700, color:'#d97706', background:isDarkMode?'rgba(245,158,11,0.1)':'#fef3c7', borderRadius:6, padding:'2px 8px'}}>
-                          {((computedDailyProfitAmount/computedDailySalesAmount)*100).toFixed(1)}% {t("margin","মার্জিন")}
-                        </span>
-                      )}
-                      <span style={{fontSize:11, color:tm}}>{t("profit rate","লাভের হার")}</span>
-                    </div>
-                    <div style={{height:3, borderRadius:4, background: isDarkMode?'#334155':'#e2e8f0'}}>
-                      <div style={{height:'100%', width: computedDailySalesAmount>0?`${Math.min(Math.round((computedDailyProfitAmount/computedDailySalesAmount)*100),100)}%`:'0%', borderRadius:4, background:'linear-gradient(90deg,#f59e0b,#fbbf24)', transition:'width 1s ease'}}></div>
-                    </div>
-                    <div style={{display:'flex', justifyContent:'space-between', marginTop:5}}>
-                      <span style={{fontSize:10, color:tm}}>{t("Monthly profit","মাসিক লাভ")}</span>
-                      <span style={{fontSize:10, fontWeight:700, color:'#d97706', fontFamily:'monospace'}}>{currencySymbol}{computedMonthlyProfitAmount.toLocaleString()}</span>
-                    </div>
-                  </div>
-                )}
-
-                {checkShouldRenderTabOption("due_list_view") && (
-                  <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, padding:'20px 22px', display:'flex', flexDirection:'column'}}>
-                    <div style={{display:'flex', alignItems:'flex-start', justifyContent:'space-between', marginBottom:16}}>
-                      <div>
-                        <div style={{fontSize:11, fontWeight:700, color:ts, textTransform:'uppercase', letterSpacing:'0.07em', marginBottom:10}}>{t("Outstanding Due","মোট বাকি")}</div>
-                        <div style={{fontSize:30, fontWeight:800, color: dueList.reduce((s:number,d:any)=>s+(d.totalDue||0),0)>0?'#ef4444':tp, fontFamily:'monospace', letterSpacing:'-1px', lineHeight:1}}>
-                          {currencySymbol}{dueList.reduce((s:number,d:any)=>s+(d.totalDue||0),0).toLocaleString()}
-                        </div>
-                      </div>
-                      <IconCircle bg={isDarkMode?'rgba(239,68,68,0.12)':'#fee2e2'}>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/>
-                        </svg>
-                      </IconCircle>
-                    </div>
-                    <div style={{display:'flex', alignItems:'center', gap:8, marginBottom:14}}>
-                      <span style={{fontSize:11, fontWeight:700, color:'#ef4444', background:isDarkMode?'rgba(239,68,68,0.1)':'#fee2e2', borderRadius:6, padding:'2px 8px', display:'flex', alignItems:'center', gap:3}}>
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-                        {dueList.length} {t("customers","গ্রাহক")}
-                      </span>
-                    </div>
-                    <div style={{paddingTop:12, borderTop:`1px solid ${divClr}`, display:'flex', justifyContent:'space-between', alignItems:'center'}}>
-                      <span style={{fontSize:11, color:tm, display:'flex', alignItems:'center', gap:4}}>
-                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={tm} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-                        {t("Collected today","আজ আদায়")}
-                      </span>
-                      <span style={{fontSize:12, fontWeight:700, color:'#16a34a', fontFamily:'monospace'}}>{currencySymbol}{computedDailyDueCollection.toFixed(0)}</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* ══ ROW 2 · SECONDARY STATS ═════════════════════════ */}
-              <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(150px,1fr))', gap:10}}>
-                {[
-                  checkShouldRenderTabOption("monthly_profit_view") && {
-                    label:t("Monthly Profit","মাসিক লাভ"),
-                    val:`${currencySymbol}${computedMonthlyProfitAmount.toLocaleString()}`,
-                    color:'#7c3aed', bg: isDarkMode?'rgba(124,58,237,0.08)':'#f5f3ff',
-                    bord: isDarkMode?'rgba(124,58,237,0.2)':'#ddd6fe',
-                    icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-                  },
-                  checkShouldRenderTabOption("daily_due_view") && {
-                    label:t("Today's Due","আজকের বাকি"),
-                    val:`${currencySymbol}${computedDailyDue.toLocaleString()}`,
-                    color:'#f97316', bg: isDarkMode?'rgba(249,115,22,0.08)':'#fff7ed',
-                    bord: isDarkMode?'rgba(249,115,22,0.2)':'#fed7aa',
-                    icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f97316" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                  },
-                  checkShouldRenderTabOption("monthly_due_view") && {
-                    label:t("Monthly Due","মাসিক বাকি"),
-                    val:`${currencySymbol}${computedMonthlyDue>=100000?(computedMonthlyDue/1000).toFixed(1)+'k':computedMonthlyDue.toLocaleString()}`,
-                    color:'#ef4444', bg: isDarkMode?'rgba(239,68,68,0.08)':'#fef2f2',
-                    bord: isDarkMode?'rgba(239,68,68,0.2)':'#fecaca',
-                    icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                  },
-                  checkShouldRenderTabOption("daily_purchases_view") && {
-                    label:t("Today Purchase","আজ ক্রয়"),
-                    val:`${currencySymbol}${computedDailyPurchaseAmount.toLocaleString()}`,
-                    color:'#0891b2', bg: isDarkMode?'rgba(8,145,178,0.08)':'#ecfeff',
-                    bord: isDarkMode?'rgba(8,145,178,0.2)':'#a5f3fc',
-                    icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0891b2" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
-                  },
-                  checkShouldRenderTabOption("monthly_sale_view") && {
-                    label:t("Today Invoices","আজ ইনভয়েস"),
-                    val: invoices.filter((inv:any)=>{ const d=new Date(inv.timestamp||inv.dateString),n=new Date(); return d.getDate()===n.getDate()&&d.getMonth()===n.getMonth()&&d.getFullYear()===n.getFullYear(); }).length,
-                    color:'#2563eb', bg: isDarkMode?'rgba(37,99,235,0.08)':'#eff6ff',
-                    bord: isDarkMode?'rgba(37,99,235,0.2)':'#bfdbfe',
-                    icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-                  },
-                  checkShouldRenderTabOption("stock_value_calculator") && {
-                    label:t("Stock Value","স্টক মূল্য"),
-                    val:`${currencySymbol}${totalStockValue>=100000?(totalStockValue/1000).toFixed(0)+'k':totalStockValue.toLocaleString()}`,
-                    color:'#059669', bg: isDarkMode?'rgba(5,150,105,0.08)':'#ecfdf5',
-                    bord: isDarkMode?'rgba(5,150,105,0.2)':'#a7f3d0',
-                    icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-                  },
-                  checkShouldRenderTabOption("low_stock_alerts") && {
-                    label:t("Low Stock","কম স্টক"),
-                    val:lowStockMedicines.length,
-                    color: lowStockMedicines.length>0?'#d97706':'#059669',
-                    bg: isDarkMode?'rgba(217,119,6,0.08)':'#fffbeb',
-                    bord: isDarkMode?'rgba(217,119,6,0.2)':'#fde68a',
-                    icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={lowStockMedicines.length>0?'#d97706':'#059669'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                  },
-                  checkShouldRenderTabOption("stock_out_view") && {
-                    label:t("Out of Stock","স্টক আউট"),
-                    val:stockOutMedicines.length,
-                    color: stockOutMedicines.length>0?'#dc2626':'#059669',
-                    bg: isDarkMode?'rgba(220,38,38,0.08)':'#fef2f2',
-                    bord: isDarkMode?'rgba(220,38,38,0.2)':'#fecaca',
-                    icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={stockOutMedicines.length>0?'#dc2626':'#059669'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
-                  },
-                ].filter(Boolean).map((item:any,i:number)=>(
-                  <div key={i} style={{background:isDarkMode?card:item.bg, border:`1px solid ${isDarkMode?border:item.bord}`, borderRadius:10, padding:'12px 14px'}}>
-                    <div style={{display:'flex', alignItems:'center', gap:7, marginBottom:8}}>
-                      <div style={{width:28, height:28, borderRadius:7, background:`${item.color}18`, display:'flex', alignItems:'center', justifyContent:'center'}}>{item.icon}</div>
-                      <span style={{fontSize:10, fontWeight:700, color:isDarkMode?ts:item.color, textTransform:'uppercase', letterSpacing:'0.05em'}}>{item.label}</span>
-                    </div>
-                    <div style={{fontSize:22, fontWeight:800, color:isDarkMode?tp:item.color, fontFamily:'monospace', lineHeight:1}}>{item.val}</div>
-                  </div>
-                ))}
-              </div>
-
-              {/* ══ ROW 3 · CHART + PAYMENT ═════════════════════════ */}
-              <div style={{display:'grid', gap:14, gridTemplateColumns:'1fr 270px'}} className="db-mid-row">
-                <style>{`.db-mid-row{grid-template-columns:1fr 270px}@media(max-width:900px){.db-mid-row{grid-template-columns:1fr!important}}`}</style>
-
-                {/* 7-Day Bar Chart */}
-                <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, padding:'20px 22px'}}>
-                  <div style={{display:'flex', alignItems:'flex-start', justifyContent:'space-between', marginBottom:20, flexWrap:'wrap', gap:10}}>
-                    <div>
-                      <div style={{fontSize:14, fontWeight:700, color:tp, display:'flex', alignItems:'center', gap:7}}>
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-                        {t("Revenue — Last 7 Days","আয় — গত ৭ দিন")}
-                      </div>
-                      <div style={{fontSize:12, color:ts, marginTop:4}}>
-                        {t("Week total","সাপ্তাহিক মোট")}: <span style={{fontFamily:'monospace', fontWeight:700, color:tp}}>{currencySymbol}{weeklySalesData.totalWeek.toLocaleString()}</span>
-                      </div>
-                    </div>
-                    <div style={{display:'flex', gap:14, alignItems:'center'}}>
-                      {[{c:'#3b82f6',l:t('Today','আজ')},{c:'#f59e0b',l:t('Peak','সর্বোচ্চ')},{c:isDarkMode?'#334155':'#e2e8f0',l:t('Others','অন্য')}].map((x,i)=>(
-                        <div key={i} style={{display:'flex', alignItems:'center', gap:5, fontSize:11, color:ts}}>
-                          <span style={{width:10, height:10, borderRadius:3, background:x.c, display:'inline-block'}}></span>{x.l}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                  {(()=>{
-                    const {weekDays, weekSales, maxVal, maxIdx} = weeklySalesData;
-                    const enD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-                    const bnD=['রবি','সোম','মঙ্গল','বুধ','বৃহঃ','শুক্র','শনি'];
-                    const H=80, BW=40, GAP=12, TW=7*BW+6*GAP;
-                    return (
-                      <svg viewBox={`0 0 ${TW} ${H+48}`} width="100%" style={{display:'block',overflow:'visible'}}>
-                        <defs>
-                          <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6"/><stop offset="100%" stopColor="#818cf8" stopOpacity=".9"/></linearGradient>
-                          <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f59e0b"/><stop offset="100%" stopColor="#fbbf24" stopOpacity=".9"/></linearGradient>
-                        </defs>
-                        {[0.25,0.5,0.75,1].map(p=>(
-                          <line key={p} x1={0} y1={H-p*H} x2={TW} y2={H-p*H} stroke={isDarkMode?'rgba(255,255,255,0.04)':'rgba(0,0,0,0.05)'} strokeWidth="1" strokeDasharray="3 5"/>
-                        ))}
-                        {weekSales.map((sale:number,i:number)=>{
-                          const x=i*(BW+GAP), bh=maxVal>0?Math.max((sale/maxVal)*H,sale>0?10:4):4, y=H-bh;
-                          const isT=i===6, isP=i===maxIdx&&sale>0&&!isT;
-                          const lbl=t(enD[weekDays[i].getDay()],bnD[weekDays[i].getDay()]);
-                          const dt=`${weekDays[i].getDate()}/${weekDays[i].getMonth()+1}`;
-                          return (
-                            <g key={i}>
-                              <rect x={x} y={y} width={BW} height={bh} rx={8} fill={isT?'url(#g1)':isP?'url(#g2)':(isDarkMode?'#334155':'#e2e8f0')}/>
-                              {sale>0&&(
-                                bh>22
-                                  ? <text x={x+BW/2} y={y+bh-7} textAnchor="middle" fontSize="8" fontWeight="700" fill={isT?'#fff':isP?'#92400e':(isDarkMode?'#e2e8f0':'#475569')} fontFamily="monospace">
-                                      {currencySymbol}{sale>=1000?(sale/1000).toFixed(1)+'k':sale}
-                                    </text>
-                                  : <text x={x+BW/2} y={y-4} textAnchor="middle" fontSize="8" fontWeight="700" fill={isT?'#3b82f6':isP?'#d97706':(isDarkMode?'#94a3b8':'#64748b')} fontFamily="monospace">
-                                      {currencySymbol}{sale>=1000?(sale/1000).toFixed(1)+'k':sale}
-                                    </text>
-                              )}
-                              <text x={x+BW/2} y={H+18} textAnchor="middle" fontSize="11" fontWeight={isT?'700':'500'} fill={isT?'#3b82f6':(isDarkMode?'#64748b':'#9ca3af')}>{lbl}</text>
-                              <text x={x+BW/2} y={H+34} textAnchor="middle" fontSize="9" fill={isDarkMode?'#475569':'#cbd5e1'}>{dt}</text>
-                            </g>
-                          );
-                        })}
-                        <line x1={0} y1={H} x2={TW} y2={H} stroke={isDarkMode?'#334155':'#e2e8f0'} strokeWidth="1.5"/>
-                      </svg>
-                    );
-                  })()}
-                </div>
-
-                {/* Payment Donut */}
-                <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, padding:'20px 22px', display:'flex', flexDirection:'column'}}>
-                  <div style={{display:'flex', alignItems:'center', gap:7, marginBottom:4}}>
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
-                    <span style={{fontSize:14, fontWeight:700, color:tp}}>{t("Payment Methods","পেমেন্ট পদ্ধতি")}</span>
-                  </div>
-                  <div style={{fontSize:12, color:ts, marginBottom:18}}>{t("Today's breakdown","আজকের বিভাজন")}</div>
-                  {(()=>{
-                    const ti=invoices.filter((inv:any)=>{const d=new Date(inv.timestamp||inv.dateString),n=new Date();return d.getDate()===n.getDate()&&d.getMonth()===n.getMonth()&&d.getFullYear()===n.getFullYear();});
-                    const tot=ti.length, t1=tot||1;
-                    const cash=ti.filter((i:any)=>(i.paymentMethod||'').toLowerCase().includes('cash')).length;
-                    const mob=ti.filter((i:any)=>{const p=(i.paymentMethod||'').toLowerCase();return p.includes('bkash')||p.includes('nagad')||p.includes('rocket')||p.includes('mobile');}).length;
-                    const due=Math.max(0,tot-cash-mob);
-                    const sl=[{pct:Math.round((cash/t1)*100),color:'#22c55e',label:'Cash',icon:'💵'},{pct:Math.round((mob/t1)*100),color:'#8b5cf6',label:'bKash/Nagad',icon:'📱'},{pct:Math.max(0,100-Math.round((cash/t1)*100)-Math.round((mob/t1)*100)),color:'#ef4444',label:t('Due','বাকি'),icon:'📋'}];
-                    const R=50,cx=95,cy=95,C=2*Math.PI*R; let off=0;
-                    return (
-                      <div>
-                        <div style={{display:'flex',justifyContent:'center',marginBottom:18}}>
-                          <svg width="190" height="190" viewBox="0 0 190 190">
-                            <circle cx={cx} cy={cy} r={R} fill="none" stroke={isDarkMode?'#334155':'#f1f5f9'} strokeWidth="22"/>
-                            {sl.map((s,i)=>{
-                              const dash=(s.pct/100)*C;
-                              const el=<circle key={i} cx={cx} cy={cy} r={R} fill="none" stroke={s.color} strokeWidth="22"
-                                strokeDasharray={`${dash} ${C-dash}`} strokeDashoffset={-off+C*0.25}
-                                style={{transform:'rotate(-90deg)',transformOrigin:`${cx}px ${cy}px`}} strokeLinecap="round"/>;
-                              off+=dash; return el;
-                            })}
-                            <text x={cx} y={cy-10} textAnchor="middle" fontSize="26" fontWeight="800" fill={tp} fontFamily="monospace">{tot}</text>
-                            <text x={cx} y={cy+12} textAnchor="middle" fontSize="11" fill={ts} fontFamily="Inter">{t("invoices","ইনভয়েস")}</text>
+                        <IconCircle bg={isDarkMode ? 'rgba(59,130,246,0.12)' : '#dbeafe'}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <line x1="12" y1="1" x2="12" y2="23" /><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
                           </svg>
-                        </div>
-                        <div style={{display:'flex', flexDirection:'column', gap:10}}>
-                          {sl.map((s,i)=>(
-                            <div key={i} style={{display:'flex', alignItems:'center', gap:10}}>
-                              <div style={{width:8, height:8, borderRadius:'50%', background:s.color, flexShrink:0}}></div>
-                              <span style={{fontSize:12, color:ts, flex:1}}>{s.label}</span>
-                              <div style={{width:64, height:4, borderRadius:4, background:isDarkMode?'#334155':'#f1f5f9', overflow:'hidden'}}>
-                                <div style={{height:'100%', width:`${s.pct}%`, background:s.color, borderRadius:4}}></div>
-                              </div>
-                              <span style={{fontSize:12, fontWeight:700, color:tp, fontFamily:'monospace', width:34, textAlign:'right'}}>{s.pct}%</span>
-                            </div>
-                          ))}
-                        </div>
+                        </IconCircle>
                       </div>
-                    );
-                  })()}
+                      {(() => {
+                        const todaySale = weeklySalesData.weekSales[6] ?? 0;
+                        const yesterdaySale = weeklySalesData.weekSales[5] ?? 0;
+                        const hasBoth = todaySale > 0 || yesterdaySale > 0;
+                        const pct = yesterdaySale > 0 ? ((todaySale - yesterdaySale) / yesterdaySale) * 100 : (todaySale > 0 ? 100 : 0);
+                        const up = pct >= 0;
+                        const clr = up ? '#16a34a' : '#dc2626';
+                        const bg = up ? (isDarkMode ? 'rgba(34,197,94,0.1)' : '#dcfce7') : (isDarkMode ? 'rgba(220,38,38,0.1)' : '#fee2e2');
+                        // bar shows today vs max of last 7 days
+                        const maxW = Math.max(...weeklySalesData.weekSales, 1);
+                        const barPct = Math.min(Math.round((todaySale / maxW) * 100), 100);
+                        return (<>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                            {hasBoth && yesterdaySale > 0 && (
+                              <span style={{ fontSize: 11, fontWeight: 700, color: clr, background: bg, borderRadius: 6, padding: '2px 8px', display: 'flex', alignItems: 'center', gap: 3 }}>
+                                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={clr} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points={up ? "18 15 12 9 6 15" : "6 9 12 15 18 9"} /></svg>
+                                {Math.abs(pct).toFixed(1)}%
+                              </span>
+                            )}
+                            {yesterdaySale === 0 && todaySale > 0 && (
+                              <span style={{ fontSize: 11, fontWeight: 700, color: '#16a34a', background: isDarkMode ? 'rgba(34,197,94,0.1)' : '#dcfce7', borderRadius: 6, padding: '2px 8px' }}>{t("New", "নতুন")}</span>
+                            )}
+                            <span style={{ fontSize: 11, color: tm }}>{t("vs yesterday", "গতকালের তুলনায়")}</span>
+                            {yesterdaySale > 0 && <span style={{ fontSize: 10, color: ts, fontFamily: 'monospace' }}>({currencySymbol}{yesterdaySale.toLocaleString()})</span>}
+                          </div>
+                          <div style={{ height: 3, borderRadius: 4, background: isDarkMode ? '#334155' : '#e2e8f0' }}>
+                            <div style={{ height: '100%', width: `${barPct}%`, borderRadius: 4, background: 'linear-gradient(90deg,#3b82f6,#60a5fa)', transition: 'width 1s ease' }}></div>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5 }}>
+                            <span style={{ fontSize: 10, color: tm }}>{t("vs 7-day peak", "৭ দিনের সর্বোচ্চের তুলনায়")}</span>
+                            <span style={{ fontSize: 10, fontWeight: 700, color: '#3b82f6', fontFamily: 'monospace' }}>{barPct}%</span>
+                          </div>
+                        </>);
+                      })()}
+                    </div>
+                  )}
+
+                  {checkShouldRenderTabOption("monthly_sale_view") && (
+                    <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, padding: '20px 22px', display: 'flex', flexDirection: 'column' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
+                        <div>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: ts, textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>{t("Monthly Sales", "মাসিক বিক্রয়")}</div>
+                          <div style={{ fontSize: 30, fontWeight: 800, color: tp, fontFamily: 'monospace', letterSpacing: '-1px', lineHeight: 1 }}>
+                            {currencySymbol}{computedMonthlySalesAmount >= 100000
+                              ? (computedMonthlySalesAmount / 1000).toFixed(1) + 'k'
+                              : computedMonthlySalesAmount.toLocaleString()}
+                          </div>
+                        </div>
+                        <IconCircle bg={isDarkMode ? 'rgba(34,197,94,0.12)' : '#dcfce7'}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" />
+                          </svg>
+                        </IconCircle>
+                      </div>
+                      {(() => {
+                        const now = new Date();
+                        const curY = now.getFullYear(), curM = now.getMonth();
+                        const prevM = curM === 0 ? 11 : curM - 1;
+                        const prevY = curM === 0 ? curY - 1 : curY;
+                        const lastMonthSales = invoices.reduce((s: number, inv: any) => {
+                          const d = parseCustomDateString(inv.dateString);
+                          return (d.getFullYear() === prevY && d.getMonth() === prevM) ? s + (inv.finalBill || 0) : s;
+                        }, 0);
+                        const thisMonthSales = computedMonthlySalesAmount;
+                        const hasBoth = thisMonthSales > 0 || lastMonthSales > 0;
+                        const pct = lastMonthSales > 0 ? ((thisMonthSales - lastMonthSales) / lastMonthSales) * 100 : (thisMonthSales > 0 ? 100 : 0);
+                        const up = pct >= 0;
+                        const clr = up ? '#16a34a' : '#dc2626';
+                        const bg = up ? (isDarkMode ? 'rgba(34,197,94,0.1)' : '#dcfce7') : (isDarkMode ? 'rgba(220,38,38,0.1)' : '#fee2e2');
+                        const maxSales = Math.max(thisMonthSales, lastMonthSales, 1);
+                        const barPct = Math.min(Math.round((thisMonthSales / maxSales) * 100), 100);
+                        return (<>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                            {hasBoth && lastMonthSales > 0 && (
+                              <span style={{ fontSize: 11, fontWeight: 700, color: clr, background: bg, borderRadius: 6, padding: '2px 8px', display: 'flex', alignItems: 'center', gap: 3 }}>
+                                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={clr} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><polyline points={up ? "18 15 12 9 6 15" : "6 9 12 15 18 9"} /></svg>
+                                {Math.abs(pct).toFixed(1)}%
+                              </span>
+                            )}
+                            {lastMonthSales === 0 && thisMonthSales > 0 && (
+                              <span style={{ fontSize: 11, fontWeight: 700, color: '#16a34a', background: isDarkMode ? 'rgba(34,197,94,0.1)' : '#dcfce7', borderRadius: 6, padding: '2px 8px' }}>{t("New", "নতুন")}</span>
+                            )}
+                            <span style={{ fontSize: 11, color: tm }}>{t("vs last month", "গত মাসের তুলনায়")}</span>
+                            {lastMonthSales > 0 && <span style={{ fontSize: 10, color: ts, fontFamily: 'monospace' }}>({currencySymbol}{lastMonthSales >= 100000 ? (lastMonthSales / 1000).toFixed(1) + 'k' : lastMonthSales.toLocaleString()})</span>}
+                          </div>
+                          <div style={{ height: 3, borderRadius: 4, background: isDarkMode ? '#334155' : '#e2e8f0' }}>
+                            <div style={{ height: '100%', width: `${barPct}%`, borderRadius: 4, background: 'linear-gradient(90deg,#22c55e,#4ade80)', transition: 'width 1s ease' }}></div>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5 }}>
+                            <span style={{ fontSize: 10, color: tm }}>{t("vs last month", "গত মাসের তুলনায়")}</span>
+                            <span style={{ fontSize: 10, fontWeight: 700, color: '#16a34a', fontFamily: 'monospace' }}>{barPct}%</span>
+                          </div>
+                        </>);
+                      })()}
+                    </div>
+                  )}
+
+                  {checkShouldRenderTabOption("daily_profit_view") && (
+                    <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, padding: '20px 22px', display: 'flex', flexDirection: 'column' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
+                        <div>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: ts, textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>{t("Today's Profit", "আজকের লাভ")}</div>
+                          <div style={{ fontSize: 30, fontWeight: 800, color: tp, fontFamily: 'monospace', letterSpacing: '-1px', lineHeight: 1 }}>
+                            {currencySymbol}{computedDailyProfitAmount.toLocaleString()}
+                          </div>
+                        </div>
+                        <IconCircle bg={isDarkMode ? 'rgba(245,158,11,0.12)' : '#fef3c7'}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+                          </svg>
+                        </IconCircle>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                        {computedDailySalesAmount > 0 && (
+                          <span style={{ fontSize: 11, fontWeight: 700, color: '#d97706', background: isDarkMode ? 'rgba(245,158,11,0.1)' : '#fef3c7', borderRadius: 6, padding: '2px 8px' }}>
+                            {((computedDailyProfitAmount / computedDailySalesAmount) * 100).toFixed(1)}% {t("margin", "মার্জিন")}
+                          </span>
+                        )}
+                        <span style={{ fontSize: 11, color: tm }}>{t("profit rate", "লাভের হার")}</span>
+                      </div>
+                      <div style={{ height: 3, borderRadius: 4, background: isDarkMode ? '#334155' : '#e2e8f0' }}>
+                        <div style={{ height: '100%', width: computedDailySalesAmount > 0 ? `${Math.min(Math.round((computedDailyProfitAmount / computedDailySalesAmount) * 100), 100)}%` : '0%', borderRadius: 4, background: 'linear-gradient(90deg,#f59e0b,#fbbf24)', transition: 'width 1s ease' }}></div>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5 }}>
+                        <span style={{ fontSize: 10, color: tm }}>{t("Monthly profit", "মাসিক লাভ")}</span>
+                        <span style={{ fontSize: 10, fontWeight: 700, color: '#d97706', fontFamily: 'monospace' }}>{currencySymbol}{computedMonthlyProfitAmount.toLocaleString()}</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {checkShouldRenderTabOption("due_list_view") && (
+                    <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, padding: '20px 22px', display: 'flex', flexDirection: 'column' }}>
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
+                        <div>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: ts, textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>{t("Outstanding Due", "মোট বাকি")}</div>
+                          <div style={{ fontSize: 30, fontWeight: 800, color: dueList.reduce((s: number, d: any) => s + (d.totalDue || 0), 0) > 0 ? '#ef4444' : tp, fontFamily: 'monospace', letterSpacing: '-1px', lineHeight: 1 }}>
+                            {currencySymbol}{dueList.reduce((s: number, d: any) => s + (d.totalDue || 0), 0).toLocaleString()}
+                          </div>
+                        </div>
+                        <IconCircle bg={isDarkMode ? 'rgba(239,68,68,0.12)' : '#fee2e2'}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" />
+                          </svg>
+                        </IconCircle>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+                        <span style={{ fontSize: 11, fontWeight: 700, color: '#ef4444', background: isDarkMode ? 'rgba(239,68,68,0.1)' : '#fee2e2', borderRadius: 6, padding: '2px 8px', display: 'flex', alignItems: 'center', gap: 3 }}>
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" /></svg>
+                          {dueList.length} {t("customers", "গ্রাহক")}
+                        </span>
+                      </div>
+                      <div style={{ paddingTop: 12, borderTop: `1px solid ${divClr}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: 11, color: tm, display: 'flex', alignItems: 'center', gap: 4 }}>
+                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke={tm} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 11 12 14 22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>
+                          {t("Collected today", "আজ আদায়")}
+                        </span>
+                        <span style={{ fontSize: 12, fontWeight: 700, color: '#16a34a', fontFamily: 'monospace' }}>{currencySymbol}{computedDailyDueCollection.toFixed(0)}</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
 
-              {/* ══ ROW 4 · INVENTORY PANELS ════════════════════════ */}
-              <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(230px,1fr))', gap:14}}>
+                {/* ══ ROW 2 · SECONDARY STATS ═════════════════════════ */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))', gap: 10 }}>
+                  {[
+                    checkShouldRenderTabOption("monthly_profit_view") && {
+                      label: t("Monthly Profit", "মাসিক লাভ"),
+                      val: `${currencySymbol}${computedMonthlyProfitAmount.toLocaleString()}`,
+                      color: '#7c3aed', bg: isDarkMode ? 'rgba(124,58,237,0.08)' : '#f5f3ff',
+                      bord: isDarkMode ? 'rgba(124,58,237,0.2)' : '#ddd6fe',
+                      icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></svg>
+                    },
+                    checkShouldRenderTabOption("daily_due_view") && {
+                      label: t("Today's Due", "আজকের বাকি"),
+                      val: `${currencySymbol}${computedDailyDue.toLocaleString()}`,
+                      color: '#f97316', bg: isDarkMode ? 'rgba(249,115,22,0.08)' : '#fff7ed',
+                      bord: isDarkMode ? 'rgba(249,115,22,0.2)' : '#fed7aa',
+                      icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f97316" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
+                    },
+                    checkShouldRenderTabOption("monthly_due_view") && {
+                      label: t("Monthly Due", "মাসিক বাকি"),
+                      val: `${currencySymbol}${computedMonthlyDue >= 100000 ? (computedMonthlyDue / 1000).toFixed(1) + 'k' : computedMonthlyDue.toLocaleString()}`,
+                      color: '#ef4444', bg: isDarkMode ? 'rgba(239,68,68,0.08)' : '#fef2f2',
+                      bord: isDarkMode ? 'rgba(239,68,68,0.2)' : '#fecaca',
+                      icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ef4444" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
+                    },
+                    checkShouldRenderTabOption("daily_purchases_view") && {
+                      label: t("Today Purchase", "আজ ক্রয়"),
+                      val: `${currencySymbol}${computedDailyPurchaseAmount.toLocaleString()}`,
+                      color: '#0891b2', bg: isDarkMode ? 'rgba(8,145,178,0.08)' : '#ecfeff',
+                      bord: isDarkMode ? 'rgba(8,145,178,0.2)' : '#a5f3fc',
+                      icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0891b2" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" /><line x1="3" y1="6" x2="21" y2="6" /><path d="M16 10a4 4 0 0 1-8 0" /></svg>
+                    },
+                    checkShouldRenderTabOption("monthly_sale_view") && {
+                      label: t("Today Invoices", "আজ ইনভয়েস"),
+                      val: invoices.filter((inv: any) => { const d = new Date(inv.timestamp || inv.dateString), n = new Date(); return d.getDate() === n.getDate() && d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear(); }).length,
+                      color: '#2563eb', bg: isDarkMode ? 'rgba(37,99,235,0.08)' : '#eff6ff',
+                      bord: isDarkMode ? 'rgba(37,99,235,0.2)' : '#bfdbfe',
+                      icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
+                    },
+                    checkShouldRenderTabOption("stock_value_calculator") && {
+                      label: t("Stock Value", "স্টক মূল্য"),
+                      val: `${currencySymbol}${totalStockValue >= 100000 ? (totalStockValue / 1000).toFixed(0) + 'k' : totalStockValue.toLocaleString()}`,
+                      color: '#059669', bg: isDarkMode ? 'rgba(5,150,105,0.08)' : '#ecfdf5',
+                      bord: isDarkMode ? 'rgba(5,150,105,0.2)' : '#a7f3d0',
+                      icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></svg>
+                    },
+                    checkShouldRenderTabOption("low_stock_alerts") && {
+                      label: t("Low Stock", "কম স্টক"),
+                      val: lowStockMedicines.length,
+                      color: lowStockMedicines.length > 0 ? '#d97706' : '#059669',
+                      bg: isDarkMode ? 'rgba(217,119,6,0.08)' : '#fffbeb',
+                      bord: isDarkMode ? 'rgba(217,119,6,0.2)' : '#fde68a',
+                      icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={lowStockMedicines.length > 0 ? '#d97706' : '#059669'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+                    },
+                    checkShouldRenderTabOption("stock_out_view") && {
+                      label: t("Out of Stock", "স্টক আউট"),
+                      val: stockOutMedicines.length,
+                      color: stockOutMedicines.length > 0 ? '#dc2626' : '#059669',
+                      bg: isDarkMode ? 'rgba(220,38,38,0.08)' : '#fef2f2',
+                      bord: isDarkMode ? 'rgba(220,38,38,0.2)' : '#fecaca',
+                      icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={stockOutMedicines.length > 0 ? '#dc2626' : '#059669'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+                    },
+                  ].filter(Boolean).map((item: any, i: number) => (
+                    <div key={i} style={{ background: isDarkMode ? card : item.bg, border: `1px solid ${isDarkMode ? border : item.bord}`, borderRadius: 10, padding: '12px 14px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
+                        <div style={{ width: 28, height: 28, borderRadius: 7, background: `${item.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{item.icon}</div>
+                        <span style={{ fontSize: 10, fontWeight: 700, color: isDarkMode ? ts : item.color, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{item.label}</span>
+                      </div>
+                      <div style={{ fontSize: 22, fontWeight: 800, color: isDarkMode ? tp : item.color, fontFamily: 'monospace', lineHeight: 1 }}>{item.val}</div>
+                    </div>
+                  ))}
+                </div>
 
-                {checkShouldRenderTabOption("low_stock_alerts") && (
-                  <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, overflow:'hidden'}}>
-                    <div style={{padding:'14px 18px', borderBottom:`1px solid ${divClr}`, display:'flex', alignItems:'center', justifyContent:'space-between'}}>
-                      <div style={{display:'flex', alignItems:'center', gap:8}}>
-                        <div style={{width:30, height:30, borderRadius:8, background:isDarkMode?'rgba(217,119,6,0.12)':'#fef3c7', display:'flex', alignItems:'center', justifyContent:'center'}}>
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-                        </div>
-                        <div>
-                          <div style={{fontSize:13, fontWeight:700, color:tp}}>{t("Low Stock","কম স্টক")}</div>
-                          <div style={{fontSize:11, color:ts}}>{t("Needs reorder","রিঅর্ডার দরকার")}</div>
-                        </div>
-                      </div>
-                      <div style={{display:'flex', alignItems:'center', gap:8}}>
-                        {lowStockMedicines.length>0 && (
-                          <button
-                            onClick={()=>{
-                              const rows = lowStockMedicines.map((m:any,i:number)=>`<tr><td style="padding:6px 10px;border-bottom:1px solid #fde68a;">${i+1}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#92400e;">${m.category||''}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:800;color:#d97706;">${m.stock}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#b45309;">${m.lowStockAlert||activeThreshold}</td></tr>`).join('');
-                              const win=window.open('','_blank','width=700,height=900');
-                              if(!win)return;
-                              win.document.write(`<!DOCTYPE html><html><head><title>Low Stock Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#d97706;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#fef3c7;padding:8px 10px;text-align:left;color:#92400e;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>⚠️ ${t('Low Stock Report','কম স্টক রিপোর্ট')}</h2><p>${t('Total','মোট')}: ${lowStockMedicines.length} ${t('medicines need reorder','টি ওষুধ রিঅর্ডার দরকার')} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine','ওষুধ')}</th><th>${t('Category','ক্যাটাগরি')}</th><th style="text-align:center">${t('Stock','স্টক')}</th><th style="text-align:center">${t('Alert Level','সতর্ক সীমা')}</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
-                              win.document.close();
-                              setTimeout(()=>win.print(),400);
-                            }}
-                            title={t("Print Low Stock List","লো স্টক প্রিন্ট করুন")}
-                            style={{width:28, height:28, borderRadius:7, background:isDarkMode?'rgba(217,119,6,0.15)':'#fef3c7', border:'1px solid #fde68a', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0}}
-                          >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
-                          </button>
-                        )}
-                        <span style={{fontSize:15, fontWeight:800, color:'#d97706', fontFamily:'monospace', background:isDarkMode?'rgba(217,119,6,0.12)':'#fef3c7', border:'1px solid #fde68a', borderRadius:8, width:34, height:34, display:'flex', alignItems:'center', justifyContent:'center'}}>
-                          {lowStockMedicines.length}
-                        </span>
-                      </div>
-                    </div>
-                    <div style={{padding:'8px 10px', maxHeight:300, overflowY:'auto', display:'flex', flexDirection:'column', gap:4}}>
-                      {lowStockMedicines.length===0
-                        ? <div style={{textAlign:'center', padding:'22px 0', fontSize:12, color:tm, display:'flex', flexDirection:'column', alignItems:'center', gap:6}}>
-                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                            <span style={{color:tm}}>{t("All levels OK","সব ঠিক আছে")}</span>
-                          </div>
-                        : lowStockMedicines.map((m:any)=>(
-                          <div key={m.id} style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 10px', borderRadius:8, background:isDarkMode?'#0f172a':'#fffbeb', border:isDarkMode?'1px solid #334155':'1px solid #fef3c7'}}>
-                            <div style={{display:'flex', alignItems:'center', gap:7, minWidth:0}}>
-                              <span style={{width:6, height:6, borderRadius:'50%', background:'#d97706', flexShrink:0, display:'inline-block'}}></span>
-                              <span style={{fontSize:12, fontWeight:600, color:tp, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{m.name}</span>
-                            </div>
-                            <span style={{fontSize:12, fontWeight:800, color:'#d97706', fontFamily:'monospace', flexShrink:0, marginLeft:8, background:isDarkMode?'rgba(217,119,6,0.12)':'#fef3c7', borderRadius:5, padding:'1px 7px'}}>{m.stock}</span>
-                          </div>
-                        ))}
-                    </div>
-                  </div>
-                )}
+                {/* ══ ROW 3 · CHART + PAYMENT ═════════════════════════ */}
+                <div style={{ display: 'grid', gap: 14, gridTemplateColumns: '1fr 270px' }} className="db-mid-row">
+                  <style>{`.db-mid-row{grid-template-columns:1fr 270px}@media(max-width:900px){.db-mid-row{grid-template-columns:1fr!important}}`}</style>
 
-                {checkShouldRenderTabOption("stock_out_view") && (
-                  <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, overflow:'hidden'}}>
-                    <div style={{padding:'14px 18px', borderBottom:`1px solid ${divClr}`, display:'flex', alignItems:'center', justifyContent:'space-between'}}>
-                      <div style={{display:'flex', alignItems:'center', gap:8}}>
-                        <div style={{width:30, height:30, borderRadius:8, background:isDarkMode?'rgba(220,38,38,0.12)':'#fee2e2', display:'flex', alignItems:'center', justifyContent:'center'}}>
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#dc2626" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                  {/* 7-Day Bar Chart */}
+                  <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, padding: '20px 22px' }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
+                      <div>
+                        <div style={{ fontSize: 14, fontWeight: 700, color: tp, display: 'flex', alignItems: 'center', gap: 7 }}>
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></svg>
+                          {t("Revenue — Last 7 Days", "আয় — গত ৭ দিন")}
                         </div>
-                        <div>
-                          <div style={{fontSize:13, fontWeight:700, color:tp}}>{t("Out of Stock","স্টক আউট")}</div>
-                          <div style={{fontSize:11, color:ts}}>{t("Immediate action","এখনই ব্যবস্থা নিন")}</div>
+                        <div style={{ fontSize: 12, color: ts, marginTop: 4 }}>
+                          {t("Week total", "সাপ্তাহিক মোট")}: <span style={{ fontFamily: 'monospace', fontWeight: 700, color: tp }}>{currencySymbol}{weeklySalesData.totalWeek.toLocaleString()}</span>
                         </div>
                       </div>
-                      <div style={{display:'flex', alignItems:'center', gap:8}}>
-                        {stockOutMedicines.length>0 && (
-                          <button
-                            onClick={()=>{
-                              const rows = stockOutMedicines.map((m:any,i:number)=>`<tr><td style="padding:6px 10px;border-bottom:1px solid #fecaca;">${i+1}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;color:#7f1d1d;">${m.category||''}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:800;color:#dc2626;">${m.rack||'-'}</td></tr>`).join('');
-                              const win=window.open('','_blank','width=700,height=900');
-                              if(!win)return;
-                              win.document.write(`<!DOCTYPE html><html><head><title>Out of Stock Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#dc2626;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#fee2e2;padding:8px 10px;text-align:left;color:#7f1d1d;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>🚫 ${t('Out of Stock Report','স্টক আউট রিপোর্ট')}</h2><p>${t('Total','মোট')}: ${stockOutMedicines.length} ${t('medicines out of stock','টি ওষুধ স্টক শেষ')} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine','ওষুধ')}</th><th>${t('Category','ক্যাটাগরি')}</th><th style="text-align:center">${t('Rack','র‍্যাক')}</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
-                              win.document.close();
-                              setTimeout(()=>win.print(),400);
-                            }}
-                            title={t("Print Out of Stock List","স্টক আউট প্রিন্ট করুন")}
-                            style={{width:28, height:28, borderRadius:7, background:isDarkMode?'rgba(220,38,38,0.15)':'#fee2e2', border:'1px solid #fecaca', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0}}
-                          >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#dc2626" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
-                          </button>
-                        )}
-                        <span style={{fontSize:15, fontWeight:800, color:'#dc2626', fontFamily:'monospace', background:isDarkMode?'rgba(220,38,38,0.12)':'#fee2e2', border:'1px solid #fecaca', borderRadius:8, width:34, height:34, display:'flex', alignItems:'center', justifyContent:'center'}}>
-                          {stockOutMedicines.length}
-                        </span>
-                      </div>
-                    </div>
-                    <div style={{padding:'8px 10px', maxHeight:300, overflowY:'auto', display:'flex', flexDirection:'column', gap:4}}>
-                      {stockOutMedicines.length===0
-                        ? <div style={{textAlign:'center', padding:'22px 0', fontSize:12, color:tm, display:'flex', flexDirection:'column', alignItems:'center', gap:6}}>
-                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                            <span style={{color:tm}}>{t("No stock-out","স্টক আউট নেই")}</span>
-                          </div>
-                        : stockOutMedicines.map((m:any)=>(
-                          <div key={m.id} style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 10px', borderRadius:8, background:isDarkMode?'#0f172a':'#fef2f2', border:isDarkMode?'1px solid #334155':'1px solid #fecaca'}}>
-                            <div style={{display:'flex', alignItems:'center', gap:7, minWidth:0}}>
-                              <span style={{width:6, height:6, borderRadius:'50%', background:'#dc2626', flexShrink:0, display:'inline-block'}}></span>
-                              <span style={{fontSize:12, fontWeight:600, color:tp, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{m.name}</span>
-                            </div>
-                            <span style={{fontSize:10, fontWeight:700, color:'#dc2626', background:isDarkMode?'rgba(220,38,38,0.15)':'#fee2e2', border:'1px solid #fecaca', borderRadius:5, padding:'2px 7px', flexShrink:0}}>{t("OUT","শেষ")}</span>
+                      <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
+                        {[{ c: '#3b82f6', l: t('Today', 'আজ') }, { c: '#f59e0b', l: t('Peak', 'সর্বোচ্চ') }, { c: isDarkMode ? '#334155' : '#e2e8f0', l: t('Others', 'অন্য') }].map((x, i) => (
+                          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: ts }}>
+                            <span style={{ width: 10, height: 10, borderRadius: 3, background: x.c, display: 'inline-block' }}></span>{x.l}
                           </div>
                         ))}
-                    </div>
-                  </div>
-                )}
-
-                {checkShouldRenderTabOption("expired_meds_view") && (
-                  <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, overflow:'hidden'}}>
-                    <div style={{padding:'14px 18px', borderBottom:`1px solid ${divClr}`, display:'flex', alignItems:'center', justifyContent:'space-between'}}>
-                      <div style={{display:'flex', alignItems:'center', gap:8}}>
-                        <div style={{width:30, height:30, borderRadius:8, background:isDarkMode?'rgba(124,58,237,0.12)':'#f5f3ff', display:'flex', alignItems:'center', justifyContent:'center'}}>
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                        </div>
-                        <div>
-                          <div style={{fontSize:13, fontWeight:700, color:tp}}>{t("Expiry Alerts","মেয়াদ সতর্কতা")}</div>
-                          <div style={{fontSize:11, color:ts}}>{t("Expired + 30 days","মেয়াদোত্তীর্ণ + ৩০ দিন")}</div>
-                        </div>
-                      </div>
-                      <div style={{display:'flex', alignItems:'center', gap:8}}>
-                        {(expiredMedicines.length+expiringSoonMedicines.length)>0 && (
-                          <button
-                            onClick={()=>{
-                              const expRows = expiredMedicines.map((m:any,i:number)=>`<tr style="background:#fef2f2"><td style="padding:6px 10px;border-bottom:1px solid #fecaca;">${i+1}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;color:#7f1d1d;">${m.category||''}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:800;color:#dc2626;">${m.expire}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:700;color:#dc2626;">${t('EXPIRED','মেয়াদ শেষ')}</td></tr>`).join('');
-                              const soonRows = expiringSoonMedicines.map((m:any,i:number)=>`<tr style="background:#fffbeb"><td style="padding:6px 10px;border-bottom:1px solid #fde68a;">${expiredMedicines.length+i+1}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#92400e;">${m.category||''}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:800;color:#d97706;">${m.expire}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:700;color:#d97706;">${t('SOON','শীঘ্রই')}</td></tr>`).join('');
-                              const win=window.open('','_blank','width=700,height=900');
-                              if(!win)return;
-                              win.document.write(`<!DOCTYPE html><html><head><title>Expiry Alert Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#7c3aed;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#f5f3ff;padding:8px 10px;text-align:left;color:#5b21b6;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>⏰ ${t('Expiry Alert Report','মেয়াদ সতর্কতা রিপোর্ট')}</h2><p>${t('Expired','মেয়াদ শেষ')}: ${expiredMedicines.length} | ${t('Expiring Soon','শীঘ্রই শেষ')}: ${expiringSoonMedicines.length} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine','ওষুধ')}</th><th>${t('Category','ক্যাটাগরি')}</th><th style="text-align:center">${t('Expiry Date','মেয়াদ তারিখ')}</th><th style="text-align:center">${t('Status','অবস্থা')}</th></tr></thead><tbody>${expRows}${soonRows}</tbody></table></body></html>`);
-                              win.document.close();
-                              setTimeout(()=>win.print(),400);
-                            }}
-                            title={t("Print Expiry List","মেয়াদ লিস্ট প্রিন্ট করুন")}
-                            style={{width:28, height:28, borderRadius:7, background:isDarkMode?'rgba(124,58,237,0.15)':'#f5f3ff', border:'1px solid #ddd6fe', display:'flex', alignItems:'center', justifyContent:'center', cursor:'pointer', flexShrink:0}}
-                          >
-                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
-                          </button>
-                        )}
-                        <span style={{fontSize:15, fontWeight:800, color:'#7c3aed', fontFamily:'monospace', background:isDarkMode?'rgba(124,58,237,0.12)':'#f5f3ff', border:'1px solid #ddd6fe', borderRadius:8, width:34, height:34, display:'flex', alignItems:'center', justifyContent:'center'}}>
-                          {expiredMedicines.length+expiringSoonMedicines.length}
-                        </span>
                       </div>
                     </div>
-                    <div style={{padding:'8px 10px', maxHeight:300, overflowY:'auto', display:'flex', flexDirection:'column', gap:4}}>
-                      {expiredMedicines.length===0&&expiringSoonMedicines.length===0
-                        ? <div style={{textAlign:'center', padding:'22px 0', fontSize:12, color:tm, display:'flex', flexDirection:'column', alignItems:'center', gap:6}}>
-                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-                            <span style={{color:tm}}>{t("No expiry issues","মেয়াদ ঠিক আছে")}</span>
-                          </div>
-                        : <>
-                          {expiredMedicines.map((m:any)=>(
-                            <div key={m.id} style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 10px', borderRadius:8, background:isDarkMode?'#0f172a':'#fef2f2', border:isDarkMode?'1px solid #334155':'1px solid #fecaca'}}>
-                              <span style={{fontSize:12, fontWeight:600, color:tp, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', maxWidth:130}}>{m.name}</span>
-                              <span style={{fontSize:10, fontWeight:700, color:'#dc2626', fontFamily:'monospace', flexShrink:0}}>{m.expire}</span>
-                            </div>
-                          ))}
-                          {expiringSoonMedicines.map((m:any)=>(
-                            <div key={m.id} style={{display:'flex', alignItems:'center', justifyContent:'space-between', padding:'8px 10px', borderRadius:8, background:isDarkMode?'#0f172a':'#fffbeb', border:isDarkMode?'1px solid #334155':'1px solid #fef3c7'}}>
-                              <span style={{fontSize:12, fontWeight:600, color:tp, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap', maxWidth:130}}>{m.name}</span>
-                              <span style={{fontSize:10, fontWeight:700, color:'#d97706', fontFamily:'monospace', flexShrink:0}}>{m.expire}</span>
-                            </div>
-                          ))}
-                        </>
-                      }
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* ══ ROW 5 · STOCK BY CATEGORY ═══════════════════════ */}
-              {checkShouldRenderTabOption("category_wise_stock") && (
-                <div style={{background:card, border:`1px solid ${border}`, borderRadius:14, padding:'18px 22px'}}>
-                  <div style={{display:'flex', alignItems:'center', gap:8, marginBottom:16}}>
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-                    <span style={{fontSize:13, fontWeight:700, color:tp}}>{t("Stock by Category","ক্যাটাগরি অনুযায়ী স্টক")}</span>
-                  </div>
-                  <div style={{display:'grid', gridTemplateColumns:'repeat(auto-fill,minmax(88px,1fr))', gap:8}}>
-                    {allCategories.map((cat:string)=>{
-                      const qty=countStockByCategory(cat);
-                      if(qty===0) return null;
-                      const pal=['#3b82f6','#22c55e','#f59e0b','#ef4444','#8b5cf6','#06b6d4','#ec4899','#14b8a6','#f97316','#84cc16'];
-                      const col=pal[cat.length%pal.length];
+                    {(() => {
+                      const { weekDays, weekSales, maxVal, maxIdx } = weeklySalesData;
+                      const enD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+                      const bnD = ['রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহঃ', 'শুক্র', 'শনি'];
+                      const H = 80, BW = 40, GAP = 12, TW = 7 * BW + 6 * GAP;
                       return (
-                        <div key={cat} style={{display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', padding:'12px 8px', borderRadius:10, background:isDarkMode?inputBg:`${col}0d`, border:isDarkMode?`1px solid ${border}`:`1px solid ${col}22`, textAlign:'center', gap:4, cursor:'default', transition:'all .15s'}}>
-                          <span style={{fontSize:20, fontWeight:800, color:col, fontFamily:'monospace', lineHeight:1}}>{qty}</span>
-                          <span style={{fontSize:10, fontWeight:600, color:isDarkMode?'#64748b':'#6b7280', lineHeight:1.3, wordBreak:'break-word'}}>{cat}</span>
+                        <svg viewBox={`0 0 ${TW} ${H + 48}`} width="100%" style={{ display: 'block', overflow: 'visible' }}>
+                          <defs>
+                            <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#3b82f6" /><stop offset="100%" stopColor="#818cf8" stopOpacity=".9" /></linearGradient>
+                            <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#fbbf24" stopOpacity=".9" /></linearGradient>
+                          </defs>
+                          {[0.25, 0.5, 0.75, 1].map(p => (
+                            <line key={p} x1={0} y1={H - p * H} x2={TW} y2={H - p * H} stroke={isDarkMode ? 'rgba(255,255,255,0.04)' : 'rgba(0,0,0,0.05)'} strokeWidth="1" strokeDasharray="3 5" />
+                          ))}
+                          {weekSales.map((sale: number, i: number) => {
+                            const x = i * (BW + GAP), bh = maxVal > 0 ? Math.max((sale / maxVal) * H, sale > 0 ? 10 : 4) : 4, y = H - bh;
+                            const isT = i === 6, isP = i === maxIdx && sale > 0 && !isT;
+                            const lbl = t(enD[weekDays[i].getDay()], bnD[weekDays[i].getDay()]);
+                            const dt = `${weekDays[i].getDate()}/${weekDays[i].getMonth() + 1}`;
+                            return (
+                              <g key={i}>
+                                <rect x={x} y={y} width={BW} height={bh} rx={8} fill={isT ? 'url(#g1)' : isP ? 'url(#g2)' : (isDarkMode ? '#334155' : '#e2e8f0')} />
+                                {sale > 0 && (
+                                  bh > 22
+                                    ? <text x={x + BW / 2} y={y + bh - 7} textAnchor="middle" fontSize="8" fontWeight="700" fill={isT ? '#fff' : isP ? '#92400e' : (isDarkMode ? '#e2e8f0' : '#475569')} fontFamily="monospace">
+                                      {currencySymbol}{sale >= 1000 ? (sale / 1000).toFixed(1) + 'k' : sale}
+                                    </text>
+                                    : <text x={x + BW / 2} y={y - 4} textAnchor="middle" fontSize="8" fontWeight="700" fill={isT ? '#3b82f6' : isP ? '#d97706' : (isDarkMode ? '#94a3b8' : '#64748b')} fontFamily="monospace">
+                                      {currencySymbol}{sale >= 1000 ? (sale / 1000).toFixed(1) + 'k' : sale}
+                                    </text>
+                                )}
+                                <text x={x + BW / 2} y={H + 18} textAnchor="middle" fontSize="11" fontWeight={isT ? '700' : '500'} fill={isT ? '#3b82f6' : (isDarkMode ? '#64748b' : '#9ca3af')}>{lbl}</text>
+                                <text x={x + BW / 2} y={H + 34} textAnchor="middle" fontSize="9" fill={isDarkMode ? '#475569' : '#cbd5e1'}>{dt}</text>
+                              </g>
+                            );
+                          })}
+                          <line x1={0} y1={H} x2={TW} y2={H} stroke={isDarkMode ? '#334155' : '#e2e8f0'} strokeWidth="1.5" />
+                        </svg>
+                      );
+                    })()}
+                  </div>
+
+                  {/* Payment Donut */}
+                  <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, padding: '20px 22px', display: 'flex', flexDirection: 'column' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 4 }}>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="1" y="4" width="22" height="16" rx="2" /><line x1="1" y1="10" x2="23" y2="10" /></svg>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: tp }}>{t("Payment Methods", "পেমেন্ট পদ্ধতি")}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: ts, marginBottom: 18 }}>{t("Today's breakdown", "আজকের বিভাজন")}</div>
+                    {(() => {
+                      const ti = invoices.filter((inv: any) => { const d = new Date(inv.timestamp || inv.dateString), n = new Date(); return d.getDate() === n.getDate() && d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear(); });
+                      const tot = ti.length, t1 = tot || 1;
+                      const cash = ti.filter((i: any) => (i.paymentMethod || '').toLowerCase().includes('cash')).length;
+                      const mob = ti.filter((i: any) => { const p = (i.paymentMethod || '').toLowerCase(); return p.includes('bkash') || p.includes('nagad') || p.includes('rocket') || p.includes('mobile'); }).length;
+                      const due = Math.max(0, tot - cash - mob);
+                      const sl = [{ pct: Math.round((cash / t1) * 100), color: '#22c55e', label: 'Cash', icon: '💵' }, { pct: Math.round((mob / t1) * 100), color: '#8b5cf6', label: 'bKash/Nagad', icon: '📱' }, { pct: Math.max(0, 100 - Math.round((cash / t1) * 100) - Math.round((mob / t1) * 100)), color: '#ef4444', label: t('Due', 'বাকি'), icon: '📋' }];
+                      const R = 50, cx = 95, cy = 95, C = 2 * Math.PI * R; let off = 0;
+                      return (
+                        <div>
+                          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 18 }}>
+                            <svg width="190" height="190" viewBox="0 0 190 190">
+                              <circle cx={cx} cy={cy} r={R} fill="none" stroke={isDarkMode ? '#334155' : '#f1f5f9'} strokeWidth="22" />
+                              {sl.map((s, i) => {
+                                const dash = (s.pct / 100) * C;
+                                const el = <circle key={i} cx={cx} cy={cy} r={R} fill="none" stroke={s.color} strokeWidth="22"
+                                  strokeDasharray={`${dash} ${C - dash}`} strokeDashoffset={-off + C * 0.25}
+                                  style={{ transform: 'rotate(-90deg)', transformOrigin: `${cx}px ${cy}px` }} strokeLinecap="round" />;
+                                off += dash; return el;
+                              })}
+                              <text x={cx} y={cy - 10} textAnchor="middle" fontSize="26" fontWeight="800" fill={tp} fontFamily="monospace">{tot}</text>
+                              <text x={cx} y={cy + 12} textAnchor="middle" fontSize="11" fill={ts} fontFamily="Inter">{t("invoices", "ইনভয়েস")}</text>
+                            </svg>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            {sl.map((s, i) => (
+                              <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                <div style={{ width: 8, height: 8, borderRadius: '50%', background: s.color, flexShrink: 0 }}></div>
+                                <span style={{ fontSize: 12, color: ts, flex: 1 }}>{s.label}</span>
+                                <div style={{ width: 64, height: 4, borderRadius: 4, background: isDarkMode ? '#334155' : '#f1f5f9', overflow: 'hidden' }}>
+                                  <div style={{ height: '100%', width: `${s.pct}%`, background: s.color, borderRadius: 4 }}></div>
+                                </div>
+                                <span style={{ fontSize: 12, fontWeight: 700, color: tp, fontFamily: 'monospace', width: 34, textAlign: 'right' }}>{s.pct}%</span>
+                              </div>
+                            ))}
+                          </div>
                         </div>
                       );
-                    })}
+                    })()}
                   </div>
                 </div>
-              )}
 
-            </div>
+                {/* ══ ROW 4 · INVENTORY PANELS ════════════════════════ */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(230px,1fr))', gap: 14 }}>
+
+                  {checkShouldRenderTabOption("low_stock_alerts") && (
+                    <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, overflow: 'hidden' }}>
+                      <div style={{ padding: '14px 18px', borderBottom: `1px solid ${divClr}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div style={{ width: 30, height: 30, borderRadius: 8, background: isDarkMode ? 'rgba(217,119,6,0.12)' : '#fef3c7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" /><line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" /></svg>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: tp }}>{t("Low Stock", "কম স্টক")}</div>
+                            <div style={{ fontSize: 11, color: ts }}>{t("Needs reorder", "রিঅর্ডার দরকার")}</div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {lowStockMedicines.length > 0 && (
+                            <button
+                              onClick={() => {
+                                const rows = lowStockMedicines.map((m: any, i: number) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #fde68a;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#92400e;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:800;color:#d97706;">${m.stock}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#b45309;">${m.lowStockAlert || activeThreshold}</td></tr>`).join('');
+                                const win = window.open('', '_blank', 'width=700,height=900');
+                                if (!win) return;
+                                win.document.write(`<!DOCTYPE html><html><head><title>Low Stock Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#d97706;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#fef3c7;padding:8px 10px;text-align:left;color:#92400e;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>⚠️ ${t('Low Stock Report', 'কম স্টক রিপোর্ট')}</h2><p>${t('Total', 'মোট')}: ${lowStockMedicines.length} ${t('medicines need reorder', 'টি ওষুধ রিঅর্ডার দরকার')} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine', 'ওষুধ')}</th><th>${t('Category', 'ক্যাটাগরি')}</th><th style="text-align:center">${t('Stock', 'স্টক')}</th><th style="text-align:center">${t('Alert Level', 'সতর্ক সীমা')}</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+                                win.document.close();
+                                setTimeout(() => win.print(), 400);
+                              }}
+                              title={t("Print Low Stock List", "লো স্টক প্রিন্ট করুন")}
+                              style={{ width: 28, height: 28, borderRadius: 7, background: isDarkMode ? 'rgba(217,119,6,0.15)' : '#fef3c7', border: '1px solid #fde68a', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#d97706" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
+                            </button>
+                          )}
+                          <span style={{ fontSize: 15, fontWeight: 800, color: '#d97706', fontFamily: 'monospace', background: isDarkMode ? 'rgba(217,119,6,0.12)' : '#fef3c7', border: '1px solid #fde68a', borderRadius: 8, width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {lowStockMedicines.length}
+                          </span>
+                        </div>
+                      </div>
+                      <div style={{ padding: '8px 10px', maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {lowStockMedicines.length === 0
+                          ? <div style={{ textAlign: 'center', padding: '22px 0', fontSize: 12, color: tm, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
+                            <span style={{ color: tm }}>{t("All levels OK", "সব ঠিক আছে")}</span>
+                          </div>
+                          : lowStockMedicines.map((m: any) => (
+                            <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: isDarkMode ? '#0f172a' : '#fffbeb', border: isDarkMode ? '1px solid #334155' : '1px solid #fef3c7' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#d97706', flexShrink: 0, display: 'inline-block' }}></span>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: tp, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
+                              </div>
+                              <span style={{ fontSize: 12, fontWeight: 800, color: '#d97706', fontFamily: 'monospace', flexShrink: 0, marginLeft: 8, background: isDarkMode ? 'rgba(217,119,6,0.12)' : '#fef3c7', borderRadius: 5, padding: '1px 7px' }}>{m.stock}</span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {checkShouldRenderTabOption("stock_out_view") && (
+                    <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, overflow: 'hidden' }}>
+                      <div style={{ padding: '14px 18px', borderBottom: `1px solid ${divClr}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div style={{ width: 30, height: 30, borderRadius: 8, background: isDarkMode ? 'rgba(220,38,38,0.12)' : '#fee2e2', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#dc2626" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: tp }}>{t("Out of Stock", "স্টক আউট")}</div>
+                            <div style={{ fontSize: 11, color: ts }}>{t("Immediate action", "এখনই ব্যবস্থা নিন")}</div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {stockOutMedicines.length > 0 && (
+                            <button
+                              onClick={() => {
+                                const rows = stockOutMedicines.map((m: any, i: number) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #fecaca;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;color:#7f1d1d;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:800;color:#dc2626;">${m.rack || '-'}</td></tr>`).join('');
+                                const win = window.open('', '_blank', 'width=700,height=900');
+                                if (!win) return;
+                                win.document.write(`<!DOCTYPE html><html><head><title>Out of Stock Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#dc2626;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#fee2e2;padding:8px 10px;text-align:left;color:#7f1d1d;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>🚫 ${t('Out of Stock Report', 'স্টক আউট রিপোর্ট')}</h2><p>${t('Total', 'মোট')}: ${stockOutMedicines.length} ${t('medicines out of stock', 'টি ওষুধ স্টক শেষ')} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine', 'ওষুধ')}</th><th>${t('Category', 'ক্যাটাগরি')}</th><th style="text-align:center">${t('Rack', 'র‍্যাক')}</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+                                win.document.close();
+                                setTimeout(() => win.print(), 400);
+                              }}
+                              title={t("Print Out of Stock List", "স্টক আউট প্রিন্ট করুন")}
+                              style={{ width: 28, height: 28, borderRadius: 7, background: isDarkMode ? 'rgba(220,38,38,0.15)' : '#fee2e2', border: '1px solid #fecaca', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#dc2626" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
+                            </button>
+                          )}
+                          <span style={{ fontSize: 15, fontWeight: 800, color: '#dc2626', fontFamily: 'monospace', background: isDarkMode ? 'rgba(220,38,38,0.12)' : '#fee2e2', border: '1px solid #fecaca', borderRadius: 8, width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {stockOutMedicines.length}
+                          </span>
+                        </div>
+                      </div>
+                      <div style={{ padding: '8px 10px', maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {stockOutMedicines.length === 0
+                          ? <div style={{ textAlign: 'center', padding: '22px 0', fontSize: 12, color: tm, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
+                            <span style={{ color: tm }}>{t("No stock-out", "স্টক আউট নেই")}</span>
+                          </div>
+                          : stockOutMedicines.map((m: any) => (
+                            <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: isDarkMode ? '#0f172a' : '#fef2f2', border: isDarkMode ? '1px solid #334155' : '1px solid #fecaca' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#dc2626', flexShrink: 0, display: 'inline-block' }}></span>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: tp, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</span>
+                              </div>
+                              <span style={{ fontSize: 10, fontWeight: 700, color: '#dc2626', background: isDarkMode ? 'rgba(220,38,38,0.15)' : '#fee2e2', border: '1px solid #fecaca', borderRadius: 5, padding: '2px 7px', flexShrink: 0 }}>{t("OUT", "শেষ")}</span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {checkShouldRenderTabOption("expired_meds_view") && (
+                    <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, overflow: 'hidden' }}>
+                      <div style={{ padding: '14px 18px', borderBottom: `1px solid ${divClr}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <div style={{ width: 30, height: 30, borderRadius: 8, background: isDarkMode ? 'rgba(124,58,237,0.12)' : '#f5f3ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>
+                          </div>
+                          <div>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: tp }}>{t("Expiry Alerts", "মেয়াদ সতর্কতা")}</div>
+                            <div style={{ fontSize: 11, color: ts }}>{t("Expired + 30 days", "মেয়াদোত্তীর্ণ + ৩০ দিন")}</div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {(expiredMedicines.length + expiringSoonMedicines.length) > 0 && (
+                            <button
+                              onClick={() => {
+                                const expRows = expiredMedicines.map((m: any, i: number) => `<tr style="background:#fef2f2"><td style="padding:6px 10px;border-bottom:1px solid #fecaca;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;color:#7f1d1d;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:800;color:#dc2626;">${m.expire}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:700;color:#dc2626;">${t('EXPIRED', 'মেয়াদ শেষ')}</td></tr>`).join('');
+                                const soonRows = expiringSoonMedicines.map((m: any, i: number) => `<tr style="background:#fffbeb"><td style="padding:6px 10px;border-bottom:1px solid #fde68a;">${expiredMedicines.length + i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#92400e;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:800;color:#d97706;">${m.expire}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:700;color:#d97706;">${t('SOON', 'শীঘ্রই')}</td></tr>`).join('');
+                                const win = window.open('', '_blank', 'width=700,height=900');
+                                if (!win) return;
+                                win.document.write(`<!DOCTYPE html><html><head><title>Expiry Alert Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#7c3aed;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#f5f3ff;padding:8px 10px;text-align:left;color:#5b21b6;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>⏰ ${t('Expiry Alert Report', 'মেয়াদ সতর্কতা রিপোর্ট')}</h2><p>${t('Expired', 'মেয়াদ শেষ')}: ${expiredMedicines.length} | ${t('Expiring Soon', 'শীঘ্রই শেষ')}: ${expiringSoonMedicines.length} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine', 'ওষুধ')}</th><th>${t('Category', 'ক্যাটাগরি')}</th><th style="text-align:center">${t('Expiry Date', 'মেয়াদ তারিখ')}</th><th style="text-align:center">${t('Status', 'অবস্থা')}</th></tr></thead><tbody>${expRows}${soonRows}</tbody></table></body></html>`);
+                                win.document.close();
+                                setTimeout(() => win.print(), 400);
+                              }}
+                              title={t("Print Expiry List", "মেয়াদ লিস্ট প্রিন্ট করুন")}
+                              style={{ width: 28, height: 28, borderRadius: 7, background: isDarkMode ? 'rgba(124,58,237,0.15)' : '#f5f3ff', border: '1px solid #ddd6fe', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#7c3aed" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
+                            </button>
+                          )}
+                          <span style={{ fontSize: 15, fontWeight: 800, color: '#7c3aed', fontFamily: 'monospace', background: isDarkMode ? 'rgba(124,58,237,0.12)' : '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: 8, width: 34, height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {expiredMedicines.length + expiringSoonMedicines.length}
+                          </span>
+                        </div>
+                      </div>
+                      <div style={{ padding: '8px 10px', maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {expiredMedicines.length === 0 && expiringSoonMedicines.length === 0
+                          ? <div style={{ textAlign: 'center', padding: '22px 0', fontSize: 12, color: tm, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
+                            <span style={{ color: tm }}>{t("No expiry issues", "মেয়াদ ঠিক আছে")}</span>
+                          </div>
+                          : <>
+                            {expiredMedicines.map((m: any) => (
+                              <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: isDarkMode ? '#0f172a' : '#fef2f2', border: isDarkMode ? '1px solid #334155' : '1px solid #fecaca' }}>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: tp, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 130 }}>{m.name}</span>
+                                <span style={{ fontSize: 10, fontWeight: 700, color: '#dc2626', fontFamily: 'monospace', flexShrink: 0 }}>{m.expire}</span>
+                              </div>
+                            ))}
+                            {expiringSoonMedicines.map((m: any) => (
+                              <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: isDarkMode ? '#0f172a' : '#fffbeb', border: isDarkMode ? '1px solid #334155' : '1px solid #fef3c7' }}>
+                                <span style={{ fontSize: 12, fontWeight: 600, color: tp, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 130 }}>{m.name}</span>
+                                <span style={{ fontSize: 10, fontWeight: 700, color: '#d97706', fontFamily: 'monospace', flexShrink: 0 }}>{m.expire}</span>
+                              </div>
+                            ))}
+                          </>
+                        }
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* ══ ROW 5 · STOCK BY CATEGORY ═══════════════════════ */}
+                {checkShouldRenderTabOption("category_wise_stock") && (
+                  <div style={{ background: card, border: `1px solid ${border}`, borderRadius: 14, padding: '18px 22px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={ts} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /></svg>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: tp }}>{t("Stock by Category", "ক্যাটাগরি অনুযায়ী স্টক")}</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(88px,1fr))', gap: 8 }}>
+                      {allCategories.map((cat: string) => {
+                        const qty = countStockByCategory(cat);
+                        if (qty === 0) return null;
+                        const pal = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899', '#14b8a6', '#f97316', '#84cc16'];
+                        const col = pal[cat.length % pal.length];
+                        return (
+                          <div key={cat} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '12px 8px', borderRadius: 10, background: isDarkMode ? inputBg : `${col}0d`, border: isDarkMode ? `1px solid ${border}` : `1px solid ${col}22`, textAlign: 'center', gap: 4, cursor: 'default', transition: 'all .15s' }}>
+                            <span style={{ fontSize: 20, fontWeight: 800, color: col, fontFamily: 'monospace', lineHeight: 1 }}>{qty}</span>
+                            <span style={{ fontSize: 10, fontWeight: 600, color: isDarkMode ? '#64748b' : '#6b7280', lineHeight: 1.3, wordBreak: 'break-word' }}>{cat}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+              </div>
             );
           })()}
 
@@ -9471,7 +9857,16 @@ export default function Home() {
           ========================================================= */}
           {activeTab === "ai_assistant" && checkShouldRenderTabOption("ai_assistant") && (
             <div key="ai-tab" className="animate-tab-content">
-              <AiAssistantPanel isDarkMode={isDarkMode} t={t} language={language} getContext={buildAiContext} />
+              <AiAssistantPanel
+                isDarkMode={isDarkMode}
+                t={t}
+                language={language}
+                getContext={buildAiContext}
+                tools={AI_TOOL_DECLARATIONS}
+                onRunTool={runAiTool}
+                usage={aiUsage}
+                recordUsage={recordAiUsage}
+              />
             </div>
           )}
 
@@ -9494,7 +9889,7 @@ export default function Home() {
                   </div>
                   <div className="flex items-center gap-2">
                     <div className="relative">
-                      <svg className={`absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 pointer-events-none ${isDarkMode ? 'text-slate-600' : 'text-slate-400'}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                      <svg className={`absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 pointer-events-none ${isDarkMode ? 'text-slate-600' : 'text-slate-400'}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
                       <SearchBox
                         onSearch={setSearchTerm}
                         placeholder={t("Search...", "খুঁজুন...")}
@@ -9555,7 +9950,7 @@ export default function Home() {
                         return (
                           <tr
                             key={med.id}
-                           
+
                             className={`border-b transition-colors ${rowDivider} ${rowHover} ${rowBgClass}`}
                           >
                             {/* # */}
@@ -9664,7 +10059,7 @@ export default function Home() {
                                     title={t("Edit", "সম্পাদনা")}
                                     className={`w-7 h-7 flex items-center justify-center rounded-lg border transition ${isDarkMode ? 'border-slate-700 text-slate-500 hover:border-indigo-600 hover:text-indigo-400 hover:bg-indigo-950' : 'border-slate-200 text-slate-400 hover:border-indigo-300 hover:text-indigo-500 hover:bg-indigo-50'}`}
                                   >
-                                    <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                                    <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                                   </button>
                                   {currentUserRole === "ADMIN" && (
                                     <button
@@ -9672,7 +10067,7 @@ export default function Home() {
                                       title={t("Delete", "মুছুন")}
                                       className={`w-7 h-7 flex items-center justify-center rounded-lg border transition ${isDarkMode ? 'border-slate-700 text-slate-500 hover:border-red-700 hover:text-red-400 hover:bg-red-950' : 'border-slate-200 text-slate-400 hover:border-red-200 hover:text-red-500 hover:bg-red-50'}`}
                                     >
-                                      <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                                      <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>
                                     </button>
                                   )}
                                 </div>
@@ -9684,7 +10079,7 @@ export default function Home() {
                       {filteredMedicines.length === 0 && (
                         <tr>
                           <td colSpan={12} className={`text-center py-14 text-sm ${isDarkMode ? 'text-slate-600' : 'text-slate-400'}`}>
-                            <svg className="mx-auto mb-2 w-8 h-8 opacity-30" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                            <svg className="mx-auto mb-2 w-8 h-8 opacity-30" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" /></svg>
                             {t("No medicines found.", "কোনো ওষুধ পাওয়া যায়নি।")}
                           </td>
                         </tr>
@@ -9852,7 +10247,7 @@ export default function Home() {
                   <div className={`ccard cc-orange p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200 shadow-sm'}`}>
                     <h4 className="text-sm font-black uppercase text-indigo-500 mb-2">📋 {t("Items Added", "যোগ করা আইটেম")} ({purchaseCart.length})</h4>
                     <div className="overflow-x-auto">
-                      <table className="w-full text-sm" style={{minWidth:'500px'}}>
+                      <table className="w-full text-sm" style={{ minWidth: '500px' }}>
                         <thead>
                           <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'border-slate-700' : 'border-slate-200'}`}>
                             <th className="p-1 text-left">{t("Medicine", "ওষুধ")}</th>
@@ -10264,7 +10659,7 @@ export default function Home() {
 
                           {/* Items Table */}
                           <div className="overflow-x-auto">
-                            <table className="w-full text-left text-sm border-collapse" style={{minWidth:'500px'}}>
+                            <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '500px' }}>
                               <thead>
                                 <tr className={`font-black text-sm uppercase tracking-wider ${isDarkMode ? 'text-slate-500 border-b border-slate-700/50' : 'text-slate-400 border-b border-slate-200'}`}>
                                   <th className="px-4 py-1.5">{t("Medicine", "ওষুধ")}</th>
@@ -10384,36 +10779,36 @@ export default function Home() {
                       {filtered.length === 0 ? (
                         <div className="text-center py-8 text-slate-400 italic text-sm">{t("No results found.", "কোনো ফলাফল পাওয়া যায়নি।")}</div>
                       ) : (
-                      <table className="w-full text-left text-sm border-collapse" style={{minWidth:'500px'}}>
-                        <thead>
-                          <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
-                            <th className="p-2.5">#</th>
-                            <th className="p-2.5">{t("Company Name", "কোম্পানির নাম")}</th>
-                            <th className="p-2.5 text-right">{t("Total Quantity Purchased", "মোট ক্রয়কৃত পরিমাণ")}</th>
-                            <th className="p-2.5 text-right">{t("Total Amount", "মোট টাকা")}</th>
-                            <th className="p-2.5 text-center">{t("Purchases", "ক্রয় সংখ্যা")}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-700/10">
-                          {filtered.map((c: any, idx: number) => (
-                            <tr key={c.company} className="hover:bg-slate-500/5 transition-colors">
-                              <td className="p-2.5 text-slate-400">{idx + 1}</td>
-                              <td className="p-2.5 font-black">{c.company}</td>
-                              <td className="p-2.5 text-right font-mono text-slate-400">{c.totalQty} {t("pcs", "টি")}</td>
-                              <td className="p-2.5 text-right font-mono font-black text-violet-500 text-sm">{c.totalCost.toFixed(1)} {currencySymbol}</td>
-                              <td className="p-2.5 text-center font-mono text-slate-400">{c.purchaseCount}</td>
+                        <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '500px' }}>
+                          <thead>
+                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                              <th className="p-2.5">#</th>
+                              <th className="p-2.5">{t("Company Name", "কোম্পানির নাম")}</th>
+                              <th className="p-2.5 text-right">{t("Total Quantity Purchased", "মোট ক্রয়কৃত পরিমাণ")}</th>
+                              <th className="p-2.5 text-right">{t("Total Amount", "মোট টাকা")}</th>
+                              <th className="p-2.5 text-center">{t("Purchases", "ক্রয় সংখ্যা")}</th>
                             </tr>
-                          ))}
-                        </tbody>
-                        <tfoot>
-                          <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900/40' : 'border-slate-300 bg-slate-100'}`}>
-                            <td colSpan={2} className="px-2.5 py-2 text-right uppercase">{t("Total:", "মোট:")}</td>
-                            <td className="px-2.5 py-2 text-right font-mono text-slate-400">{grandQty} {t("pcs", "টি")}</td>
-                            <td className="px-2.5 py-2 text-right font-mono text-violet-500">{grandCost.toFixed(1)} {currencySymbol}</td>
-                            <td className="px-2.5 py-2 text-center font-mono text-slate-400">{grandCount}</td>
-                          </tr>
-                        </tfoot>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y divide-slate-700/10">
+                            {filtered.map((c: any, idx: number) => (
+                              <tr key={c.company} className="hover:bg-slate-500/5 transition-colors">
+                                <td className="p-2.5 text-slate-400">{idx + 1}</td>
+                                <td className="p-2.5 font-black">{c.company}</td>
+                                <td className="p-2.5 text-right font-mono text-slate-400">{c.totalQty} {t("pcs", "টি")}</td>
+                                <td className="p-2.5 text-right font-mono font-black text-violet-500 text-sm">{c.totalCost.toFixed(1)} {currencySymbol}</td>
+                                <td className="p-2.5 text-center font-mono text-slate-400">{c.purchaseCount}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot>
+                            <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900/40' : 'border-slate-300 bg-slate-100'}`}>
+                              <td colSpan={2} className="px-2.5 py-2 text-right uppercase">{t("Total:", "মোট:")}</td>
+                              <td className="px-2.5 py-2 text-right font-mono text-slate-400">{grandQty} {t("pcs", "টি")}</td>
+                              <td className="px-2.5 py-2 text-right font-mono text-violet-500">{grandCost.toFixed(1)} {currencySymbol}</td>
+                              <td className="px-2.5 py-2 text-center font-mono text-slate-400">{grandCount}</td>
+                            </tr>
+                          </tfoot>
+                        </table>
                       )}
                     </div>
 
@@ -10505,7 +10900,7 @@ export default function Home() {
               </div>
 
               <div className="overflow-x-auto w-full">
-                <table className="w-full text-left text-sm border-collapse" style={{minWidth:'600px'}}>
+                <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '600px' }}>
                   <thead>
                     <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                       <th className="p-2.5">{t("Invoice #", "রশিদ নং")}</th>
@@ -10620,9 +11015,9 @@ export default function Home() {
               ) : (() => {
                 const filtered = dueSearch.trim()
                   ? dueList.filter(d =>
-                      d.customerName.toLowerCase().includes(dueSearch.toLowerCase()) ||
-                      (d.phone && d.phone.includes(dueSearch))
-                    )
+                    d.customerName.toLowerCase().includes(dueSearch.toLowerCase()) ||
+                    (d.phone && d.phone.includes(dueSearch))
+                  )
                   : dueList;
                 const grandDue = filtered.reduce((s: number, d: any) => s + d.totalDue, 0);
 
@@ -10633,38 +11028,38 @@ export default function Home() {
                       {filtered.length === 0 ? (
                         <div className="text-center py-8 text-slate-400 italic text-sm">{t("No results found.", "কোনো ফলাফল পাওয়া যায়নি।")}</div>
                       ) : (
-                      <table className="w-full text-left text-sm border-collapse" style={{minWidth:'500px'}}>
-                        <thead>
-                          <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
-                            <th className="p-2.5">#</th>
-                            <th className="p-2.5">{t("Customer Name", "গ্রাহকের নাম")}</th>
-                            <th className="p-2.5">{t("Phone", "ফোন")}</th>
-                            <th className="p-2.5">{t("Invoices", "রশিদ")}</th>
-                            <th className="p-2.5 text-right">{t("Total Due", "মোট বাকি")}</th>
-                            <th className="p-2.5 text-center">{t("Action", "কার্যক্রম")}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-700/10">
-                          {filtered.map((due, idx) => (
-                            <tr key={due.id} className="hover:bg-slate-500/5 transition-colors">
-                              <td className="p-2.5 text-slate-400">{idx + 1}</td>
-                              <td className="p-2.5 font-black">{due.customerName}</td>
-                              <td className="p-2.5 font-mono text-slate-400">{due.phone}</td>
-                              <td className="p-2.5 text-slate-400 text-sm">
-                                {due.invoices.map((inv: any) => (
-                                  <span key={inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)})</span>
-                                ))}
-                              </td>
-                              <td className="p-2.5 text-right font-mono font-black text-red-500 text-sm">{due.totalDue.toFixed(1)} {currencySymbol}</td>
-                              <td className="p-2.5 text-center">
-                                <button onClick={() => { setDuePaymentModal(due); setDuePayAmount(""); openEdit(() => setDuePaymentModal(null)); }} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1 rounded transition">
-                                  💰 {t("Collect Payment", "পরিশোধ নিন")}
-                                </button>
-                              </td>
+                        <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '500px' }}>
+                          <thead>
+                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                              <th className="p-2.5">#</th>
+                              <th className="p-2.5">{t("Customer Name", "গ্রাহকের নাম")}</th>
+                              <th className="p-2.5">{t("Phone", "ফোন")}</th>
+                              <th className="p-2.5">{t("Invoices", "রশিদ")}</th>
+                              <th className="p-2.5 text-right">{t("Total Due", "মোট বাকি")}</th>
+                              <th className="p-2.5 text-center">{t("Action", "কার্যক্রম")}</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y divide-slate-700/10">
+                            {filtered.map((due, idx) => (
+                              <tr key={due.id} className="hover:bg-slate-500/5 transition-colors">
+                                <td className="p-2.5 text-slate-400">{idx + 1}</td>
+                                <td className="p-2.5 font-black">{due.customerName}</td>
+                                <td className="p-2.5 font-mono text-slate-400">{due.phone}</td>
+                                <td className="p-2.5 text-slate-400 text-sm">
+                                  {due.invoices.map((inv: any) => (
+                                    <span key={inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)})</span>
+                                  ))}
+                                </td>
+                                <td className="p-2.5 text-right font-mono font-black text-red-500 text-sm">{due.totalDue.toFixed(1)} {currencySymbol}</td>
+                                <td className="p-2.5 text-center">
+                                  <button onClick={() => { setDuePaymentModal(due); setDuePayAmount(""); openEdit(() => setDuePaymentModal(null)); }} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1 rounded transition">
+                                    💰 {t("Collect Payment", "পরিশোধ নিন")}
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       )}
                     </div>
 
@@ -10831,7 +11226,7 @@ export default function Home() {
                   <div className="text-center py-8 text-slate-400 italic text-sm">{t("No results found.", "কোনো ফলাফল পাওয়া যায়নি।")}</div>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-sm border-collapse" style={{minWidth:'560px'}}>
+                    <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '560px' }}>
                       <thead>
                         <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                           <th className="p-2.5">#</th>
@@ -10926,9 +11321,9 @@ export default function Home() {
               ) : (() => {
                 const filtered = dueCollectionSearch.trim()
                   ? dueCollectionLog.filter((l: any) =>
-                      (l.customerName || "").toLowerCase().includes(dueCollectionSearch.toLowerCase()) ||
-                      (l.phone && l.phone.includes(dueCollectionSearch))
-                    )
+                    (l.customerName || "").toLowerCase().includes(dueCollectionSearch.toLowerCase()) ||
+                    (l.phone && l.phone.includes(dueCollectionSearch))
+                  )
                   : dueCollectionLog;
                 const grandCollected = filtered.reduce((s: number, l: any) => s + (l.amount || 0), 0);
 
@@ -10939,28 +11334,28 @@ export default function Home() {
                       {filtered.length === 0 ? (
                         <div className="text-center py-8 text-slate-400 italic text-sm">{t("No results found.", "কোনো ফলাফল পাওয়া যায়নি।")}</div>
                       ) : (
-                      <table className="w-full text-left text-sm border-collapse" style={{minWidth:'500px'}}>
-                        <thead>
-                          <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
-                            <th className="p-2.5">#</th>
-                            <th className="p-2.5">{t("Customer Name", "গ্রাহকের নাম")}</th>
-                            <th className="p-2.5">{t("Phone", "ফোন")}</th>
-                            <th className="p-2.5">{t("Date", "তারিখ")}</th>
-                            <th className="p-2.5 text-right">{t("Amount Collected", "আদায়কৃত পরিমাণ")}</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-700/10">
-                          {filtered.map((entry: any, idx: number) => (
-                            <tr key={entry.id} className="hover:bg-slate-500/5 transition-colors">
-                              <td className="p-2.5 text-slate-400">{idx + 1}</td>
-                              <td className="p-2.5 font-black">{entry.customerName}</td>
-                              <td className="p-2.5 font-mono text-slate-400">{entry.phone || "N/A"}</td>
-                              <td className="p-2.5 text-slate-400 text-sm">{entry.dateString}</td>
-                              <td className="p-2.5 text-right font-mono font-black text-emerald-500 text-sm">{(entry.amount || 0).toFixed(1)} {currencySymbol}</td>
+                        <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '500px' }}>
+                          <thead>
+                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                              <th className="p-2.5">#</th>
+                              <th className="p-2.5">{t("Customer Name", "গ্রাহকের নাম")}</th>
+                              <th className="p-2.5">{t("Phone", "ফোন")}</th>
+                              <th className="p-2.5">{t("Date", "তারিখ")}</th>
+                              <th className="p-2.5 text-right">{t("Amount Collected", "আদায়কৃত পরিমাণ")}</th>
                             </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                          </thead>
+                          <tbody className="divide-y divide-slate-700/10">
+                            {filtered.map((entry: any, idx: number) => (
+                              <tr key={entry.id} className="hover:bg-slate-500/5 transition-colors">
+                                <td className="p-2.5 text-slate-400">{idx + 1}</td>
+                                <td className="p-2.5 font-black">{entry.customerName}</td>
+                                <td className="p-2.5 font-mono text-slate-400">{entry.phone || "N/A"}</td>
+                                <td className="p-2.5 text-slate-400 text-sm">{entry.dateString}</td>
+                                <td className="p-2.5 text-right font-mono font-black text-emerald-500 text-sm">{(entry.amount || 0).toFixed(1)} {currencySymbol}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       )}
                     </div>
 
@@ -11046,147 +11441,147 @@ export default function Home() {
             const cashCount = returnsList.filter(i => i.returnDetails.action === 'CASH_REFUND').length;
             const creditCount = returnsList.length - cashCount;
             return (
-            <div className={`ccard cc-green p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <div className="flex items-center justify-between mb-2 flex-wrap gap-2 print:hidden">
-                <div>
-                  <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">🔄 {t("Returns & Exchanges", "ফেরত ও বিনিময়")}</h3>
-                  <p className="text-sm text-slate-400 mt-0.5">{t("Log of orders where a return or exchange was processed.", "যে সব অর্ডার ফেরত বা বিনিময় করা হয়েছে।")}</p>
+              <div className={`ccard cc-green p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className="flex items-center justify-between mb-2 flex-wrap gap-2 print:hidden">
+                  <div>
+                    <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">🔄 {t("Returns & Exchanges", "ফেরত ও বিনিময়")}</h3>
+                    <p className="text-sm text-slate-400 mt-0.5">{t("Log of orders where a return or exchange was processed.", "যে সব অর্ডার ফেরত বা বিনিময় করা হয়েছে।")}</p>
+                  </div>
+                  <button onClick={() => window.print()} className="bg-pink-500 hover:bg-pink-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow-sm">🖨️ {t("Print", "প্রিন্ট")}</button>
+                  <button onClick={() => posPrintReport(
+                    '🔄 ' + t("Returns & Exchanges", "ফেরত ও বিনিময়"),
+                    [t("Invoice", "রশিদ"), t("Customer", "গ্রাহক"), t("Refund", "ফেরত টাকা")],
+                    returnsList.map((inv: any) => [inv.invoiceId, inv.customer, '-' + inv.returnDetails.refundedAmount.toFixed(1)]),
+                    [{ label: t("Total Refunded", "মোট ফেরত টাকা"), value: totalRefund.toFixed(1) + ' ' + currencySymbol, emphasize: true }],
+                    [
+                      { label: t("Cash Refunds:", "নগদ ফেরত:"), value: String(cashCount) },
+                      { label: t("Store Credits:", "স্টোর ক্রেডিট:"), value: String(creditCount) },
+                    ]
+                  )} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow-sm">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
                 </div>
-                <button onClick={() => window.print()} className="bg-pink-500 hover:bg-pink-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow-sm">🖨️ {t("Print", "প্রিন্ট")}</button>
-                <button onClick={() => posPrintReport(
-                  '🔄 ' + t("Returns & Exchanges", "ফেরত ও বিনিময়"),
-                  [t("Invoice", "রশিদ"), t("Customer", "গ্রাহক"), t("Refund", "ফেরত টাকা")],
-                  returnsList.map((inv: any) => [inv.invoiceId, inv.customer, '-' + inv.returnDetails.refundedAmount.toFixed(1)]),
-                  [{ label: t("Total Refunded", "মোট ফেরত টাকা"), value: totalRefund.toFixed(1) + ' ' + currencySymbol, emphasize: true }],
-                  [
-                    { label: t("Cash Refunds:", "নগদ ফেরত:"), value: String(cashCount) },
-                    { label: t("Store Credits:", "স্টোর ক্রেডিট:"), value: String(creditCount) },
-                  ]
-                )} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow-sm">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
-              </div>
 
-              <div className="overflow-x-auto w-full print:hidden">
-                <table className="w-full text-left text-sm border-collapse" style={{minWidth:'600px'}}>
-                  <thead>
-                    <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
-                      <th className="p-2.5">{t("Invoice #", "রশিদ নং")}</th>
-                      <th className="p-2.5">{t("Customer", "গ্রাহক")}</th>
-                      <th className="p-2.5">{t("Type", "ধরন")}</th>
-                      <th className="p-2.5 text-right">{t("Refund", "ফেরত টাকা")}</th>
-                      <th className="p-2.5">{t("Date", "তারিখ")}</th>
-                      <th className="p-2.5">{t("Reason", "কারণ")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-700/10">
-                    {returnsList.map(inv => (
-                      <tr key={inv.invoiceId} className="hover:bg-slate-500/5">
-                        <td className="p-2.5 font-mono font-black text-red-400">{inv.invoiceId}</td>
-                        <td className="p-2.5 font-bold">{inv.customer}</td>
-                        <td className="p-2.5">
-                          <span className={`text-sm font-black px-2 py-0.5 rounded ${inv.returnDetails.action === 'CASH_REFUND' ? 'bg-amber-500/10 text-amber-500' : 'bg-indigo-500/10 text-indigo-500'}`}>
-                            {inv.returnDetails.action === 'CASH_REFUND' ? t("Cash Refund", "নগদ ফেরত") : t("Store Credit", "স্টোর ক্রেডিট")}
-                          </span>
-                        </td>
-                        <td className="p-2.5 font-mono text-right font-bold text-red-400">-{inv.returnDetails.refundedAmount.toFixed(1)} {currencySymbol}</td>
-                        <td className="p-2.5 font-mono text-slate-400 text-sm">{inv.returnDetails.timestamp}</td>
-                        <td className="p-2.5 text-slate-400 italic truncate max-w-xs">{inv.returnDetails.reason}</td>
+                <div className="overflow-x-auto w-full print:hidden">
+                  <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '600px' }}>
+                    <thead>
+                      <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                        <th className="p-2.5">{t("Invoice #", "রশিদ নং")}</th>
+                        <th className="p-2.5">{t("Customer", "গ্রাহক")}</th>
+                        <th className="p-2.5">{t("Type", "ধরন")}</th>
+                        <th className="p-2.5 text-right">{t("Refund", "ফেরত টাকা")}</th>
+                        <th className="p-2.5">{t("Date", "তারিখ")}</th>
+                        <th className="p-2.5">{t("Reason", "কারণ")}</th>
                       </tr>
-                    ))}
-                    {returnsList.length === 0 && (
-                      <tr><td colSpan={6} className="text-center p-8 text-slate-400 italic">{t("No returns logged.", "কোনো ফেরত নেই।")}</td></tr>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Colorful print-only report */}
-              <div className="hidden print:block w-full p-0 cph-print-report">
-                <div className="w-full bg-white rounded-2xl border-2 border-pink-300 overflow-hidden font-mono shadow-sm">
-
-                  {/* Branded gradient header */}
-                  <div className="bg-gradient-to-br from-rose-600 via-pink-600 to-fuchsia-600 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
-                    <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-amber-300/25"></div>
-                    <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-indigo-300/25"></div>
-                    <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
-                    <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
-                    <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
-                    <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
-                  </div>
-
-                  <div className="px-5 pb-5" style={{ background: 'linear-gradient(180deg,#fdf2f8,#ffffff 30%)' }}>
-                    {/* Ticket-style title pill */}
-                    <div className="flex justify-center mt-3 mb-4">
-                      <span className="bg-slate-900 text-amber-300 text-sm font-black px-4 py-2 rounded-full uppercase tracking-wide shadow-sm border-2 border-amber-400 whitespace-nowrap">🔄 {t("Returns & Exchanges", "ফেরত ও বিনিময়")}</span>
-                    </div>
-
-                    {/* Report meta info card */}
-                    <div className="bg-gradient-to-br from-pink-50 to-rose-50 border-2 border-pink-200 rounded-xl p-3 mb-4 flex flex-col gap-1 text-sm">
-                      <div className="flex justify-between"><span className="text-pink-500 font-semibold">{t("Generated On:", "তৈরি হয়েছে:")}</span><span className="font-bold text-fuchsia-700">{new Date().toLocaleDateString()}</span></div>
-                      <div className="flex justify-between"><span className="text-pink-500 font-semibold">{t("Total Returns:", "মোট ফেরত:")}</span><span className="font-bold text-rose-600">{returnsList.length}</span></div>
-                    </div>
-
-                    {/* Summary cards row */}
-                    <div className="grid grid-cols-2 gap-2 mb-4">
-                      <div className="bg-gradient-to-br from-amber-50 to-orange-50 border-2 border-amber-200 rounded-xl p-2.5 text-center">
-                        <p className="text-sm font-bold uppercase text-amber-500">{t("Cash Refunds", "নগদ ফেরত")}</p>
-                        <p className="text-base font-black text-amber-700">{cashCount}</p>
-                      </div>
-                      <div className="bg-gradient-to-br from-indigo-50 to-violet-50 border-2 border-indigo-200 rounded-xl p-2.5 text-center">
-                        <p className="text-sm font-bold uppercase text-indigo-500">{t("Store Credits", "স্টোর ক্রেডিট")}</p>
-                        <p className="text-base font-black text-indigo-700">{creditCount}</p>
-                      </div>
-                    </div>
-
-                    {/* Returns table */}
-                    <table className="w-full text-left border-collapse mb-4 text-sm overflow-hidden rounded-xl">
-                      <thead>
-                        <tr className="bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white">
-                          <th className="py-1.5 px-2 font-bold rounded-l-lg">{t("Invoice", "রশিদ")}</th>
-                          <th className="py-1.5 px-2 font-bold">{t("Customer", "গ্রাহক")}</th>
-                          <th className="py-1.5 px-2 font-bold">{t("Type", "ধরন")}</th>
-                          <th className="py-1.5 px-2 font-mono text-right font-bold">{t("Refund", "ফেরত টাকা")}</th>
-                          <th className="py-1.5 px-2 font-bold rounded-r-lg">{t("Date", "তারিখ")}</th>
+                    </thead>
+                    <tbody className="divide-y divide-slate-700/10">
+                      {returnsList.map(inv => (
+                        <tr key={inv.invoiceId} className="hover:bg-slate-500/5">
+                          <td className="p-2.5 font-mono font-black text-red-400">{inv.invoiceId}</td>
+                          <td className="p-2.5 font-bold">{inv.customer}</td>
+                          <td className="p-2.5">
+                            <span className={`text-sm font-black px-2 py-0.5 rounded ${inv.returnDetails.action === 'CASH_REFUND' ? 'bg-amber-500/10 text-amber-500' : 'bg-indigo-500/10 text-indigo-500'}`}>
+                              {inv.returnDetails.action === 'CASH_REFUND' ? t("Cash Refund", "নগদ ফেরত") : t("Store Credit", "স্টোর ক্রেডিট")}
+                            </span>
+                          </td>
+                          <td className="p-2.5 font-mono text-right font-bold text-red-400">-{inv.returnDetails.refundedAmount.toFixed(1)} {currencySymbol}</td>
+                          <td className="p-2.5 font-mono text-slate-400 text-sm">{inv.returnDetails.timestamp}</td>
+                          <td className="p-2.5 text-slate-400 italic truncate max-w-xs">{inv.returnDetails.reason}</td>
                         </tr>
-                      </thead>
-                      <tbody>
-                        {returnsList.map((inv, idx) => (
-                          <tr key={inv.invoiceId} className={idx % 2 === 1 ? 'bg-pink-50' : 'bg-rose-50/50'}>
-                            <td className="py-1.5 px-2 border-b border-pink-100 font-bold text-fuchsia-800">{inv.invoiceId}</td>
-                            <td className="py-1.5 px-2 border-b border-pink-100 text-slate-600">{inv.customer}</td>
-                            <td className="py-1.5 px-2 border-b border-pink-100">
-                              <span className={`text-sm font-black px-1.5 py-0.5 rounded ${inv.returnDetails.action === 'CASH_REFUND' ? 'bg-amber-500/10 text-amber-600' : 'bg-indigo-500/10 text-indigo-600'}`}>
-                                {inv.returnDetails.action === 'CASH_REFUND' ? t("Cash", "নগদ") : t("Credit", "ক্রেডিট")}
-                              </span>
-                            </td>
-                            <td className="py-1.5 px-2 font-mono text-right border-b border-pink-100 font-bold text-red-600">-{inv.returnDetails.refundedAmount.toFixed(1)} {currencySymbol}</td>
-                            <td className="py-1.5 px-2 border-b border-pink-100 text-slate-500 text-sm">{inv.returnDetails.timestamp}</td>
-                          </tr>
-                        ))}
-                        {returnsList.length === 0 && (
-                          <tr><td colSpan={5} className="text-center p-8 text-slate-400 italic">{t("No returns logged.", "কোনো ফেরত নেই।")}</td></tr>
-                        )}
-                      </tbody>
-                    </table>
+                      ))}
+                      {returnsList.length === 0 && (
+                        <tr><td colSpan={6} className="text-center p-8 text-slate-400 italic">{t("No returns logged.", "কোনো ফেরত নেই।")}</td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
 
-                    {/* Totals card */}
-                    <div className="bg-gradient-to-br from-rose-50 to-red-50 border-2 border-red-200 rounded-xl p-3 flex flex-col gap-1.5 text-sm text-right font-semibold mb-4">
-                      <div className="flex justify-between items-center bg-gradient-to-r from-rose-600 to-red-600 text-white rounded-xl px-3 py-2 mt-0.5 shadow-sm">
-                        <span className="uppercase text-sm font-black tracking-wide">{t("Total Refunded", "মোট ফেরত টাকা")}</span>
-                        <span className="font-mono text-base font-black">{totalRefund.toFixed(1)} {currencySymbol}</span>
-                      </div>
+                {/* Colorful print-only report */}
+                <div className="hidden print:block w-full p-0 cph-print-report">
+                  <div className="w-full bg-white rounded-2xl border-2 border-pink-300 overflow-hidden font-mono shadow-sm">
+
+                    {/* Branded gradient header */}
+                    <div className="bg-gradient-to-br from-rose-600 via-pink-600 to-fuchsia-600 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
+                      <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-amber-300/25"></div>
+                      <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-indigo-300/25"></div>
+                      <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+                      <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
+                      <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
+                      <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
                     </div>
 
-                    {/* Footer */}
-                    <div className="text-center border-t-2 border-dashed border-pink-300 pt-3">
-                      <p className="text-sm tracking-[0.3em] text-amber-400 mb-1.5">✦ ✦ ✦ ✦ ✦</p>
-                      <p className="text-sm font-black uppercase tracking-tight bg-gradient-to-r from-rose-600 to-fuchsia-600 bg-clip-text text-transparent">{t("End of Report", "প্রতিবেদনের সমাপ্তি")}</p>
-                      <p className="text-sm text-slate-400 mt-1">{pharmacyName} · {pharmacyAddress}</p>
-                      <p className="text-sm text-slate-400 mt-1">{t("Printed on:", "প্রিন্ট তারিখ:")} {new Date().toLocaleString()}</p>
+                    <div className="px-5 pb-5" style={{ background: 'linear-gradient(180deg,#fdf2f8,#ffffff 30%)' }}>
+                      {/* Ticket-style title pill */}
+                      <div className="flex justify-center mt-3 mb-4">
+                        <span className="bg-slate-900 text-amber-300 text-sm font-black px-4 py-2 rounded-full uppercase tracking-wide shadow-sm border-2 border-amber-400 whitespace-nowrap">🔄 {t("Returns & Exchanges", "ফেরত ও বিনিময়")}</span>
+                      </div>
+
+                      {/* Report meta info card */}
+                      <div className="bg-gradient-to-br from-pink-50 to-rose-50 border-2 border-pink-200 rounded-xl p-3 mb-4 flex flex-col gap-1 text-sm">
+                        <div className="flex justify-between"><span className="text-pink-500 font-semibold">{t("Generated On:", "তৈরি হয়েছে:")}</span><span className="font-bold text-fuchsia-700">{new Date().toLocaleDateString()}</span></div>
+                        <div className="flex justify-between"><span className="text-pink-500 font-semibold">{t("Total Returns:", "মোট ফেরত:")}</span><span className="font-bold text-rose-600">{returnsList.length}</span></div>
+                      </div>
+
+                      {/* Summary cards row */}
+                      <div className="grid grid-cols-2 gap-2 mb-4">
+                        <div className="bg-gradient-to-br from-amber-50 to-orange-50 border-2 border-amber-200 rounded-xl p-2.5 text-center">
+                          <p className="text-sm font-bold uppercase text-amber-500">{t("Cash Refunds", "নগদ ফেরত")}</p>
+                          <p className="text-base font-black text-amber-700">{cashCount}</p>
+                        </div>
+                        <div className="bg-gradient-to-br from-indigo-50 to-violet-50 border-2 border-indigo-200 rounded-xl p-2.5 text-center">
+                          <p className="text-sm font-bold uppercase text-indigo-500">{t("Store Credits", "স্টোর ক্রেডিট")}</p>
+                          <p className="text-base font-black text-indigo-700">{creditCount}</p>
+                        </div>
+                      </div>
+
+                      {/* Returns table */}
+                      <table className="w-full text-left border-collapse mb-4 text-sm overflow-hidden rounded-xl">
+                        <thead>
+                          <tr className="bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white">
+                            <th className="py-1.5 px-2 font-bold rounded-l-lg">{t("Invoice", "রশিদ")}</th>
+                            <th className="py-1.5 px-2 font-bold">{t("Customer", "গ্রাহক")}</th>
+                            <th className="py-1.5 px-2 font-bold">{t("Type", "ধরন")}</th>
+                            <th className="py-1.5 px-2 font-mono text-right font-bold">{t("Refund", "ফেরত টাকা")}</th>
+                            <th className="py-1.5 px-2 font-bold rounded-r-lg">{t("Date", "তারিখ")}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {returnsList.map((inv, idx) => (
+                            <tr key={inv.invoiceId} className={idx % 2 === 1 ? 'bg-pink-50' : 'bg-rose-50/50'}>
+                              <td className="py-1.5 px-2 border-b border-pink-100 font-bold text-fuchsia-800">{inv.invoiceId}</td>
+                              <td className="py-1.5 px-2 border-b border-pink-100 text-slate-600">{inv.customer}</td>
+                              <td className="py-1.5 px-2 border-b border-pink-100">
+                                <span className={`text-sm font-black px-1.5 py-0.5 rounded ${inv.returnDetails.action === 'CASH_REFUND' ? 'bg-amber-500/10 text-amber-600' : 'bg-indigo-500/10 text-indigo-600'}`}>
+                                  {inv.returnDetails.action === 'CASH_REFUND' ? t("Cash", "নগদ") : t("Credit", "ক্রেডিট")}
+                                </span>
+                              </td>
+                              <td className="py-1.5 px-2 font-mono text-right border-b border-pink-100 font-bold text-red-600">-{inv.returnDetails.refundedAmount.toFixed(1)} {currencySymbol}</td>
+                              <td className="py-1.5 px-2 border-b border-pink-100 text-slate-500 text-sm">{inv.returnDetails.timestamp}</td>
+                            </tr>
+                          ))}
+                          {returnsList.length === 0 && (
+                            <tr><td colSpan={5} className="text-center p-8 text-slate-400 italic">{t("No returns logged.", "কোনো ফেরত নেই।")}</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+
+                      {/* Totals card */}
+                      <div className="bg-gradient-to-br from-rose-50 to-red-50 border-2 border-red-200 rounded-xl p-3 flex flex-col gap-1.5 text-sm text-right font-semibold mb-4">
+                        <div className="flex justify-between items-center bg-gradient-to-r from-rose-600 to-red-600 text-white rounded-xl px-3 py-2 mt-0.5 shadow-sm">
+                          <span className="uppercase text-sm font-black tracking-wide">{t("Total Refunded", "মোট ফেরত টাকা")}</span>
+                          <span className="font-mono text-base font-black">{totalRefund.toFixed(1)} {currencySymbol}</span>
+                        </div>
+                      </div>
+
+                      {/* Footer */}
+                      <div className="text-center border-t-2 border-dashed border-pink-300 pt-3">
+                        <p className="text-sm tracking-[0.3em] text-amber-400 mb-1.5">✦ ✦ ✦ ✦ ✦</p>
+                        <p className="text-sm font-black uppercase tracking-tight bg-gradient-to-r from-rose-600 to-fuchsia-600 bg-clip-text text-transparent">{t("End of Report", "প্রতিবেদনের সমাপ্তি")}</p>
+                        <p className="text-sm text-slate-400 mt-1">{pharmacyName} · {pharmacyAddress}</p>
+                        <p className="text-sm text-slate-400 mt-1">{t("Printed on:", "প্রিন্ট তারিখ:")} {new Date().toLocaleString()}</p>
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
             );
           })()}
 
@@ -11213,7 +11608,7 @@ export default function Home() {
 
             const visibleList = expenseFilter === "today" ? todaysExpenses
               : expenseFilter === "month" ? monthsExpenses
-              : expenseList;
+                : expenseList;
 
             return (
               <div className="flex flex-col gap-4">
@@ -11235,66 +11630,66 @@ export default function Home() {
 
                 {/* Add / Edit form */}
                 {(checkShouldRenderTabOption("expense_add") || (editingExpenseId !== null && checkShouldRenderTabOption("expense_edit"))) && (
-                <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-                  <h3 className="text-sm font-black uppercase tracking-wider text-rose-500 border-b pb-2 mb-3">
-                    {editingExpenseId !== null ? "✏️ " + t("Edit Expense", "খরচ সম্পাদনা") : "➕ " + t("Add Expense", "খরচ যোগ করুন")}
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Category", "ক্যাটাগরি")}</label>
-                      <select value={expenseCategory} onChange={e => setExpenseCategory(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-semibold outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}>
-                        {EXPENSE_PRESET_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
-                      </select>
-                      {expenseCategory === "Other" && (
+                  <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                    <h3 className="text-sm font-black uppercase tracking-wider text-rose-500 border-b pb-2 mb-3">
+                      {editingExpenseId !== null ? "✏️ " + t("Edit Expense", "খরচ সম্পাদনা") : "➕ " + t("Add Expense", "খরচ যোগ করুন")}
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Category", "ক্যাটাগরি")}</label>
+                        <select value={expenseCategory} onChange={e => setExpenseCategory(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-semibold outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}>
+                          {EXPENSE_PRESET_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                        {expenseCategory === "Other" && (
+                          <input
+                            type="text"
+                            value={expenseCustomCategory}
+                            onChange={e => setExpenseCustomCategory(e.target.value)}
+                            placeholder={t("Enter custom category...", "নিজের ক্যাটাগরি লিখুন...")}
+                            className={`w-full mt-2 px-3 py-2 rounded-xl border text-sm outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}
+                          />
+                        )}
+                      </div>
+                      <div>
+                        <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Amount", "পরিমাণ")}</label>
+                        <input
+                          type="number"
+                          value={expenseAmount}
+                          onChange={e => setExpenseAmount(e.target.value)}
+                          placeholder={t("Enter amount...", "পরিমাণ লিখুন...")}
+                          className={`w-full px-3 py-2 rounded-xl border text-sm font-mono outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}
+                        />
+                      </div>
+                      <div>
+                        <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Payment Method", "পেমেন্ট মেথড")}</label>
+                        <select value={expensePaymentMethod} onChange={e => setExpensePaymentMethod(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-semibold outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}>
+                          <option value="Cash">{t("Cash", "নগদ")}</option>
+                          <option value="bKash">bKash</option>
+                          <option value="Card">{t("Card", "কার্ড")}</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Note (optional)", "নোট (ঐচ্ছিক)")}</label>
                         <input
                           type="text"
-                          value={expenseCustomCategory}
-                          onChange={e => setExpenseCustomCategory(e.target.value)}
-                          placeholder={t("Enter custom category...", "নিজের ক্যাটাগরি লিখুন...")}
-                          className={`w-full mt-2 px-3 py-2 rounded-xl border text-sm outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}
+                          value={expenseNote}
+                          onChange={e => setExpenseNote(e.target.value)}
+                          placeholder={t("Short note...", "সংক্ষিপ্ত নোট...")}
+                          className={`w-full px-3 py-2 rounded-xl border text-sm outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}
                         />
+                      </div>
+                    </div>
+                    <div className="flex gap-2 justify-end mt-3">
+                      {editingExpenseId !== null && (
+                        <button onClick={resetExpenseForm} className={`px-4 py-2 text-sm font-bold rounded-xl transition ${isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>{t("Cancel", "বাতিল")}</button>
+                      )}
+                      {(editingExpenseId !== null ? checkShouldRenderTabOption("expense_edit") : checkShouldRenderTabOption("expense_add")) && (
+                        <button onClick={handleSaveExpense} className="bg-rose-500 hover:bg-rose-600 text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow transition">
+                          {editingExpenseId !== null ? "✅ " + t("Update", "আপডেট") : "➕ " + t("Add Expense", "খরচ যোগ করুন")}
+                        </button>
                       )}
                     </div>
-                    <div>
-                      <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Amount", "পরিমাণ")}</label>
-                      <input
-                        type="number"
-                        value={expenseAmount}
-                        onChange={e => setExpenseAmount(e.target.value)}
-                        placeholder={t("Enter amount...", "পরিমাণ লিখুন...")}
-                        className={`w-full px-3 py-2 rounded-xl border text-sm font-mono outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}
-                      />
-                    </div>
-                    <div>
-                      <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Payment Method", "পেমেন্ট মেথড")}</label>
-                      <select value={expensePaymentMethod} onChange={e => setExpensePaymentMethod(e.target.value)} className={`w-full px-3 py-2 rounded-xl border text-sm font-semibold outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}>
-                        <option value="Cash">{t("Cash", "নগদ")}</option>
-                        <option value="bKash">bKash</option>
-                        <option value="Card">{t("Card", "কার্ড")}</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Note (optional)", "নোট (ঐচ্ছিক)")}</label>
-                      <input
-                        type="text"
-                        value={expenseNote}
-                        onChange={e => setExpenseNote(e.target.value)}
-                        placeholder={t("Short note...", "সংক্ষিপ্ত নোট...")}
-                        className={`w-full px-3 py-2 rounded-xl border text-sm outline-none ${isDarkMode ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}
-                      />
-                    </div>
                   </div>
-                  <div className="flex gap-2 justify-end mt-3">
-                    {editingExpenseId !== null && (
-                      <button onClick={resetExpenseForm} className={`px-4 py-2 text-sm font-bold rounded-xl transition ${isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>{t("Cancel", "বাতিল")}</button>
-                    )}
-                    {(editingExpenseId !== null ? checkShouldRenderTabOption("expense_edit") : checkShouldRenderTabOption("expense_add")) && (
-                      <button onClick={handleSaveExpense} className="bg-rose-500 hover:bg-rose-600 text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow transition">
-                        {editingExpenseId !== null ? "✅ " + t("Update", "আপডেট") : "➕ " + t("Add Expense", "খরচ যোগ করুন")}
-                      </button>
-                    )}
-                  </div>
-                </div>
                 )}
 
                 {/* Category breakdown (this month) */}
@@ -11314,42 +11709,42 @@ export default function Home() {
 
                 {/* List */}
                 {checkShouldRenderTabOption("expense_view_history") && (
-                <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-                  <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-                    <h3 className="text-sm font-black uppercase tracking-wider text-rose-500">{t("Expense History", "খরচের তালিকা")}</h3>
-                    <div className="flex gap-1.5">
-                      {(["all", "today", "month"] as const).map(f => (
-                        <button key={f} onClick={() => setExpenseFilter(f)} className={`px-3 py-1 rounded-lg text-sm font-bold transition ${expenseFilter === f ? 'bg-rose-500 text-white' : isDarkMode ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
-                          {f === "all" ? t("All", "সব") : f === "today" ? t("Today", "আজ") : t("This Month", "এই মাসে")}
-                        </button>
-                      ))}
+                  <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                    <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+                      <h3 className="text-sm font-black uppercase tracking-wider text-rose-500">{t("Expense History", "খরচের তালিকা")}</h3>
+                      <div className="flex gap-1.5">
+                        {(["all", "today", "month"] as const).map(f => (
+                          <button key={f} onClick={() => setExpenseFilter(f)} className={`px-3 py-1 rounded-lg text-sm font-bold transition ${expenseFilter === f ? 'bg-rose-500 text-white' : isDarkMode ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
+                            {f === "all" ? t("All", "সব") : f === "today" ? t("Today", "আজ") : t("This Month", "এই মাসে")}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
 
-                  {visibleList.length === 0 ? (
-                    <p className={`text-sm text-center py-6 ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>{t("No expenses recorded yet.", "এখনো কোনো খরচ যোগ করা হয়নি।")}</p>
-                  ) : (
-                    <div className="flex flex-col gap-2 max-h-[420px] overflow-y-auto pr-1">
-                      {visibleList.map((entry: any) => (
-                        <div key={entry.id} className={`flex items-center justify-between p-3 rounded-xl border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
-                          <div className="flex flex-col">
-                            <span className="font-bold text-sm">{entry.category}</span>
-                            <span className={`text-sm ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{entry.dateString} · {entry.paymentMethod}{entry.note ? ` · ${entry.note}` : ''}</span>
+                    {visibleList.length === 0 ? (
+                      <p className={`text-sm text-center py-6 ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>{t("No expenses recorded yet.", "এখনো কোনো খরচ যোগ করা হয়নি।")}</p>
+                    ) : (
+                      <div className="flex flex-col gap-2 max-h-[420px] overflow-y-auto pr-1">
+                        {visibleList.map((entry: any) => (
+                          <div key={entry.id} className={`flex items-center justify-between p-3 rounded-xl border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                            <div className="flex flex-col">
+                              <span className="font-bold text-sm">{entry.category}</span>
+                              <span className={`text-sm ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{entry.dateString} · {entry.paymentMethod}{entry.note ? ` · ${entry.note}` : ''}</span>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="font-mono font-black text-rose-500">{entry.amount.toFixed(1)} {currencySymbol}</span>
+                              {checkShouldRenderTabOption("expense_edit") && (
+                                <button onClick={() => startEditExpense(entry)} className="text-indigo-500 hover:text-indigo-600 text-sm font-bold">✏️</button>
+                              )}
+                              {checkShouldRenderTabOption("expense_delete") && (
+                                <button onClick={() => deleteExpenseEntry(entry.id)} className="text-red-500 hover:text-red-600 text-sm font-bold">🗑️</button>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <span className="font-mono font-black text-rose-500">{entry.amount.toFixed(1)} {currencySymbol}</span>
-                            {checkShouldRenderTabOption("expense_edit") && (
-                              <button onClick={() => startEditExpense(entry)} className="text-indigo-500 hover:text-indigo-600 text-sm font-bold">✏️</button>
-                            )}
-                            {checkShouldRenderTabOption("expense_delete") && (
-                              <button onClick={() => deleteExpenseEntry(entry.id)} className="text-red-500 hover:text-red-600 text-sm font-bold">🗑️</button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -11401,7 +11796,7 @@ export default function Home() {
 
               {/* Full Medicine Table */}
               <div className="overflow-x-auto w-full print:hidden">
-                <table className="w-full text-left text-sm border-collapse" style={{minWidth:'600px'}}>
+                <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '600px' }}>
                   <thead>
                     <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                       <th className="p-2.5">#</th>
@@ -11439,8 +11834,8 @@ export default function Home() {
                             {isExpired
                               ? <span className="text-xs bg-red-500/10 text-red-500 font-black px-1.5 py-0.5 rounded uppercase">{t("Expired", "মেয়াদ শেষ")}</span>
                               : isLow
-                              ? <span className="text-xs bg-amber-500/10 text-amber-500 font-black px-1.5 py-0.5 rounded uppercase">⚠️ {t("Low", "কম")}</span>
-                              : <span className="text-xs bg-emerald-500/10 text-emerald-500 font-black px-1.5 py-0.5 rounded uppercase">✓ {t("OK", "ঠিক আছে")}</span>
+                                ? <span className="text-xs bg-amber-500/10 text-amber-500 font-black px-1.5 py-0.5 rounded uppercase">⚠️ {t("Low", "কম")}</span>
+                                : <span className="text-xs bg-emerald-500/10 text-emerald-500 font-black px-1.5 py-0.5 rounded uppercase">✓ {t("OK", "ঠিক আছে")}</span>
                             }
                           </td>
                         </tr>
@@ -11614,40 +12009,40 @@ export default function Home() {
               {/* Summary Cards */}
               <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4 print:hidden">
                 {checkShouldRenderTabOption("closing_total_sales") && (
-                <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-emerald-900/30 border-emerald-700' : 'bg-white border-slate-200'}`}>
-                  <div className="text-lg font-black text-emerald-500 font-mono">{computedDailySalesAmount.toFixed(0)} {currencySymbol}</div>
-                  <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>💰 {t("Total Sales", "মোট বিক্রয়")}</div>
-                </div>
+                  <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-emerald-900/30 border-emerald-700' : 'bg-white border-slate-200'}`}>
+                    <div className="text-lg font-black text-emerald-500 font-mono">{computedDailySalesAmount.toFixed(0)} {currencySymbol}</div>
+                    <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>💰 {t("Total Sales", "মোট বিক্রয়")}</div>
+                  </div>
                 )}
                 {checkShouldRenderTabOption("closing_cash_received") && (
-                <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-indigo-900/30 border-indigo-700' : 'bg-white border-slate-200'}`}>
-                  <div className="text-lg font-black text-indigo-500 font-mono">{(computedDailySalesAmount - computedDailyDue).toFixed(0)} {currencySymbol}</div>
-                  <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>✅ {t("Cash Received", "নগদ পেয়েছি")}</div>
-                </div>
+                  <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-indigo-900/30 border-indigo-700' : 'bg-white border-slate-200'}`}>
+                    <div className="text-lg font-black text-indigo-500 font-mono">{(computedDailySalesAmount - computedDailyDue).toFixed(0)} {currencySymbol}</div>
+                    <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>✅ {t("Cash Received", "নগদ পেয়েছি")}</div>
+                  </div>
                 )}
                 {checkShouldRenderTabOption("closing_profit") && (
-                <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-blue-900/30 border-blue-700' : 'bg-white border-slate-200'}`}>
-                  <div className="text-lg font-black text-blue-500 font-mono">{computedDailyProfitAmount.toFixed(0)} {currencySymbol}</div>
-                  <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>📈 {t("Today's Profit", "আজকের লাভ")}</div>
-                </div>
+                  <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-blue-900/30 border-blue-700' : 'bg-white border-slate-200'}`}>
+                    <div className="text-lg font-black text-blue-500 font-mono">{computedDailyProfitAmount.toFixed(0)} {currencySymbol}</div>
+                    <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>📈 {t("Today's Profit", "আজকের লাভ")}</div>
+                  </div>
                 )}
                 {checkShouldRenderTabOption("closing_due") && (
-                <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-red-900/30 border-red-700' : 'bg-white border-slate-200'}`}>
-                  <div className="text-lg font-black text-red-500 font-mono">{computedDailyDue.toFixed(0)} {currencySymbol}</div>
-                  <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>⚠️ {t("Today's Due", "আজকের বাকি")}</div>
-                </div>
+                  <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-red-900/30 border-red-700' : 'bg-white border-slate-200'}`}>
+                    <div className="text-lg font-black text-red-500 font-mono">{computedDailyDue.toFixed(0)} {currencySymbol}</div>
+                    <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>⚠️ {t("Today's Due", "আজকের বাকি")}</div>
+                  </div>
                 )}
                 {checkShouldRenderTabOption("closing_bkash") && (
-                <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-pink-900/30 border-pink-700' : 'bg-white border-slate-200'}`}>
-                  <div className="text-lg font-black text-pink-500 font-mono">{computedDailyBkash.toFixed(0)} {currencySymbol}</div>
-                  <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>📱 {t("bKash/Nagad", "বিকাশ/নগদ")}</div>
-                </div>
+                  <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-pink-900/30 border-pink-700' : 'bg-white border-slate-200'}`}>
+                    <div className="text-lg font-black text-pink-500 font-mono">{computedDailyBkash.toFixed(0)} {currencySymbol}</div>
+                    <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>📱 {t("bKash/Nagad", "বিকাশ/নগদ")}</div>
+                  </div>
                 )}
                 {checkShouldRenderTabOption("closing_discount") && (
-                <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-amber-900/30 border-amber-700' : 'bg-white border-slate-200'}`}>
-                  <div className="text-lg font-black text-amber-500 font-mono">{computedDailyDiscount.toFixed(0)} {currencySymbol}</div>
-                  <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>🏷️ {t("Discount Given", "ছাড় দিয়েছি")}</div>
-                </div>
+                  <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-amber-900/30 border-amber-700' : 'bg-white border-slate-200'}`}>
+                    <div className="text-lg font-black text-amber-500 font-mono">{computedDailyDiscount.toFixed(0)} {currencySymbol}</div>
+                    <div className={`text-xs font-bold mt-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>🏷️ {t("Discount Given", "ছাড় দিয়েছি")}</div>
+                  </div>
                 )}
                 <div className={`p-3 rounded-xl border text-center ${isDarkMode ? 'bg-rose-900/30 border-rose-700' : 'bg-white border-slate-200'}`}>
                   <div className="text-lg font-black text-rose-500 font-mono">{computedDailyExpense.toFixed(0)} {currencySymbol}</div>
@@ -11669,39 +12064,39 @@ export default function Home() {
 
               {/* Final Summary Box */}
               {checkShouldRenderTabOption("closing_final_summary") && (
-              <div className={`p-4 rounded-xl border-2 print:hidden ${isDarkMode ? 'bg-slate-700/50 border-purple-700' : 'bg-white border-slate-200'}`}>
-                <h4 className="text-sm font-black uppercase tracking-wider text-purple-500 mb-3 text-center">📊 {t("End of Day Summary", "দিনের শেষ হিসাব")}</h4>
-                <div className="flex flex-col gap-2 text-sm">
-                  <div className="flex justify-between">
-                    <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Total Sales:", "মোট বিক্রয়:")}</span>
-                    <span className="font-black font-mono text-emerald-500">{computedDailySalesAmount.toFixed(1)} {currencySymbol}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Discount:", "ছাড়:")}</span>
-                    <span className="font-bold font-mono text-amber-500">- {computedDailyDiscount.toFixed(1)} {currencySymbol}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Due Created:", "নতুন বাকি:")}</span>
-                    <span className="font-bold font-mono text-red-500">- {computedDailyDue.toFixed(1)} {currencySymbol}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Due Collected:", "বাকি আদায়:")}</span>
-                    <span className="font-bold font-mono text-violet-500">+ {computedDailyDueCollection.toFixed(1)} {currencySymbol}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Expense:", "খরচ:")}</span>
-                    <span className="font-bold font-mono text-rose-500">- {computedDailyExpense.toFixed(1)} {currencySymbol}</span>
-                  </div>
-                  <div className={`flex justify-between pt-2 border-t font-black text-base ${isDarkMode ? 'border-slate-600' : 'border-purple-200'}`}>
-                    <span className="text-purple-500">{t("💵 Total Cash in Hand:", "💵 মোট নগদ হাতে:")}</span>
-                    <span className="font-mono text-purple-500">{(computedDailySalesAmount - computedDailyDue + computedDailyDueCollection).toFixed(1)} {currencySymbol}</span>
-                  </div>
-                  <div className={`flex justify-between font-bold text-sm ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    <span>{t("Net Profit Today:", "আজকের নিট লাভ:")}</span>
-                    <span className="font-mono text-teal-500 font-black">{(computedDailyProfitAmount - computedDailyExpense).toFixed(1)} {currencySymbol}</span>
+                <div className={`p-4 rounded-xl border-2 print:hidden ${isDarkMode ? 'bg-slate-700/50 border-purple-700' : 'bg-white border-slate-200'}`}>
+                  <h4 className="text-sm font-black uppercase tracking-wider text-purple-500 mb-3 text-center">📊 {t("End of Day Summary", "দিনের শেষ হিসাব")}</h4>
+                  <div className="flex flex-col gap-2 text-sm">
+                    <div className="flex justify-between">
+                      <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Total Sales:", "মোট বিক্রয়:")}</span>
+                      <span className="font-black font-mono text-emerald-500">{computedDailySalesAmount.toFixed(1)} {currencySymbol}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Discount:", "ছাড়:")}</span>
+                      <span className="font-bold font-mono text-amber-500">- {computedDailyDiscount.toFixed(1)} {currencySymbol}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Due Created:", "নতুন বাকি:")}</span>
+                      <span className="font-bold font-mono text-red-500">- {computedDailyDue.toFixed(1)} {currencySymbol}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Due Collected:", "বাকি আদায়:")}</span>
+                      <span className="font-bold font-mono text-violet-500">+ {computedDailyDueCollection.toFixed(1)} {currencySymbol}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Expense:", "খরচ:")}</span>
+                      <span className="font-bold font-mono text-rose-500">- {computedDailyExpense.toFixed(1)} {currencySymbol}</span>
+                    </div>
+                    <div className={`flex justify-between pt-2 border-t font-black text-base ${isDarkMode ? 'border-slate-600' : 'border-purple-200'}`}>
+                      <span className="text-purple-500">{t("💵 Total Cash in Hand:", "💵 মোট নগদ হাতে:")}</span>
+                      <span className="font-mono text-purple-500">{(computedDailySalesAmount - computedDailyDue + computedDailyDueCollection).toFixed(1)} {currencySymbol}</span>
+                    </div>
+                    <div className={`flex justify-between font-bold text-sm ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+                      <span>{t("Net Profit Today:", "আজকের নিট লাভ:")}</span>
+                      <span className="font-mono text-teal-500 font-black">{(computedDailyProfitAmount - computedDailyExpense).toFixed(1)} {currencySymbol}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
               )}
 
               {/* Colorful print-only report */}
@@ -12225,8 +12620,8 @@ export default function Home() {
                     <label className={`block text-sm font-bold mb-2 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Theme / Appearance", "থিম / রঙ")}</label>
                     <div className="grid grid-cols-2 gap-2">
                       {[
-                        { key: 'light',    emoji: '☀️', label: t('Light',    'হালকা'),      dot: '#f8fafc', dotB: '#e2e8f0', ring: '#94a3b8' },
-                        { key: 'dark',     emoji: '🌙', label: t('Dark',     'অন্ধকার'),    dot: '#1e293b', dotB: '#334155', ring: '#64748b' },
+                        { key: 'light', emoji: '☀️', label: t('Light', 'হালকা'), dot: '#f8fafc', dotB: '#e2e8f0', ring: '#94a3b8' },
+                        { key: 'dark', emoji: '🌙', label: t('Dark', 'অন্ধকার'), dot: '#1e293b', dotB: '#334155', ring: '#64748b' },
                       ].map(th => (
                         <button
                           key={th.key}
@@ -12500,129 +12895,129 @@ export default function Home() {
                 label: t("Main Menus", "প্রধান মেনু"),
                 icon: "📌",
                 items: [
-                  { key: "pos",              label: t("Sell / POS", "বিক্রয়") },
-                  { key: "analytics",        label: t("Dashboard", "ড্যাশবোর্ড") },
-                  { key: "ai_assistant",     label: t("AI Assistant", "এআই সহকারী") },
-                  { key: "inventory",        label: t("Stock / Inventory", "স্টক") },
-                  { key: "procurement",      label: t("Stock In (Purchase)", "মাল কিনুন") },
+                  { key: "pos", label: t("Sell / POS", "বিক্রয়") },
+                  { key: "analytics", label: t("Dashboard", "ড্যাশবোর্ড") },
+                  { key: "ai_assistant", label: t("AI Assistant", "এআই সহকারী") },
+                  { key: "inventory", label: t("Stock / Inventory", "স্টক") },
+                  { key: "procurement", label: t("Stock In (Purchase)", "মাল কিনুন") },
                   { key: "purchase_history", label: t("Purchase History", "ক্রয় ইতিহাস") },
                   { key: "company_purchase_history_view", label: t("Company Purchase History", "কোম্পানি ক্রয় ইতিহাস") },
-                  { key: "invoices",         label: t("Invoices", "রশিদ") },
-                  { key: "due_list_view",    label: t("Due List", "বাকি তালিকা") },
+                  { key: "invoices", label: t("Invoices", "রশিদ") },
+                  { key: "due_list_view", label: t("Due List", "বাকি তালিকা") },
                   { key: "due_collection_view", label: t("Due Collection List", "বাকি আদায় তালিকা") },
-                  { key: "report_view",      label: t("Report", "রিপোর্ট") },
-                  { key: "closing_report",   label: t("Closing Report", "ক্লোজিং রিপোর্ট") },
-                  { key: "returns",          label: t("Returns", "ফেরত") },
-                  { key: "expense_tracker",  label: t("Expense Tracker (Tab Access)", "খরচ ট্র্যাকার (ট্যাব এক্সেস)") },
-                  { key: "expense_add",       label: t("↳ Can Add Expense", "↳ খরচ যোগ করতে পারবে") },
-                  { key: "expense_edit",      label: t("↳ Can Edit Expense", "↳ খরচ সম্পাদনা করতে পারবে") },
-                  { key: "expense_delete",    label: t("↳ Can Delete Expense", "↳ খরচ মুছতে পারবে") },
+                  { key: "report_view", label: t("Report", "রিপোর্ট") },
+                  { key: "closing_report", label: t("Closing Report", "ক্লোজিং রিপোর্ট") },
+                  { key: "returns", label: t("Returns", "ফেরত") },
+                  { key: "expense_tracker", label: t("Expense Tracker (Tab Access)", "খরচ ট্র্যাকার (ট্যাব এক্সেস)") },
+                  { key: "expense_add", label: t("↳ Can Add Expense", "↳ খরচ যোগ করতে পারবে") },
+                  { key: "expense_edit", label: t("↳ Can Edit Expense", "↳ খরচ সম্পাদনা করতে পারবে") },
+                  { key: "expense_delete", label: t("↳ Can Delete Expense", "↳ খরচ মুছতে পারবে") },
                   { key: "expense_view_history", label: t("↳ Can View Expense History", "↳ খরচের তালিকা দেখতে পারবে") },
-                  { key: "expense_view_profit",  label: t("↳ Can View Net Profit", "↳ নিট লাভ দেখতে পারবে") },
+                  { key: "expense_view_profit", label: t("↳ Can View Net Profit", "↳ নিট লাভ দেখতে পারবে") },
                 ]
               },
               {
                 label: t("Daily Report", "দৈনিক রিপোর্ট"),
                 icon: "🗓️",
                 items: [
-                  { key: "daily_report",              label: t("Daily Report (Tab)", "দৈনিক রিপোর্ট (ট্যাব)") },
-                  { key: "daily_report_sell",          label: t("Total Sell Card", "মোট বিক্রয় কার্ড") },
-                  { key: "daily_report_profit",        label: t("Total Profit Card", "মোট লাভ কার্ড") },
-                  { key: "daily_report_due",           label: t("New Due Card", "নতুন বাকি কার্ড") },
-                  { key: "daily_report_due_collection",label: t("Due Collection Card", "বাকি আদায় কার্ড") },
-                  { key: "daily_report_purchase",      label: t("Purchase / Stock In Card", "ক্রয় / স্টক ইন কার্ড") },
-                  { key: "daily_report_returns",       label: t("Returns / Refund Card", "ফেরত / রিফান্ড কার্ড") },
+                  { key: "daily_report", label: t("Daily Report (Tab)", "দৈনিক রিপোর্ট (ট্যাব)") },
+                  { key: "daily_report_sell", label: t("Total Sell Card", "মোট বিক্রয় কার্ড") },
+                  { key: "daily_report_profit", label: t("Total Profit Card", "মোট লাভ কার্ড") },
+                  { key: "daily_report_due", label: t("New Due Card", "নতুন বাকি কার্ড") },
+                  { key: "daily_report_due_collection", label: t("Due Collection Card", "বাকি আদায় কার্ড") },
+                  { key: "daily_report_purchase", label: t("Purchase / Stock In Card", "ক্রয় / স্টক ইন কার্ড") },
+                  { key: "daily_report_returns", label: t("Returns / Refund Card", "ফেরত / রিফান্ড কার্ড") },
                 ]
               },
               {
                 label: t("Monthly Report", "মাসিক রিপোর্ট"),
                 icon: "📅",
                 items: [
-                  { key: "monthly_report",              label: t("Monthly Report (Tab)", "মাসিক রিপোর্ট (ট্যাব)") },
-                  { key: "monthly_report_sell",          label: t("Total Sell Card", "মোট বিক্রয় কার্ড") },
-                  { key: "monthly_report_profit",        label: t("Total Profit Card", "মোট লাভ কার্ড") },
-                  { key: "monthly_report_due",           label: t("New Due Card", "নতুন বাকি কার্ড") },
-                  { key: "monthly_report_due_collection",label: t("Due Collection Card", "বাকি আদায় কার্ড") },
-                  { key: "monthly_report_purchase",      label: t("Purchase / Stock In Card", "ক্রয় / স্টক ইন কার্ড") },
-                  { key: "monthly_report_returns",       label: t("Returns / Refund Card", "ফেরত / রিফান্ড কার্ড") },
+                  { key: "monthly_report", label: t("Monthly Report (Tab)", "মাসিক রিপোর্ট (ট্যাব)") },
+                  { key: "monthly_report_sell", label: t("Total Sell Card", "মোট বিক্রয় কার্ড") },
+                  { key: "monthly_report_profit", label: t("Total Profit Card", "মোট লাভ কার্ড") },
+                  { key: "monthly_report_due", label: t("New Due Card", "নতুন বাকি কার্ড") },
+                  { key: "monthly_report_due_collection", label: t("Due Collection Card", "বাকি আদায় কার্ড") },
+                  { key: "monthly_report_purchase", label: t("Purchase / Stock In Card", "ক্রয় / স্টক ইন কার্ড") },
+                  { key: "monthly_report_returns", label: t("Returns / Refund Card", "ফেরত / রিফান্ড কার্ড") },
                 ]
               },
               {
                 label: t("Closing Report Sections", "ক্লোজিং রিপোর্ট সেকশন"),
                 icon: "🌙",
                 items: [
-                  { key: "closing_total_sales",    label: t("Total Sales Card", "মোট বিক্রয় কার্ড") },
-                  { key: "closing_cash_received",  label: t("Cash Received Card", "নগদ পেয়েছি কার্ড") },
-                  { key: "closing_profit",         label: t("Today's Profit Card", "আজকের লাভ কার্ড") },
-                  { key: "closing_due",            label: t("Today's Due Card", "আজকের বাকি কার্ড") },
-                  { key: "closing_bkash",          label: t("bKash/Nagad Card", "বিকাশ/নগদ কার্ড") },
-                  { key: "closing_discount",       label: t("Discount Card", "ছাড় কার্ড") },
+                  { key: "closing_total_sales", label: t("Total Sales Card", "মোট বিক্রয় কার্ড") },
+                  { key: "closing_cash_received", label: t("Cash Received Card", "নগদ পেয়েছি কার্ড") },
+                  { key: "closing_profit", label: t("Today's Profit Card", "আজকের লাভ কার্ড") },
+                  { key: "closing_due", label: t("Today's Due Card", "আজকের বাকি কার্ড") },
+                  { key: "closing_bkash", label: t("bKash/Nagad Card", "বিকাশ/নগদ কার্ড") },
+                  { key: "closing_discount", label: t("Discount Card", "ছাড় কার্ড") },
                   { key: "closing_due_collection", label: t("Due Collection Card", "বাকি আদায় কার্ড") },
-                  { key: "closing_final_summary",  label: t("End of Day Summary", "দিনের শেষ হিসাব") },
+                  { key: "closing_final_summary", label: t("End of Day Summary", "দিনের শেষ হিসাব") },
                 ]
               },
               {
                 label: t("Dashboard Cards", "ড্যাশবোর্ড কার্ড"),
                 icon: "📊",
                 items: [
-                  { key: "daily_sale_view",         label: t("Today's Sale", "আজকের বিক্রয়") },
-                  { key: "monthly_sale_view",       label: t("Monthly Sale", "মাসিক বিক্রয়") },
-                  { key: "daily_profit_view",       label: t("Today's Profit", "আজকের লাভ") },
-                  { key: "monthly_profit_view",     label: t("Monthly Profit", "মাসিক লাভ") },
-                  { key: "daily_purchases_view",    label: t("Today's Purchase", "আজকের ক্রয়") },
-                  { key: "monthly_purchases_view",  label: t("Monthly Purchase", "মাসিক ক্রয়") },
-                  { key: "daily_due_view",          label: t("Today's Due", "আজকের বাকি") },
-                  { key: "monthly_due_view",        label: t("Monthly Due", "মাসিক বাকি") },
-                  { key: "daily_due_collection_view",  label: t("Today's Due Collection", "আজকের বাকি আদায়") },
+                  { key: "daily_sale_view", label: t("Today's Sale", "আজকের বিক্রয়") },
+                  { key: "monthly_sale_view", label: t("Monthly Sale", "মাসিক বিক্রয়") },
+                  { key: "daily_profit_view", label: t("Today's Profit", "আজকের লাভ") },
+                  { key: "monthly_profit_view", label: t("Monthly Profit", "মাসিক লাভ") },
+                  { key: "daily_purchases_view", label: t("Today's Purchase", "আজকের ক্রয়") },
+                  { key: "monthly_purchases_view", label: t("Monthly Purchase", "মাসিক ক্রয়") },
+                  { key: "daily_due_view", label: t("Today's Due", "আজকের বাকি") },
+                  { key: "monthly_due_view", label: t("Monthly Due", "মাসিক বাকি") },
+                  { key: "daily_due_collection_view", label: t("Today's Due Collection", "আজকের বাকি আদায়") },
                   { key: "monthly_due_collection_view", label: t("Monthly Due Collection", "মাসিক বাকি আদায়") },
-                  { key: "bkash_nagad_view",        label: t("bKash/Nagad Stats", "বিকাশ/নগদ তথ্য") },
-                  { key: "low_stock_alerts",        label: t("Low Stock Alerts", "কম স্টক সতর্কতা") },
-                  { key: "stock_out_view",          label: t("Stock Out List", "স্টক আউট তালিকা") },
-                  { key: "expired_meds_view",       label: t("Expired Medicines", "মেয়াদ শেষ ওষুধ") },
-                  { key: "stock_value_calculator",  label: t("Stock Value Summary", "স্টক মূল্য সারসংক্ষেপ") },
-                  { key: "category_wise_stock",     label: t("Category Stock View", "ক্যাটাগরি স্টক") },
+                  { key: "bkash_nagad_view", label: t("bKash/Nagad Stats", "বিকাশ/নগদ তথ্য") },
+                  { key: "low_stock_alerts", label: t("Low Stock Alerts", "কম স্টক সতর্কতা") },
+                  { key: "stock_out_view", label: t("Stock Out List", "স্টক আউট তালিকা") },
+                  { key: "expired_meds_view", label: t("Expired Medicines", "মেয়াদ শেষ ওষুধ") },
+                  { key: "stock_value_calculator", label: t("Stock Value Summary", "স্টক মূল্য সারসংক্ষেপ") },
+                  { key: "category_wise_stock", label: t("Category Stock View", "ক্যাটাগরি স্টক") },
                   { key: "financials_summary_card", label: t("Financial Summary", "আর্থিক সারসংক্ষেপ") },
-                  { key: "revenue_chart_view",      label: t("Revenue Chart", "রাজস্ব চার্ট") },
-                  { key: "yearly_sales_view",       label: t("Yearly Sale", "বার্ষিক বিক্রয়") },
-                  { key: "yearly_purchase_view",    label: t("Yearly Purchase", "বার্ষিক ক্রয়") },
-                  { key: "yearly_profit_view",      label: t("Yearly Profit", "বার্ষিক লাভ") },
-                  { key: "yearly_due_view",         label: t("Yearly Due", "বার্ষিক বাকি") },
-                  { key: "monthly_discount_view",   label: t("Monthly Discount", "মাসিক ছাড়") },
-                  { key: "yearly_discount_view",    label: t("Yearly Discount", "বার্ষিক ছাড়") },
+                  { key: "revenue_chart_view", label: t("Revenue Chart", "রাজস্ব চার্ট") },
+                  { key: "yearly_sales_view", label: t("Yearly Sale", "বার্ষিক বিক্রয়") },
+                  { key: "yearly_purchase_view", label: t("Yearly Purchase", "বার্ষিক ক্রয়") },
+                  { key: "yearly_profit_view", label: t("Yearly Profit", "বার্ষিক লাভ") },
+                  { key: "yearly_due_view", label: t("Yearly Due", "বার্ষিক বাকি") },
+                  { key: "monthly_discount_view", label: t("Monthly Discount", "মাসিক ছাড়") },
+                  { key: "yearly_discount_view", label: t("Yearly Discount", "বার্ষিক ছাড়") },
                 ]
               },
               {
                 label: t("Inventory & Stock", "ইনভেন্টরি ও স্টক"),
                 icon: "📦",
                 items: [
-                  { key: "rack_management",         label: t("Rack Location", "র‍‍্যাক লোকেশন") },
-                  { key: "expiry_tracker",          label: t("Expiry Tracker", "মেয়াদ ট্র্যাকার") },
-                  { key: "batch_tracking",          label: t("Batch Tracking", "ব্যাচ ট্র্যাকিং") },
-                  { key: "supplier_management",     label: t("Supplier Info", "সরবরাহকারী তথ্য") },
+                  { key: "rack_management", label: t("Rack Location", "র‍‍্যাক লোকেশন") },
+                  { key: "expiry_tracker", label: t("Expiry Tracker", "মেয়াদ ট্র্যাকার") },
+                  { key: "batch_tracking", label: t("Batch Tracking", "ব্যাচ ট্র্যাকিং") },
+                  { key: "supplier_management", label: t("Supplier Info", "সরবরাহকারী তথ্য") },
                   { key: "medicine_suggestions_db", label: t("Medicine Name Suggestions", "ওষুধের নাম সাজেশন") },
-                  { key: "company_database",        label: t("Company Database", "কোম্পানি ডেটাবেজ") },
+                  { key: "company_database", label: t("Company Database", "কোম্পানি ডেটাবেজ") },
                 ]
               },
               {
                 label: t("Sales & Reports", "বিক্রয় ও রিপোর্ট"),
                 icon: "🧾",
                 items: [
-                  { key: "sales_reports",           label: t("Sales Reports", "বিক্রয় রিপোর্ট") },
-                  { key: "purchase_reports",        label: t("Purchase Reports", "ক্রয় রিপোর্ট") },
-                  { key: "invoice_search",          label: t("Invoice Search", "রশিদ খোঁজা") },
-                  { key: "return_analytics",        label: t("Return Analytics", "ফেরত বিশ্লেষণ") },
-                  { key: "advanced_analytics",      label: t("Advanced Analytics", "উন্নত বিশ্লেষণ") },
+                  { key: "sales_reports", label: t("Sales Reports", "বিক্রয় রিপোর্ট") },
+                  { key: "purchase_reports", label: t("Purchase Reports", "ক্রয় রিপোর্ট") },
+                  { key: "invoice_search", label: t("Invoice Search", "রশিদ খোঁজা") },
+                  { key: "return_analytics", label: t("Return Analytics", "ফেরত বিশ্লেষণ") },
+                  { key: "advanced_analytics", label: t("Advanced Analytics", "উন্নত বিশ্লেষণ") },
                 ]
               },
               {
                 label: t("POS / Checkout Options", "বিক্রয় / চেকআউট"),
                 icon: "🛒",
                 items: [
-                  { key: "discount_manager",        label: t("Discount Manager", "ছাড় ব্যবস্থাপনা") },
-                  { key: "vat_tax_calculator",      label: t("VAT / Tax Calculator", "ভ্যাট ক্যালকুলেটর") },
-                  { key: "receipt_customizer",      label: t("Receipt Customizer", "রশিদ কাস্টমাইজ") },
-                  { key: "customer_database",       label: t("Customer Database", "গ্রাহক ডেটাবেজ") },
-                  { key: "profit_margin_calculator",label: t("Profit Margin View", "লাভের হার দেখা") },
+                  { key: "discount_manager", label: t("Discount Manager", "ছাড় ব্যবস্থাপনা") },
+                  { key: "vat_tax_calculator", label: t("VAT / Tax Calculator", "ভ্যাট ক্যালকুলেটর") },
+                  { key: "receipt_customizer", label: t("Receipt Customizer", "রশিদ কাস্টমাইজ") },
+                  { key: "customer_database", label: t("Customer Database", "গ্রাহক ডেটাবেজ") },
+                  { key: "profit_margin_calculator", label: t("Profit Margin View", "লাভের হার দেখা") },
                 ]
               },
               {
@@ -12630,7 +13025,7 @@ export default function Home() {
                 icon: "🔐",
                 items: [
                   { key: "user_role_switcher", label: t("Role Switcher", "রোল সুইচার") },
-                  { key: "backup_restore",     label: t("Factory Reset", "ফ্যাক্টরি রিসেট") },
+                  { key: "backup_restore", label: t("Factory Reset", "ফ্যাক্টরি রিসেট") },
                 ]
               },
             ];
@@ -12681,9 +13076,9 @@ export default function Home() {
             const severityColor = (s: string) =>
               s === 'ERROR' ? 'text-red-500' : s === 'WARNING' ? 'text-amber-500' : 'text-emerald-500';
             const severityBg = (s: string) =>
-        `${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'} border-l-4 ${s === 'ERROR' ? '!border-l-red-500' : s === 'WARNING' ? '!border-l-amber-500' : '!border-l-emerald-500'}`;
+              `${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'} border-l-4 ${s === 'ERROR' ? '!border-l-red-500' : s === 'WARNING' ? '!border-l-amber-500' : '!border-l-emerald-500'}`;
 
-      const Row = ({ label, value, highlight, mono }: { label: string; value: any; highlight?: boolean; mono?: boolean }) => (
+            const Row = ({ label, value, highlight, mono }: { label: string; value: any; highlight?: boolean; mono?: boolean }) => (
               <div className={`flex justify-between items-center py-2 text-sm border-b border-slate-100 dark:border-slate-700/30 ${highlight ? 'font-semibold' : 'font-semibold'}`}>
                 <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{label}</span>
                 <span className={`${mono ? 'font-mono' : ''} ${highlight ? 'text-indigo-500' : ''}`}>{value}</span>
@@ -12691,93 +13086,93 @@ export default function Home() {
             );
 
             const tabs: { id: typeof reconTab; label: string; icon: string }[] = [
-              { id: 'summary',  label: t('Summary', 'সারসংক্ষেপ'),    icon: '📋' },
-              { id: 'eod',     label: t('End of Day', 'দিন শেষ'),     icon: '🌙' },
-              { id: 'sales',   label: t('Sales', 'বিক্রয়'),           icon: '💰' },
-              { id: 'cash',    label: t('Cash', 'নগদ'),               icon: '🏦' },
-              { id: 'due',     label: t('Due', 'বাকি'),               icon: '💳' },
-              { id: 'stock',   label: t('Stock', 'স্টক'),             icon: '📦' },
-              { id: 'profit',  label: t('Profit', 'লাভ'),             icon: '📈' },
-              { id: 'purchase',label: t('Purchase', 'ক্রয়'),          icon: '🛒' },
-              { id: 'return',  label: t('Return', 'ফেরত'),            icon: '🔄' },
-              { id: 'expense', label: t('Expense', 'খরচ'),            icon: '💸' },
-              { id: 'audit',   label: t('Audit Log', 'অডিট লগ'),      icon: '📜' },
+              { id: 'summary', label: t('Summary', 'সারসংক্ষেপ'), icon: '📋' },
+              { id: 'eod', label: t('End of Day', 'দিন শেষ'), icon: '🌙' },
+              { id: 'sales', label: t('Sales', 'বিক্রয়'), icon: '💰' },
+              { id: 'cash', label: t('Cash', 'নগদ'), icon: '🏦' },
+              { id: 'due', label: t('Due', 'বাকি'), icon: '💳' },
+              { id: 'stock', label: t('Stock', 'স্টক'), icon: '📦' },
+              { id: 'profit', label: t('Profit', 'লাভ'), icon: '📈' },
+              { id: 'purchase', label: t('Purchase', 'ক্রয়'), icon: '🛒' },
+              { id: 'return', label: t('Return', 'ফেরত'), icon: '🔄' },
+              { id: 'expense', label: t('Expense', 'খরচ'), icon: '💸' },
+              { id: 'audit', label: t('Audit Log', 'অডিট লগ'), icon: '📜' },
             ];
 
             const filteredIssues = (category: string) =>
               reconReport?.issues?.filter((i: any) => i.category === category) ?? [];
 
             // [মিল, শিরোনাম, মানে, করণীয়, কোন অপশনে]
-      const guides: [RegExp, string, string, string[], string][] = [
-        [/Duplicate invoiceId/, 'একই রশিদ নম্বর একাধিকবার', 'দুটি রশিদে একই নম্বর পড়েছে।', ['নিচের "ঠিক করে দিন" বাটন চাপুন।', 'তারপর Invoices-এ রশিদগুলো দেখে নিন।'], 'invoices'],
-        [/orphan movements/, 'স্টকের এন্ট্রির মূল রশিদ নেই', 'স্টক বদলেছে, কিন্তু সেই বিক্রয় বা ক্রয়ের রেকর্ড পাওয়া যায়নি।', ['নিচের তালিকার ওষুধগুলো তাকে গুনুন।', 'সংখ্যা ভুল হলে Inventory-তে ওষুধটি Edit করে সঠিক স্টক দিন।', 'সংখ্যা ঠিক থাকলে কিছু করতে হবে না; পুরনো এন্ট্রি বলে লেখাটি থেকে যাবে।'], 'inventory'],
-        [/stock mismatch|negative stock/, 'স্টক মিলছে না', 'সফটওয়্যারের স্টক লেনদেনের হিসাবের সাথে মেলে না।', ['তাকের ওষুধ গুনুন।', 'Inventory-তে Edit চেপে সঠিক সংখ্যা Save করুন।'], 'inventory'],
-        [/Due balance|due collection/i, 'বাকির হিসাব মিলছে না', 'রশিদের বাকি আর Due List-এর মোট এক নয়।', ['Due List খুলুন।', 'প্রতিটি কাস্টমারের বাকি আপনার খাতার সাথে মিলান।'], 'due_list'],
-        [/purchase/i, 'ক্রয়ের স্টক রেকর্ড নেই', 'ক্রয় লেখা আছে, স্টকে ওঠার প্রমাণ নেই।', ['Purchase History দেখুন।', 'ওই ওষুধ গুনে Inventory-তে মিলান।'], 'purchase_history'],
-        [/return|refund/i, 'ফেরতের রেকর্ড অসম্পূর্ণ', 'ফেরত নেওয়া হয়েছে, কিন্তু পুরো হিসাব লেখা হয়নি।', ['Invoices-এ রশিদটি খুলুন।', 'কাস্টমার টাকা পেয়েছে কিনা নিশ্চিত করুন।'], 'invoices'],
-        [/expense/i, 'খরচ আর ক্যাশ খাতা মিলছে না', 'খরচের তালিকা ও ক্যাশ খাতায় পার্থক্য আছে।', ['Expense অপশন খুলুন।', 'ভুল বা বাদ পড়া খরচ ঠিক করুন।'], 'expense_tracker'],
-        [/profit/i, 'লাভ অস্বাভাবিক', 'দাম ভুল থাকতে পারে বা কম দামে বিক্রয় হয়েছে।', ['Inventory-তে ওষুধের ক্রয় ও বিক্রয় মূল্য দেখুন।'], 'inventory'],
-        [/./, 'রশিদের রেকর্ড অসম্পূর্ণ', 'কোনো রশিদ বা পেমেন্টের তথ্য বাদ আছে।', ['Invoices-এ নিচের রশিদগুলো দেখুন।', 'পুরনো রশিদ হলে এবং টাকা ঠিক থাকলে কিছু করতে হবে না।'], 'invoices'],
-      ];
-      const tabName: Record<string, string> = { invoices: 'Invoices', inventory: 'Inventory', due_list: 'Due List', purchase_history: 'Purchase History', expense_tracker: 'Expense' };
-      // কোন রেকর্ডে সমস্যা তা সহজ ভাষায়
-      const affected = (d: any): string[] => {
-        const invLine = (id: string) => {
-          const found = (reconReport?.invoicesList ?? []).filter((x: any) => x.invoiceId === id);
-          return found.length ? found.map((x: any) => `${id} · ${x.customer} · ${x.dateString} · ${currencySymbol}${x.finalBill}`) : [String(id)];
-        };
-        if (d?.records) return d.records.map((m: any) => `${m.medicineName} · ${m.type} ${m.quantity} টি · ${m.dateString}`);
-        if (d?.medicines) return d.medicines.map((m: any) => `${m.name}: হিসাবে ${m.expectedStock}, আছে ${m.actualStock}`);
-        if (d?.transactions) return d.transactions.flatMap((x: any) => invLine(x.invoiceId));
-        return Array.from(new Set<string>(d?.invoiceIds ?? d?.ids ?? [])).flatMap(invLine);
-      };
-      const panel = `rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`;
-      const muted = isDarkMode ? 'text-slate-400' : 'text-slate-500';
-      const money = (n: number) => `${currencySymbol}${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-      const problems = (reconReport?.issues ?? []).filter((i: any) => i.severity !== 'INFO')
-        .sort((a: any, b: any) => a.severity.localeCompare(b.severity));
-      const downloadCsv = () => {
-        const rows = [['Severity', 'Category', 'Problem', 'Detail'], ...problems.map((i: any) => [i.severity, i.category, i.description, JSON.stringify(i.detail ?? '')])];
-        const csv = '\uFEFF' + rows.map(r => r.map((c: any) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
-        const link = document.createElement('a');
-        link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-        link.download = `audit-${reconDate}.csv`;
-        link.click();
-        URL.revokeObjectURL(link.href);
-      };
+            const guides: [RegExp, string, string, string[], string][] = [
+              [/Duplicate invoiceId/, 'একই রশিদ নম্বর একাধিকবার', 'দুটি রশিদে একই নম্বর পড়েছে।', ['নিচের "ঠিক করে দিন" বাটন চাপুন।', 'তারপর Invoices-এ রশিদগুলো দেখে নিন।'], 'invoices'],
+              [/orphan movements/, 'স্টকের এন্ট্রির মূল রশিদ নেই', 'স্টক বদলেছে, কিন্তু সেই বিক্রয় বা ক্রয়ের রেকর্ড পাওয়া যায়নি।', ['নিচের তালিকার ওষুধগুলো তাকে গুনুন।', 'সংখ্যা ভুল হলে Inventory-তে ওষুধটি Edit করে সঠিক স্টক দিন।', 'সংখ্যা ঠিক থাকলে কিছু করতে হবে না; পুরনো এন্ট্রি বলে লেখাটি থেকে যাবে।'], 'inventory'],
+              [/stock mismatch|negative stock/, 'স্টক মিলছে না', 'সফটওয়্যারের স্টক লেনদেনের হিসাবের সাথে মেলে না।', ['তাকের ওষুধ গুনুন।', 'Inventory-তে Edit চেপে সঠিক সংখ্যা Save করুন।'], 'inventory'],
+              [/Due balance|due collection/i, 'বাকির হিসাব মিলছে না', 'রশিদের বাকি আর Due List-এর মোট এক নয়।', ['Due List খুলুন।', 'প্রতিটি কাস্টমারের বাকি আপনার খাতার সাথে মিলান।'], 'due_list'],
+              [/purchase/i, 'ক্রয়ের স্টক রেকর্ড নেই', 'ক্রয় লেখা আছে, স্টকে ওঠার প্রমাণ নেই।', ['Purchase History দেখুন।', 'ওই ওষুধ গুনে Inventory-তে মিলান।'], 'purchase_history'],
+              [/return|refund/i, 'ফেরতের রেকর্ড অসম্পূর্ণ', 'ফেরত নেওয়া হয়েছে, কিন্তু পুরো হিসাব লেখা হয়নি।', ['Invoices-এ রশিদটি খুলুন।', 'কাস্টমার টাকা পেয়েছে কিনা নিশ্চিত করুন।'], 'invoices'],
+              [/expense/i, 'খরচ আর ক্যাশ খাতা মিলছে না', 'খরচের তালিকা ও ক্যাশ খাতায় পার্থক্য আছে।', ['Expense অপশন খুলুন।', 'ভুল বা বাদ পড়া খরচ ঠিক করুন।'], 'expense_tracker'],
+              [/profit/i, 'লাভ অস্বাভাবিক', 'দাম ভুল থাকতে পারে বা কম দামে বিক্রয় হয়েছে।', ['Inventory-তে ওষুধের ক্রয় ও বিক্রয় মূল্য দেখুন।'], 'inventory'],
+              [/./, 'রশিদের রেকর্ড অসম্পূর্ণ', 'কোনো রশিদ বা পেমেন্টের তথ্য বাদ আছে।', ['Invoices-এ নিচের রশিদগুলো দেখুন।', 'পুরনো রশিদ হলে এবং টাকা ঠিক থাকলে কিছু করতে হবে না।'], 'invoices'],
+            ];
+            const tabName: Record<string, string> = { invoices: 'Invoices', inventory: 'Inventory', due_list: 'Due List', purchase_history: 'Purchase History', expense_tracker: 'Expense' };
+            // কোন রেকর্ডে সমস্যা তা সহজ ভাষায়
+            const affected = (d: any): string[] => {
+              const invLine = (id: string) => {
+                const found = (reconReport?.invoicesList ?? []).filter((x: any) => x.invoiceId === id);
+                return found.length ? found.map((x: any) => `${id} · ${x.customer} · ${x.dateString} · ${currencySymbol}${x.finalBill}`) : [String(id)];
+              };
+              if (d?.records) return d.records.map((m: any) => `${m.medicineName} · ${m.type} ${m.quantity} টি · ${m.dateString}`);
+              if (d?.medicines) return d.medicines.map((m: any) => `${m.name}: হিসাবে ${m.expectedStock}, আছে ${m.actualStock}`);
+              if (d?.transactions) return d.transactions.flatMap((x: any) => invLine(x.invoiceId));
+              return Array.from(new Set<string>(d?.invoiceIds ?? d?.ids ?? [])).flatMap(invLine);
+            };
+            const panel = `rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`;
+            const muted = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+            const money = (n: number) => `${currencySymbol}${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+            const problems = (reconReport?.issues ?? []).filter((i: any) => i.severity !== 'INFO')
+              .sort((a: any, b: any) => a.severity.localeCompare(b.severity));
+            const downloadCsv = () => {
+              const rows = [['Severity', 'Category', 'Problem', 'Detail'], ...problems.map((i: any) => [i.severity, i.category, i.description, JSON.stringify(i.detail ?? '')])];
+              const csv = '\uFEFF' + rows.map(r => r.map((c: any) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+              const link = document.createElement('a');
+              link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+              link.download = `audit-${reconDate}.csv`;
+              link.click();
+              URL.revokeObjectURL(link.href);
+            };
 
-      const IssueList = ({ issues }: { issues: any[] }) => {
-        const list = issues.filter(i => i.severity !== 'INFO');
-        return (
-          <div className="flex flex-col gap-3 mt-3">
-            {list.length === 0 && <div className="text-emerald-500 font-semibold text-sm text-center py-4">✅ এখানে কোনো সমস্যা নেই</div>}
-            {list.map((issue: any, idx: number) => {
-              const [, title, meaning, steps, tab] = guides.find(g => g[0].test(issue.description))!;
-              const rows = affected(issue.detail);
+            const IssueList = ({ issues }: { issues: any[] }) => {
+              const list = issues.filter(i => i.severity !== 'INFO');
               return (
-                <div key={idx} className={`rounded-xl border p-4 text-sm ${severityBg(issue.severity)}`}>
-                  <div className={`text-base font-semibold ${severityColor(issue.severity)}`}>{title}</div>
-                  <p className={`mt-1 ${muted}`}>{meaning}</p>
-                  <ol className="list-decimal pl-5 mt-2 space-y-1 font-medium">{steps.map(x => <li key={x}>{x}</li>)}</ol>
-                  {rows.length > 0 && (
-                    <ul className={`mt-3 max-h-40 overflow-auto rounded-lg p-2 space-y-1 ${isDarkMode ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
-                      {rows.slice(0, 50).map((r, n) => <li key={n}>{r}</li>)}
-                    </ul>
-                  )}
-                  <div className="flex gap-2 flex-wrap mt-3">
-                    {/Duplicate invoiceId/.test(issue.description) && (
-                      <button onClick={fixDuplicateInvoices} className="px-4 py-2 rounded-full bg-indigo-600 text-white font-semibold">ঠিক করে দিন</button>
-                    )}
-                    <button onClick={() => navigateTab(tab)} className="px-4 py-2 rounded-full border font-semibold">{tabName[tab]} খুলুন →</button>
-                  </div>
+                <div className="flex flex-col gap-3 mt-3">
+                  {list.length === 0 && <div className="text-emerald-500 font-semibold text-sm text-center py-4">✅ এখানে কোনো সমস্যা নেই</div>}
+                  {list.map((issue: any, idx: number) => {
+                    const [, title, meaning, steps, tab] = guides.find(g => g[0].test(issue.description))!;
+                    const rows = affected(issue.detail);
+                    return (
+                      <div key={idx} className={`rounded-xl border p-4 text-sm ${severityBg(issue.severity)}`}>
+                        <div className={`text-base font-semibold ${severityColor(issue.severity)}`}>{title}</div>
+                        <p className={`mt-1 ${muted}`}>{meaning}</p>
+                        <ol className="list-decimal pl-5 mt-2 space-y-1 font-medium">{steps.map(x => <li key={x}>{x}</li>)}</ol>
+                        {rows.length > 0 && (
+                          <ul className={`mt-3 max-h-40 overflow-auto rounded-lg p-2 space-y-1 ${isDarkMode ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
+                            {rows.slice(0, 50).map((r, n) => <li key={n}>{r}</li>)}
+                          </ul>
+                        )}
+                        <div className="flex gap-2 flex-wrap mt-3">
+                          {/Duplicate invoiceId/.test(issue.description) && (
+                            <button onClick={fixDuplicateInvoices} className="px-4 py-2 rounded-full bg-indigo-600 text-white font-semibold">ঠিক করে দিন</button>
+                          )}
+                          <button onClick={() => navigateTab(tab)} className="px-4 py-2 rounded-full border font-semibold">{tabName[tab]} খুলুন →</button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               );
-            })}
-          </div>
-        );
-      };
+            };
 
-      return (
+            return (
               <div className="sr-visible flex flex-col gap-5 w-full max-w-5xl mx-auto">
                 {/* Header */}
                 <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
@@ -12820,38 +13215,38 @@ export default function Home() {
                 </div>
 
                 {!reconReport && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  {[
-                    ['1', t('Press Check Now', '"হিসাব মিলান" চাপুন'), t('Do it once a day before closing.', 'প্রতিদিন দোকান বন্ধের আগে একবার।')],
-                    ['2', t('Read the result', 'ফলাফল দেখুন'), t('Green is fine. Red needs action.', 'সবুজ মানে ঠিক, লাল মানে সমস্যা।')],
-                    ['3', t('Fix in that module', 'সমস্যা ঠিক করুন'), t('Follow the 👉 line, then check again.', '👉 লেখা অনুযায়ী ঠিক করে আবার মিলান।')],
-                  ].map(([n, head, text]) => (
-                    <div key={n} className={`${panel} p-4`}>
-                      <div className="w-8 h-8 rounded-full bg-indigo-500/10 text-indigo-500 font-semibold flex items-center justify-center mb-2">{n}</div>
-                      <div className="font-semibold text-sm">{head}</div>
-                      <div className={`text-sm mt-1 ${muted}`}>{text}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {autoFixed.length > 0 && (
-                <div className={`rounded-2xl border p-4 text-sm ${severityBg('INFO')}`}>
-                  <div className="font-semibold">🔧 {t('Fixed automatically', 'নিজে নিজে ঠিক করা হয়েছে')}</div>
-                  {autoFixed.map(f => <div key={f} className="mt-1">✅ {f}</div>)}
-                </div>
-              )}
-
-              {reconReport && !reconReport.error && (
-                <div className={`rounded-2xl border p-4 flex items-center justify-between flex-wrap gap-3 ${severityBg(reconReport.issueCount ? 'ERROR' : reconReport.warningCount ? 'WARNING' : 'INFO')}`}>
-                  <div className="text-lg font-semibold">
-                    {problems.length === 0 ? `✅ ${t('All accounts match', 'সব হিসাব ঠিক আছে')}` : `⚠️ ${problems.length} ${t('things need attention', 'টি বিষয় দেখা দরকার')}`}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {[
+                      ['1', t('Press Check Now', '"হিসাব মিলান" চাপুন'), t('Do it once a day before closing.', 'প্রতিদিন দোকান বন্ধের আগে একবার।')],
+                      ['2', t('Read the result', 'ফলাফল দেখুন'), t('Green is fine. Red needs action.', 'সবুজ মানে ঠিক, লাল মানে সমস্যা।')],
+                      ['3', t('Fix in that module', 'সমস্যা ঠিক করুন'), t('Follow the 👉 line, then check again.', '👉 লেখা অনুযায়ী ঠিক করে আবার মিলান।')],
+                    ].map(([n, head, text]) => (
+                      <div key={n} className={`${panel} p-4`}>
+                        <div className="w-8 h-8 rounded-full bg-indigo-500/10 text-indigo-500 font-semibold flex items-center justify-center mb-2">{n}</div>
+                        <div className="font-semibold text-sm">{head}</div>
+                        <div className={`text-sm mt-1 ${muted}`}>{text}</div>
+                      </div>
+                    ))}
                   </div>
-                  {problems.length > 0 && <button onClick={downloadCsv} className="px-4 py-2 rounded-xl border border-current text-sm font-bold">⬇️ {t('Download list', 'তালিকা ডাউনলোড')}</button>}
-                </div>
-              )}
+                )}
 
-              {reconReport && !reconReport.error && (
+                {autoFixed.length > 0 && (
+                  <div className={`rounded-2xl border p-4 text-sm ${severityBg('INFO')}`}>
+                    <div className="font-semibold">🔧 {t('Fixed automatically', 'নিজে নিজে ঠিক করা হয়েছে')}</div>
+                    {autoFixed.map(f => <div key={f} className="mt-1">✅ {f}</div>)}
+                  </div>
+                )}
+
+                {reconReport && !reconReport.error && (
+                  <div className={`rounded-2xl border p-4 flex items-center justify-between flex-wrap gap-3 ${severityBg(reconReport.issueCount ? 'ERROR' : reconReport.warningCount ? 'WARNING' : 'INFO')}`}>
+                    <div className="text-lg font-semibold">
+                      {problems.length === 0 ? `✅ ${t('All accounts match', 'সব হিসাব ঠিক আছে')}` : `⚠️ ${problems.length} ${t('things need attention', 'টি বিষয় দেখা দরকার')}`}
+                    </div>
+                    {problems.length > 0 && <button onClick={downloadCsv} className="px-4 py-2 rounded-xl border border-current text-sm font-bold">⬇️ {t('Download list', 'তালিকা ডাউনলোড')}</button>}
+                  </div>
+                )}
+
+                {reconReport && !reconReport.error && (
                   <>
                     {/* Sub-tab navigation */}
                     <div className={`flex gap-1 overflow-x-auto border-b ${isDarkMode ? 'border-slate-700' : 'border-slate-200'}`}>
@@ -12870,38 +13265,38 @@ export default function Home() {
                     {reconTab === 'summary' && (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="md:col-span-2 grid grid-cols-2 lg:grid-cols-4 gap-3">
-                        {[
-                          [t('Total sales', 'মোট বিক্রয়'), reconReport.salesRevenue],
-                          [t('Total profit', 'মোট লাভ'), reconReport.salesProfit],
-                          [t('Net cash', 'হাতে থাকা নিট টাকা'), reconReport.ledgerNetCash],
-                          [t('Customers owe', 'কাস্টমারের বাকি'), reconReport.dueListTotal],
-                        ].map(([label, val]: any) => (
-                          <div key={label} className={`${panel} p-4`}>
-                            <div className={`text-sm font-semibold ${muted}`}>{label}</div>
-                            <div className="text-2xl font-bold tracking-tight font-mono mt-1 break-all">{money(val)}</div>
-                          </div>
-                        ))}
+                          {[
+                            [t('Total sales', 'মোট বিক্রয়'), reconReport.salesRevenue],
+                            [t('Total profit', 'মোট লাভ'), reconReport.salesProfit],
+                            [t('Net cash', 'হাতে থাকা নিট টাকা'), reconReport.ledgerNetCash],
+                            [t('Customers owe', 'কাস্টমারের বাকি'), reconReport.dueListTotal],
+                          ].map(([label, val]: any) => (
+                            <div key={label} className={`${panel} p-4`}>
+                              <div className={`text-sm font-semibold ${muted}`}>{label}</div>
+                              <div className="text-2xl font-bold tracking-tight font-mono mt-1 break-all">{money(val)}</div>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          {([
+                            [t('Cash', 'টাকার হিসাব'), reconReport.cashBalanceOk, 'cash'],
+                            [t('Due', 'বাকির হিসাব'), reconReport.dueBalanceOk, 'due'],
+                            [t('Stock', 'স্টকের হিসাব'), reconReport.stockIssues.length === 0, 'stock'],
+                          ] as const).map(([label, ok, id]) => (
+                            <button key={id} onClick={() => setReconTab(id)} className={`rounded-2xl border p-4 text-left ${severityBg(ok ? 'INFO' : 'WARNING')}`}>
+                              <div className="font-semibold"><span className={`inline-block w-2 h-2 rounded-full mr-2 ${ok ? 'bg-emerald-500' : 'bg-amber-500'}`} />{label}</div>
+                              <div className={`text-sm mt-1 ${muted}`}>{ok ? t('Matches', 'মিলেছে') : t('Does not match. Tap to see.', 'মেলেনি। দেখতে চাপুন।')}</div>
+                            </button>
+                          ))}
+                        </div>
+                        <div className={`md:col-span-2 ${panel} p-4`}>
+                          <h4 className="font-semibold">{t('What to fix', 'কী কী ঠিক করতে হবে')}</h4>
+                          <IssueList issues={problems} />
+                        </div>
                       </div>
-                      <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        {([
-                          [t('Cash', 'টাকার হিসাব'), reconReport.cashBalanceOk, 'cash'],
-                          [t('Due', 'বাকির হিসাব'), reconReport.dueBalanceOk, 'due'],
-                          [t('Stock', 'স্টকের হিসাব'), reconReport.stockIssues.length === 0, 'stock'],
-                        ] as const).map(([label, ok, id]) => (
-                          <button key={id} onClick={() => setReconTab(id)} className={`rounded-2xl border p-4 text-left ${severityBg(ok ? 'INFO' : 'WARNING')}`}>
-                            <div className="font-semibold"><span className={`inline-block w-2 h-2 rounded-full mr-2 ${ok ? 'bg-emerald-500' : 'bg-amber-500'}`} />{label}</div>
-                            <div className={`text-sm mt-1 ${muted}`}>{ok ? t('Matches', 'মিলেছে') : t('Does not match. Tap to see.', 'মেলেনি। দেখতে চাপুন।')}</div>
-                          </button>
-                        ))}
-                      </div>
-                      <div className={`md:col-span-2 ${panel} p-4`}>
-                        <h4 className="font-semibold">{t('What to fix', 'কী কী ঠিক করতে হবে')}</h4>
-                        <IssueList issues={problems} />
-                      </div>
-                    </div>
-                  )}
+                    )}
 
-                  {/* END OF DAY TAB */}
+                    {/* END OF DAY TAB */}
                     {reconTab === 'eod' && (
                       <div className="flex flex-col gap-4">
                         <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
@@ -13133,7 +13528,7 @@ export default function Home() {
                 <div className={`rounded-xl border p-4 text-sm ${isDarkMode ? 'bg-amber-900/20 border-amber-800 text-amber-300' : 'bg-amber-50 border-amber-200 text-amber-700'}`}>
                   <strong>⚠️ {t('Safety Policy:', 'নিরাপত্তা নীতি:')}</strong> {t(
                     'Only errors provable from records are fixed, after a backup. Stock, due and cash counts need your check.',
-                  'যে ভুল রেকর্ড থেকে নিশ্চিত প্রমাণ হয় শুধু সেগুলো ব্যাকআপ রেখে ঠিক করা হয়। স্টক, বাকি ও হাতের টাকা আপনাকে মিলিয়ে দেখতে হবে।'
+                    'যে ভুল রেকর্ড থেকে নিশ্চিত প্রমাণ হয় শুধু সেগুলো ব্যাকআপ রেখে ঠিক করা হয়। স্টক, বাকি ও হাতের টাকা আপনাকে মিলিয়ে দেখতে হবে।'
                   )}
                 </div>
               </div>
