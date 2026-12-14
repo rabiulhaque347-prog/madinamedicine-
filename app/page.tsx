@@ -1926,488 +1926,506 @@ const SearchBox = React.memo(function SearchBox({ onSearch, placeholder, classNa
 // ============================================================
 // AI ASSISTANT (Google Gemini) — chat tab
 // ------------------------------------------------------------
-// The browser never sees the Gemini API key. This panel calls
-// /api/gemini (app/api/gemini/route.ts), which holds GEMINI_API_KEY
-// on the server. Shop data is only sent when the user ticks the box
-// (or taps a shop-data suggestion), and never includes customer
-// names or phone numbers.
+// The browser never sees the Gemini API key: this panel calls /api/gemini
+// (app/api/gemini/route.ts). The conversation lives here; when Gemini asks
+// for a tool, the tool runs in the browser against the shop data
+// (see buildAiTools inside Home). Tools that CHANGE data never run until
+// the user taps "Apply" on a card that shows exactly what will change.
 // ============================================================
-type AiSource = { title: string; uri: string };
+type AiPart = Record<string, any>;
+type AiContent = { role: 'user' | 'model'; parts: AiPart[] };
+type AiActionRow = { label: string; lines: string[] };
+type AiUi =
+  | { id: number; kind: 'user'; text: string }
+  | { id: number; kind: 'ai'; text: string }
+  | { id: number; kind: 'tool'; label: string; state: 'running' | 'done' | 'error' }
+  | { id: number; kind: 'action'; title: string; rows: AiActionRow[]; status: 'pending' | 'applying' | 'applied' | 'cancelled' | 'failed'; note?: string };
 
-type AiMsg =
-  | { role: 'user' | 'model'; text: string; sources?: AiSource[] }
-  | { role: 'action'; text: string; ok: boolean };
+type AiToolbox = {
+  canWrite: boolean;
+  isWrite: (name: string) => boolean;
+  label: (name: string, args: any) => string;
+  read: (name: string, args: any) => Promise<any>;
+  preview: (name: string, args: any) => { ok: boolean; error?: string; title?: string; rows?: AiActionRow[] };
+  apply: (name: string, args: any) => Promise<any>;
+};
 
-type AiPendingAction = { name: string; args: any; label: string };
+// Keeps the conversation when the user switches tabs (cleared on page refresh).
+const __aiChat: { ui: AiUi[]; history: AiContent[]; dataAccess: boolean; seq: number } = { ui: [], history: [], dataAccess: true, seq: 0 };
 
-type AiUsage = { used: number; limit: number; day: string };
+const AI_MAX_STEPS = 8;
 
-const AI_DAILY_TOKEN_LIMIT = 100000; // soft visual cap for the meter, not an API limit
+// Short, easy-to-copy handles ("M12") for medicines, so the model never has to
+// reproduce a 16-digit database id.
+const __aiIdByRef = new Map<string, any>();
+const __aiRefById = new Map<string, string>();
+let __aiRefSeq = 0;
+function aiRefFor(id: any): string {
+  const k = String(id);
+  let r = __aiRefById.get(k);
+  if (!r) { r = "M" + (++__aiRefSeq); __aiRefById.set(k, r); __aiIdByRef.set(r, id); }
+  return r;
+}
+function aiResolveMed(x: any, meds: any[]): any {
+  const s = String(x ?? "").trim();
+  if (!s) return undefined;
+  const id = __aiIdByRef.get(s.toUpperCase());
+  if (id !== undefined) return meds.find(m => m.id === id);
+  return meds.find(m => String(m.id) === s);
+}
 
-const AI_READ_ONLY_TOOLS = new Set(['get_shop_diagnostics', 'find_medicines']);
 
-// Gemini functionDeclarations the model may call. Keep this list in sync
-// with the `case` branches inside runAiTool() further down the file.
-const AI_TOOL_DECLARATIONS = [
-  {
-    name: 'get_shop_diagnostics',
-    description: "Read-only. Returns a live snapshot of the pharmacy's stock, expiry, sales and due data so you can diagnose a reported problem before fixing it.",
-    parameters: { type: 'OBJECT', properties: {} },
-  },
-  {
-    name: 'find_medicines',
-    description: 'Read-only. Searches the inventory by (partial) name and returns id, stock, expiry and price for matches, so you can resolve the exact medicine before adjusting it.',
-    parameters: {
-      type: 'OBJECT',
-      properties: { query: { type: 'STRING', description: 'Medicine name or part of it' } },
-      required: ['query'],
-    },
-  },
-  {
-    name: 'adjust_stock',
-    description: 'Corrects the stock quantity of one medicine and records the change in the stock-movement ledger and audit log. Use find_medicines first if unsure of the exact name.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        medicine: { type: 'STRING', description: 'Exact medicine name or its #id' },
-        new_stock: { type: 'NUMBER', description: 'The corrected stock quantity (whole units)' },
-        reason: { type: 'STRING', description: 'Short reason for the correction, shown in the audit log' },
-      },
-      required: ['medicine', 'new_stock'],
-    },
-  },
-  {
-    name: 'fix_expiry_date',
-    description: "Corrects a medicine's expiry date.",
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        medicine: { type: 'STRING', description: 'Exact medicine name or its #id' },
-        new_expiry: { type: 'STRING', description: 'New expiry date, format YYYY-MM-DD' },
-      },
-      required: ['medicine', 'new_expiry'],
-    },
-  },
-  {
-    name: 'update_shop_settings',
-    description: 'Updates one or more shop-wide settings: currency symbol, VAT percentage, low-stock alert threshold, and/or the receipt footer message. Omit any field you are not changing.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        currency_symbol: { type: 'STRING' },
-        vat_percentage: { type: 'NUMBER' },
-        low_stock_threshold: { type: 'NUMBER' },
-        receipt_footer: { type: 'STRING' },
-      },
-    },
-  },
-  {
-    name: 'add_audit_note',
-    description: 'Logs a short note to the audit trail — use this to record a diagnosis or a recommendation that was not an automatic fix.',
-    parameters: {
-      type: 'OBJECT',
-      properties: { note: { type: 'STRING' } },
-      required: ['note'],
-    },
-  },
-];
-
-// Human-readable one-line label for a pending tool call, shown on the confirm card.
-function describeAiTool(name: string, args: any, t: (en: string, bn: string) => string): string {
-  switch (name) {
-    case 'adjust_stock':
-      return t(`Set stock of "${args?.medicine}" to ${args?.new_stock}${args?.reason ? ` — ${args.reason}` : ''}`,
-        `"${args?.medicine}"-এর স্টক ${args?.new_stock}-এ পরিবর্তন করবে${args?.reason ? ` — ${args.reason}` : ''}`);
-    case 'fix_expiry_date':
-      return t(`Set expiry of "${args?.medicine}" to ${args?.new_expiry}`,
-        `"${args?.medicine}"-এর মেয়াদ ${args?.new_expiry} করবে`);
-    case 'update_shop_settings': {
-      const parts: string[] = [];
-      if (args?.currency_symbol) parts.push(`currency → ${args.currency_symbol}`);
-      if (args?.vat_percentage !== undefined) parts.push(`VAT → ${args.vat_percentage}%`);
-      if (args?.low_stock_threshold !== undefined) parts.push(`low-stock alert → ${args.low_stock_threshold}`);
-      if (args?.receipt_footer) parts.push(`receipt footer updated`);
-      return t(`Update settings: ${parts.join(', ') || '(nothing changed)'}`, `সেটিংস পরিবর্তন: ${parts.join(', ') || '(কিছু বদলায়নি)'}`);
-    }
-    case 'add_audit_note':
-      return t(`Log a note to the audit trail: "${args?.note}"`, `অডিট লগে নোট রাখবে: "${args?.note}"`);
-    default:
-      return `${name}(${JSON.stringify(args)})`;
+// Tool results are capped so one answer can never blow up the request size.
+function aiCapResult(r: any): any {
+  try {
+    const s = JSON.stringify(r);
+    if (s.length <= 14000) return r;
+    return { ok: true, truncated: true, note: 'Result too large. Ask again with narrower filters or a smaller limit.', preview: s.slice(0, 12000) };
+  } catch {
+    return { ok: false, error: 'Result could not be read.' };
   }
 }
 
-// Keeps the conversation (display + raw Gemini turns) when the user switches
-// tabs — cleared on a full page refresh.
-let __aiChatCache: AiMsg[] = [];
-let __aiHistoryCache: any[] = [];
+// Keep the request small: drop the oldest whole turns, never split a tool exchange.
+function aiTrimHistory(hist: AiContent[], dataAccess: boolean): AiContent[] {
+  let h: AiContent[] = hist;
+  if (!dataAccess) {
+    // Without tools, send plain text only (older tool parts would be orphaned).
+    h = hist
+      .map(c => ({ role: c.role, parts: c.parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => ({ text: p.text })) }))
+      .filter(c => c.parts.length > 0);
+    while (h.length && h[0].role !== 'user') h = h.slice(1);
+  }
+  const startsTurn = (c: AiContent) => c.role === 'user' && c.parts.some(p => typeof p.text === 'string');
+  while (h.length > 2 && JSON.stringify(h).length > 120000) {
+    h = h.slice(1);
+    while (h.length && !startsTurn(h[0])) h = h.slice(1);
+  }
+  return h;
+}
 
-// Tiny markdown renderer: **bold** and "* " / "- " bullets (no extra dependency).
+// Small markdown renderer: **bold**, `code`, "- " / "* " bullets, "1. " lists, "#" headings.
 function AiRichText({ text }: { text: string }) {
+  const inline = (s: string) =>
+    s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((p, j) => {
+      if (p.length > 4 && p.startsWith('**') && p.endsWith('**')) return <strong key={j}>{p.slice(2, -2)}</strong>;
+      if (p.length > 2 && p.startsWith('`') && p.endsWith('`')) return <code key={j} className="px-1 rounded text-[0.92em]" style={{ background: 'rgba(100,116,139,0.18)' }}>{p.slice(1, -1)}</code>;
+      return <React.Fragment key={j}>{p}</React.Fragment>;
+    });
   return (
     <>
       {text.split('\n').map((line, i) => {
-        const bullet = /^\s*[*-]\s+/.test(line);
-        const clean = line.replace(/^\s*[*-]\s+/, '');
-        const parts = clean.split(/(\*\*[^*]+\*\*)/g).map((p, j) =>
-          p.length > 4 && p.startsWith('**') && p.endsWith('**')
-            ? <strong key={j}>{p.slice(2, -2)}</strong>
-            : <React.Fragment key={j}>{p}</React.Fragment>
-        );
-        return (
-          <div key={i} className={bullet ? 'pl-3' : ''} style={line.trim() ? undefined : { height: '0.5em' }}>
-            {bullet ? '• ' : ''}{parts}
-          </div>
-        );
+        if (!line.trim()) return <div key={i} style={{ height: '0.55em' }} />;
+        const h = line.match(/^\s*#{1,4}\s+(.*)$/);
+        if (h) return <div key={i} className="font-bold mt-1">{inline(h[1])}</div>;
+        const b = line.match(/^\s*[*-]\s+(.*)$/);
+        if (b) return <div key={i} className="flex gap-2 pl-1"><span className="opacity-50">•</span><span className="min-w-0">{inline(b[1])}</span></div>;
+        const n = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
+        if (n) return <div key={i} className="flex gap-2 pl-1"><span className="opacity-50 tabular-nums">{n[1]}.</span><span className="min-w-0">{inline(n[2])}</span></div>;
+        return <div key={i}>{inline(line)}</div>;
       })}
     </>
   );
 }
 
-function AiUsageMeter({ usage, isDarkMode, t }: { usage: AiUsage; isDarkMode: boolean; t: (en: string, bn: string) => string }) {
-  const pct = Math.min(100, Math.round((usage.used / Math.max(1, usage.limit)) * 100));
-  const tone = pct >= 90 ? 'bg-red-500' : pct >= 65 ? 'bg-amber-500' : 'bg-emerald-500';
-  return (
-    <div className="px-4 pt-2 pb-1">
-      <div className="flex items-center justify-between text-[11px] font-bold mb-1">
-        <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Today's AI usage", "আজকের AI ব্যবহার")}</span>
-        <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{usage.used.toLocaleString()} / {usage.limit.toLocaleString()} {t("tokens", "টোকেন")}</span>
-      </div>
-      <div className={`h-1.5 w-full rounded-full overflow-hidden ${isDarkMode ? 'bg-slate-700' : 'bg-slate-200'}`}>
-        <div className={`h-full rounded-full transition-all duration-500 ${tone}`} style={{ width: `${pct}%` }} />
-      </div>
-    </div>
-  );
-}
+const AiIcon = {
+  spark: (s = 16) => (
+    <svg width={s} height={s} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9L12 2zm7 11l.9 2.6 2.6.9-2.6.9L19 20l-.9-2.6-2.6-.9 2.6-.9L19 13zM5 14l.7 2 2 .7-2 .7L5 19.4l-.7-2-2-.7 2-.7L5 14z" /></svg>
+  ),
+  send: (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
+  ),
+  stop: (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+  ),
+  plus: (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+  ),
+  check: (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7" /></svg>
+  ),
+};
 
-function AiAssistantPanel({ isDarkMode, t, language, getContext, tools, onRunTool, usage, recordUsage }: {
+function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
   isDarkMode: boolean;
   t: (en: string, bn: string) => string;
   language: string;
-  getContext: () => string;
-  tools: typeof AI_TOOL_DECLARATIONS;
-  onRunTool: (name: string, args: any) => Promise<{ ok: boolean; summary: string }>;
-  usage: AiUsage;
-  recordUsage: (totalTokens: number) => void;
+  toolsRef: React.MutableRefObject<AiToolbox | null>;
 }) {
-  const [messages, setMessages] = useState<AiMsg[]>(() => __aiChatCache);
+  const [ui, setUi] = useState<AiUi[]>(() =>
+    __aiChat.ui.map(u =>
+      u.kind === 'action' && u.status === 'pending' ? { ...u, status: 'cancelled' as const }
+        : u.kind === 'action' && u.status === 'applying' ? { ...u, status: 'failed' as const, note: 'Interrupted - check the audit log.' }
+          : u.kind === 'tool' && u.state === 'running' ? { ...u, state: 'done' as const }
+            : u
+    )
+  );
   const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [useData, setUseData] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [dataAccess, setDataAccess] = useState<boolean>(__aiChat.dataAccess);
   const [error, setError] = useState("");
-  const [pendingAction, setPendingAction] = useState<AiPendingAction | null>(null);
-  const [applyingAction, setApplyingAction] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const taRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const historyRef = useRef<any[]>(__aiHistoryCache);
+  const decisionRef = useRef<((ok: boolean) => void) | null>(null);
+  const stoppedRef = useRef(false);
+  const [isLocal, setIsLocal] = useState(false);
+  useEffect(() => { setIsLocal(['localhost', '127.0.0.1', '0.0.0.0'].includes(window.location.hostname)); }, []);
 
-  useEffect(() => { __aiChatCache = messages; }, [messages]);
-  useEffect(() => { __aiHistoryCache = historyRef.current; }, [messages]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [messages, loading, error, pendingAction]);
-  useEffect(() => () => abortRef.current?.abort(), []);
+  useEffect(() => { __aiChat.ui = ui; }, [ui]);
+  useEffect(() => { __aiChat.dataAccess = dataAccess; }, [dataAccess]);
+  useEffect(() => { const el = taRef.current; if (el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 120) + 'px'; } }, [input]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [ui, busy, error]);
+  useEffect(() => () => { stoppedRef.current = true; abortRef.current?.abort(); decisionRef.current?.(false); }, []);
 
-  const appendDisplay = (m: AiMsg) => setMessages(prev => [...prev, m]);
+  const nid = () => ++__aiChat.seq;
+  const addUi = (item: AiUi) => setUi(u => [...u, item]);
+  const patchUi = (id: number, patch: Partial<AiUi>) => setUi(u => u.map(x => (x.id === id ? ({ ...x, ...patch } as AiUi) : x)));
 
-  // One round-trip to /api/gemini. Either lands on a final text reply, or
-  // (for a read-only tool) auto-resolves and recurses, or (for a mutating
-  // tool) stops and surfaces a confirm card.
-  const runTurn = async (contextForThisCall: string): Promise<void> => {
-    const ctrl = new AbortController();
-    abortRef.current = ctrl;
-    const timer = setTimeout(() => ctrl.abort(), 30000);
-    try {
-      const res = await fetch('/api/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          history: historyRef.current.slice(-24),
-          context: contextForThisCall,
-          lang: language,
-          tools,
-        }),
-        signal: ctrl.signal,
-      });
-      const data = await res.json().catch(() => ({} as any));
-      if (!res.ok) throw new Error(data?.error || "");
-      if (data?.usage?.totalTokenCount) recordUsage(data.usage.totalTokenCount);
+  const execTool = async (name: string, args: any): Promise<{ result: any; touched: boolean }> => {
+    const tb = toolsRef.current;
+    if (!tb) return { result: { ok: false, error: 'Tools are not ready.' }, touched: false };
 
-      if (data?.functionCall?.name) {
-        const { name, args } = data.functionCall;
-        historyRef.current.push({ role: 'model', parts: [{ functionCall: { name, args } }] });
-
-        if (AI_READ_ONLY_TOOLS.has(name)) {
-          const result = await onRunTool(name, args);
-          historyRef.current.push({ role: 'user', parts: [{ functionResponse: { name, response: { result: result.summary } } }] });
-          await runTurn("");
-          return;
-        }
-
-        setPendingAction({ name, args, label: describeAiTool(name, args, t) });
-        return;
+    if (tb.isWrite(name)) {
+      if (!tb.canWrite) return { result: { ok: false, error: 'Only an admin can change data.' }, touched: false };
+      const pv = tb.preview(name, args);
+      if (!pv.ok) return { result: { ok: false, error: pv.error || 'Invalid change.' }, touched: false };
+      const id = nid();
+      addUi({ id, kind: 'action', title: pv.title || name, rows: pv.rows || [], status: 'pending' });
+      const approved = await new Promise<boolean>(res => { decisionRef.current = res; });
+      decisionRef.current = null;
+      if (!approved) { patchUi(id, { status: 'cancelled' }); return { result: { ok: false, cancelled_by_user: true }, touched: true }; }
+      patchUi(id, { status: 'applying' });
+      try {
+        const r = await tb.apply(name, args);
+        patchUi(id, { status: r?.ok ? 'applied' : 'failed', note: r?.ok ? undefined : String(r?.error || '') });
+        return { result: r, touched: true };
+      } catch {
+        patchUi(id, { status: 'failed', note: t("Could not save. Check your connection.", "সংরক্ষণ হয়নি। ইন্টারনেট দেখুন।") });
+        return { result: { ok: false, error: 'Apply failed.' }, touched: true };
       }
+    }
 
-      const replyText = String(data?.reply || "").trim();
-      if (!replyText) throw new Error("");
-      historyRef.current.push({ role: 'model', parts: [{ text: replyText }] });
-      const sources: AiSource[] | undefined = Array.isArray(data?.sources) && data.sources.length ? data.sources : undefined;
-      appendDisplay({ role: 'model', text: replyText, sources });
-    } catch (e: any) {
-      setError(
-        e?.name === 'AbortError'
-          ? t("The AI took too long. Please try again.", "AI উত্তর দিতে দেরি করছে। আবার চেষ্টা করুন।")
-          : (e?.message || t("Could not reach the AI. Check your internet and try again.", "AI-তে পৌঁছানো যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"))
-      );
-    } finally {
-      clearTimeout(timer);
+    const id = nid();
+    addUi({ id, kind: 'tool', label: tb.label(name, args), state: 'running' });
+    try {
+      const r = await tb.read(name, args);
+      patchUi(id, { state: r?.ok === false ? 'error' : 'done' });
+      return { result: aiCapResult(r), touched: true };
+    } catch {
+      patchUi(id, { state: 'error' });
+      return { result: { ok: false, error: 'Tool failed.' }, touched: true };
     }
   };
 
-  const send = async (raw: string, forceData = false) => {
+  const send = async (raw: string, forceTools = false) => {
     const text = raw.trim().slice(0, 1500);
-    if (!text || loading) return;
-    appendDisplay({ role: 'user', text });
-    historyRef.current.push({ role: 'user', parts: [{ text }] });
-    setInput("");
+    if (!text || busy) return;
+    setBusy(true);
     setError("");
-    setLoading(true);
-    await runTurn((useData || forceData) ? getContext() : "");
-    setLoading(false);
+    setInput("");
+    if (taRef.current) taRef.current.style.height = 'auto';
+
+    const hist = __aiChat.history;
+    const base = hist.length;
+    const userId = nid();
+    addUi({ id: userId, kind: 'user', text });
+    hist.push({ role: 'user', parts: [{ text }] });
+
+    const withTools = dataAccess || forceTools;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    stoppedRef.current = false;
+    let completed = false;
+    let touched = false;
+    let timedOut = false;
+
+    try {
+      for (let step = 0; step < AI_MAX_STEPS; step++) {
+        const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 60000);
+        let data: any;
+        try {
+          const res = await fetch('/api/gemini', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: aiTrimHistory(hist, withTools),
+              lang: language,
+              tools: withTools,
+              admin: !!toolsRef.current?.canWrite,
+            }),
+            signal: ctrl.signal,
+          });
+          data = await res.json().catch(() => ({}));
+          if (!res.ok || !Array.isArray(data.parts)) throw new Error(data.error || "");
+        } finally {
+          clearTimeout(timer);
+        }
+
+        hist.push({ role: 'model', parts: data.parts });
+        const calls = (data.parts as AiPart[]).filter(p => p.functionCall);
+        const reply = String(data.text || '').trim();
+
+        if (!calls.length) {
+          addUi({ id: nid(), kind: 'ai', text: reply || t("Done.", "হয়ে গেছে।") });
+          completed = true;
+          return;
+        }
+        if (reply) addUi({ id: nid(), kind: 'ai', text: reply });
+
+        const responses: AiPart[] = [];
+        for (const p of calls) {
+          const { name, args, id } = p.functionCall;
+          const out = await execTool(String(name), args || {});
+          if (out.touched) touched = true;
+          responses.push({ functionResponse: { name, ...(id ? { id } : {}), response: out.result && typeof out.result === 'object' && !Array.isArray(out.result) ? out.result : { result: out.result } } });
+        }
+        hist.push({ role: 'user', parts: responses });
+      }
+      addUi({ id: nid(), kind: 'ai', text: t("I stopped because this needed too many steps. Please ask a smaller question.", "অনেক ধাপ লাগছিল তাই থেমে গেছি। ছোট করে প্রশ্ন করুন।") });
+    } catch (e: any) {
+      if (stoppedRef.current && !timedOut) {
+        // user pressed Stop (or left the tab): no error message needed
+      } else {
+        setError(
+          e?.name === 'AbortError'
+            ? t("The AI took too long. Please try again.", "AI উত্তর দিতে দেরি করছে। আবার চেষ্টা করুন।")
+            : (e?.message || t("Could not reach the AI. Check your internet and try again.", "AI-তে পৌঁছানো যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"))
+        );
+      }
+      if (!touched) {
+        // Nothing happened yet: take the question back out so it can be re-sent.
+        setUi(u => u.filter(x => x.id !== userId));
+        setInput(text);
+      }
+    } finally {
+      if (!completed) hist.length = base; // never leave a half-finished tool exchange in the history
+      abortRef.current = null;
+      setBusy(false);
+    }
   };
 
-  const confirmPendingAction = async () => {
-    if (!pendingAction) return;
-    setApplyingAction(true);
-    const { name, args } = pendingAction;
-    const result = await onRunTool(name, args);
-    appendDisplay({ role: 'action', text: result.summary, ok: result.ok });
-    historyRef.current.push({ role: 'user', parts: [{ functionResponse: { name, response: { result: result.summary } } }] });
-    setPendingAction(null);
-    setApplyingAction(false);
-    setLoading(true);
-    await runTurn("");
-    setLoading(false);
+  const stop = () => {
+    stoppedRef.current = true;
+    decisionRef.current?.(false);
+    abortRef.current?.abort();
   };
 
-  const cancelPendingAction = () => {
-    if (!pendingAction) return;
-    const { name } = pendingAction;
-    historyRef.current.push({ role: 'user', parts: [{ functionResponse: { name, response: { result: 'The user declined to apply this change.' } } }] });
-    appendDisplay({ role: 'action', text: t("Declined — no changes were made.", "বাতিল — কোনো পরিবর্তন হয়নি।"), ok: false });
-    setPendingAction(null);
-    setLoading(true);
-    runTurn("").finally(() => setLoading(false));
+  const newChat = () => {
+    stop();
+    __aiChat.history.length = 0;
+    setUi([]);
+    setError("");
   };
 
-  const chips: { label: string; prompt: string; shopData: boolean }[] = [
+  const decide = (ok: boolean) => decisionRef.current?.(ok);
+
+  const suggestions: { icon: string; label: string; prompt: string }[] = [
     {
-      label: t("📦 Low stock & expiry", "📦 কম স্টক ও মেয়াদ"),
-      prompt: t(
-        "Using my shop data, which medicines are out of stock, low, expired or expiring soon? Give a short reorder priority list.",
-        "আমার দোকানের ডেটা দেখে বলো কোন ওষুধ শেষ, কম আছে, মেয়াদোত্তীর্ণ বা শিগগির মেয়াদ শেষ হবে। অর্ডার দেওয়ার একটা ছোট অগ্রাধিকার তালিকা দাও।"
-      ),
-      shopData: true,
+      icon: '🩺', label: t("Find and fix problems", "সমস্যা খুঁজে ঠিক করো"),
+      prompt: t("Run a full health check on my shop data. Tell me the problems you find and prepare fixes for the ones that are safe to fix.", "আমার দোকানের পুরো ডেটা চেক করো। কী কী সমস্যা আছে বলো, আর যেগুলো নিরাপদে ঠিক করা যায় সেগুলোর ফিক্স তৈরি করো।")
     },
     {
-      label: t("🛠️ Find & fix a problem", "🛠️ সমস্যা খুঁজে ঠিক করো"),
-      prompt: t(
-        "Run diagnostics on my shop data, tell me the single most important problem you find, and fix it if you can.",
-        "আমার দোকানের ডেটা পরীক্ষা করে সবচেয়ে বড় সমস্যাটা বলো, এবং পারলে সেটা ঠিক করে দাও।"
-      ),
-      shopData: true,
+      icon: '📦', label: t("Low stock and expiry", "কম স্টক ও মেয়াদ"),
+      prompt: t("Which medicines are out of stock, low, or expiring soon? Give me a short reorder priority list.", "কোন ওষুধ শেষ, কম আছে বা শিগগির মেয়াদ শেষ হবে? অর্ডারের একটা ছোট অগ্রাধিকার তালিকা দাও।")
     },
     {
-      label: t("📊 Sales summary", "📊 বিক্রয়ের সারাংশ"),
-      prompt: t(
-        "Summarize today's sales and the last 7 days, the best-selling medicines, and the outstanding due.",
-        "আজকের ও গত ৭ দিনের বিক্রয়, সবচেয়ে বেশি বিক্রি হওয়া ওষুধ এবং মোট বাকির সারাংশ দাও।"
-      ),
-      shopData: true,
+      icon: '📊', label: t("Sales this week", "এই সপ্তাহের বিক্রয়"),
+      prompt: t("Summarize the last 7 days of sales, with the best-selling medicines.", "গত ৭ দিনের বিক্রয় আর সবচেয়ে বেশি বিক্রি হওয়া ওষুধের সারাংশ দাও।")
     },
     {
-      label: t("🌐 Check current market price", "🌐 বর্তমান বাজার দাম দেখো"),
-      prompt: t(
-        "Look up the current retail price of Napa (Paracetamol) 500mg in Bangladesh, and tell me how it compares to what I'm selling it for.",
-        "Napa (প্যারাসিটামল) ৫০০mg-এর বর্তমান খুচরা দাম বাংলাদেশে কত দেখো, এবং আমি যে দামে বিক্রি করছি তার সাথে তুলনা করো।"
-      ),
-      shopData: true,
+      icon: '👥', label: t("Who owes the most?", "কার কাছে সবচেয়ে বেশি বাকি?"),
+      prompt: t("Who has the highest outstanding due? Show the top 10.", "সবচেয়ে বেশি বাকি কার কাছে? শীর্ষ ১০ জন দেখাও।")
     },
   ];
 
-  const subText = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+  const muted = isDarkMode ? 'text-slate-400' : 'text-slate-500';
+  const line = isDarkMode ? 'border-slate-800' : 'border-slate-200/80';
+  const canSend = !busy && input.trim().length > 0;
 
   return (
     <div className="max-w-3xl mx-auto">
-      <div className={`flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[460px] rounded-[28px] border overflow-hidden backdrop-blur-xl shadow-xl ${isDarkMode ? 'bg-slate-900/70 border-slate-700/60' : 'bg-white/80 border-white'}`}>
-
+      <div
+        className={`flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[440px] overflow-hidden border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200/80'}`}
+        style={{ borderRadius: 24, boxShadow: isDarkMode ? 'none' : '0 1px 2px rgba(15,23,42,.04), 0 12px 32px rgba(15,23,42,.06)' }}
+      >
         {/* Header */}
-        <div className={`flex items-center justify-between gap-3 px-5 py-4 border-b ${isDarkMode ? 'border-slate-700/60' : 'border-slate-100'}`}>
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative w-10 h-10 rounded-2xl bg-gradient-to-br from-indigo-500 via-violet-500 to-emerald-400 flex items-center justify-center text-lg shadow-lg shadow-indigo-500/20 shrink-0">
-              🤖
-              <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-white dark:border-slate-900" />
+        <div className="flex items-center justify-between gap-3 px-5 py-3.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0" style={{ background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }}>
+              {AiIcon.spark(15)}
             </div>
             <div className="min-w-0">
-              <div className="font-black text-sm tracking-tight truncate">{t("AI Assistant", "এআই সহকারী")}</div>
-              <div className={`text-[11px] truncate ${subText}`}>{t("Reads & fixes your shop data, and can look things up online", "আপনার শপের ডেটা দেখতে-ঠিক করতে পারে, ইন্টারনেট থেকেও তথ্য আনতে পারে")}</div>
+              <div className="text-sm font-bold leading-tight truncate">{t("Assistant", "সহকারী")}</div>
+              <div className={`text-[11px] leading-tight truncate ${muted}`}>Gemini{isLocal && <span className="ml-1.5 px-1.5 py-0.5 rounded-full font-semibold" style={{ background: 'rgba(245,158,11,0.15)', color: '#b45309' }}>{t("Test data", "টেস্ট ডেটা")}</span>}</div>
             </div>
           </div>
-          {messages.length > 0 && (
+          <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => { abortRef.current?.abort(); setMessages([]); historyRef.current = []; setError(""); setLoading(false); setPendingAction(null); }}
-              className={`text-[11px] font-bold px-3 py-1.5 rounded-full border transition shrink-0 ${isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
+              onClick={() => setDataAccess(v => !v)}
+              disabled={busy}
+              title={t("Let the assistant read your shop data", "সহকারীকে দোকানের ডেটা পড়তে দিন")}
+              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition disabled:opacity-60 ${dataAccess
+                  ? (isDarkMode ? 'border-indigo-500/50 text-indigo-300 bg-indigo-500/10' : 'border-indigo-200 text-indigo-700 bg-indigo-50')
+                  : (isDarkMode ? 'border-slate-700 text-slate-400' : 'border-slate-200 text-slate-500')
+                }`}
             >
-              {t("New chat", "নতুন চ্যাট")}
+              <span className={`inline-block w-1.5 h-1.5 rounded-full ${dataAccess ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+              {t("Shop data", "দোকানের ডেটা")}
             </button>
-          )}
+            {ui.length > 0 && (
+              <button
+                onClick={newChat}
+                title={t("New chat", "নতুন চ্যাট")}
+                className={`w-8 h-8 rounded-full flex items-center justify-center border transition ${isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+              >
+                {AiIcon.plus}
+              </button>
+            )}
+          </div>
         </div>
+        <div className={`border-t ${line}`} />
 
-        <AiUsageMeter usage={usage} isDarkMode={isDarkMode} t={t} />
-
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-          {messages.length === 0 && (
-            <div className="py-6 px-2 text-center">
-              <div className="w-16 h-16 mx-auto mb-3 rounded-3xl bg-gradient-to-br from-indigo-500/10 via-violet-500/10 to-emerald-400/10 flex items-center justify-center text-3xl">🤖</div>
-              <div className="font-black text-sm mb-1">{t("Ask me about medicines or your shop", "ওষুধ বা আপনার দোকান সম্পর্কে জিজ্ঞাসা করুন")}</div>
-              <div className={`text-xs mb-4 ${subText}`}>
-                {t("Shop questions need the shop-data box below (the suggestions tick it for you). I can also search the internet for things like current prices, and I'll ask before changing anything.", "দোকানের প্রশ্নের জন্য নিচের শপ-ডেটা বক্স দরকার (সাজেশনগুলো নিজে থেকেই টিক দেয়)। বর্তমান দাম ইত্যাদির জন্য আমি ইন্টারনেট থেকেও খুঁজতে পারি, আর কিছু বদলানোর আগে জিজ্ঞাসা করে নেব।")}
+        {/* Conversation */}
+        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+          {ui.length === 0 && (
+            <div className="min-h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-2">
+              <div className="w-12 h-12 rounded-full flex items-center justify-center text-white mb-4" style={{ background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }}>
+                {AiIcon.spark(22)}
               </div>
-              <div className="flex flex-wrap justify-center gap-2">
-                {chips.map(c => (
+              <div className="text-lg font-bold mb-1">{t("How can I help?", "কীভাবে সাহায্য করতে পারি?")}</div>
+              <div className={`text-sm mb-6 ${muted}`}>
+                {t("Ask about medicines, stock, sales or dues, or let me check your data for problems.", "ওষুধ, স্টক, বিক্রয় বা বাকি নিয়ে জিজ্ঞাসা করুন, অথবা ডেটায় সমস্যা আছে কিনা আমাকে দেখতে দিন।")}
+              </div>
+              <div className="w-full space-y-2">
+                {suggestions.map(s => (
                   <button
-                    key={c.label}
-                    onClick={() => { if (c.shopData) setUseData(true); send(c.prompt, c.shopData); }}
-                    className={`text-xs font-bold px-3 py-2 rounded-full border transition ${isDarkMode ? 'border-slate-700 text-slate-200 hover:bg-slate-800' : 'border-slate-200 text-slate-700 hover:bg-indigo-50'}`}
+                    key={s.label}
+                    onClick={() => { if (!dataAccess) setDataAccess(true); send(s.prompt, true); }}
+                    className={`w-full flex items-center gap-3 text-left text-sm font-medium px-4 py-3 border transition ${isDarkMode ? 'border-slate-800 hover:bg-slate-800/70' : 'border-slate-200 hover:bg-slate-50'}`}
+                    style={{ borderRadius: 16 }}
                   >
-                    {c.label}
+                    <span className="text-base">{s.icon}</span>
+                    <span className="flex-1">{s.label}</span>
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          {messages.map((m, i) => {
-            if (m.role === 'action') {
+          {ui.map(item => {
+            if (item.kind === 'user') {
               return (
-                <div key={i} className="flex justify-center">
-                  <div className={`max-w-[92%] px-3 py-2 rounded-xl text-[12px] font-bold flex items-start gap-2 border ${m.ok
-                      ? (isDarkMode ? 'bg-emerald-900/30 border-emerald-500/30 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700')
-                      : (isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-500')
-                    }`}>
-                    <span>{m.ok ? '✅' : '↩️'}</span>
-                    <span className="whitespace-pre-wrap break-words">{m.text}</span>
+                <div key={item.id} className="flex justify-end">
+                  <div className="max-w-[85%] px-4 py-2.5 text-sm text-white whitespace-pre-wrap break-words" style={{ background: '#4f46e5', borderRadius: '18px 18px 4px 18px' }}>
+                    {item.text}
                   </div>
                 </div>
               );
             }
-            return (
-              <div key={i} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-                <div className={`max-w-[88%] px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed break-words ${m.role === 'user'
-                    ? 'bg-gradient-to-br from-indigo-500 to-violet-500 text-white whitespace-pre-wrap rounded-br-md'
-                    : (isDarkMode ? 'bg-slate-800 text-slate-100' : 'bg-slate-100 text-slate-800') + ' rounded-bl-md'
-                  }`}>
-                  {m.role === 'user' ? m.text : <AiRichText text={m.text} />}
+            if (item.kind === 'ai') {
+              return (
+                <div key={item.id} className={`max-w-[94%] text-sm leading-relaxed break-words ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
+                  <AiRichText text={item.text} />
                 </div>
-                {m.role === 'model' && m.sources && m.sources.length > 0 && (
-                  <div className={`max-w-[88%] mt-1 flex flex-wrap gap-1.5 px-1`}>
-                    <span className={`text-[10px] font-bold ${subText}`}>{t("🌐 From the web:", "🌐 ওয়েব থেকে:")}</span>
-                    {m.sources.slice(0, 3).map((s, si) => (
-                      <a
-                        key={si}
-                        href={s.uri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border truncate max-w-[160px] ${isDarkMode ? 'border-slate-700 text-indigo-300 hover:bg-slate-800' : 'border-slate-200 text-indigo-600 hover:bg-indigo-50'}`}
-                        title={s.title}
-                      >
-                        {s.title || s.uri}
-                      </a>
-                    ))}
+              );
+            }
+            if (item.kind === 'tool') {
+              return (
+                <div key={item.id} className={`flex items-center gap-2 text-xs ${muted}`}>
+                  {item.state === 'running'
+                    ? <span className="inline-block w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                    : item.state === 'done'
+                      ? <span className="text-emerald-500">{AiIcon.check}</span>
+                      : <span className="text-red-400">!</span>}
+                  <span>{item.label}</span>
+                </div>
+              );
+            }
+            // action card
+            const done = item.status !== 'pending';
+            return (
+              <div key={item.id} className={`border p-4 ${isDarkMode ? 'border-slate-700 bg-slate-800/50' : 'border-slate-200 bg-slate-50/80'}`} style={{ borderRadius: 16 }}>
+                <div className="text-sm font-bold mb-2">{item.title}</div>
+                <div className={`space-y-2 max-h-56 overflow-y-auto pr-1 ${done ? 'opacity-70' : ''}`}>
+                  {item.rows.map((r, i) => (
+                    <div key={i} className="text-xs">
+                      <div className="font-semibold">{r.label}</div>
+                      {r.lines.map((l, j) => <div key={j} className={muted}>{l}</div>)}
+                    </div>
+                  ))}
+                </div>
+                {item.status === 'pending' && (
+                  <div className="flex gap-2 mt-3">
+                    <button onClick={() => decide(true)} className="px-4 py-2 text-sm font-bold text-white transition hover:opacity-90" style={{ background: '#4f46e5', borderRadius: 12 }}>
+                      {t("Apply", "প্রয়োগ করুন")}
+                    </button>
+                    <button onClick={() => decide(false)} className={`px-4 py-2 text-sm font-semibold border transition ${isDarkMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-slate-300 text-slate-600 hover:bg-white'}`} style={{ borderRadius: 12 }}>
+                      {t("Cancel", "বাতিল")}
+                    </button>
                   </div>
                 )}
+                {item.status === 'applying' && <div className={`mt-3 text-xs ${muted}`}>{t("Applying...", "প্রয়োগ হচ্ছে...")}</div>}
+                {item.status === 'applied' && <div className="mt-3 text-xs font-semibold text-emerald-600">✓ {t("Applied", "প্রয়োগ হয়েছে")}</div>}
+                {item.status === 'cancelled' && <div className={`mt-3 text-xs font-semibold ${muted}`}>{t("Cancelled", "বাতিল করা হয়েছে")}</div>}
+                {item.status === 'failed' && <div className="mt-3 text-xs font-semibold text-red-500">⚠ {item.note || t("Failed", "ব্যর্থ হয়েছে")}</div>}
               </div>
             );
           })}
 
-          {pendingAction && (
-            <div className="flex justify-start">
-              <div className={`max-w-[92%] px-4 py-3 rounded-2xl border text-sm ${isDarkMode ? 'bg-slate-800/80 border-indigo-500/40' : 'bg-indigo-50/80 border-indigo-200'}`}>
-                <div className="flex items-center gap-2 font-black text-xs uppercase tracking-wide text-indigo-500 mb-1.5">
-                  <span>🔧</span><span>{t("Proposed change", "প্রস্তাবিত পরিবর্তন")}</span>
-                </div>
-                <div className={`text-sm font-semibold mb-3 ${isDarkMode ? 'text-slate-100' : 'text-slate-700'}`}>{pendingAction.label}</div>
-                <div className="flex gap-2">
-                  <button
-                    onClick={confirmPendingAction}
-                    disabled={applyingAction}
-                    className="px-4 py-1.5 rounded-full bg-indigo-500 hover:bg-indigo-600 text-white font-black text-xs transition disabled:opacity-50"
-                  >
-                    {applyingAction ? t("Applying...", "প্রয়োগ হচ্ছে...") : t("Apply", "প্রয়োগ করো")}
-                  </button>
-                  <button
-                    onClick={cancelPendingAction}
-                    disabled={applyingAction}
-                    className={`px-4 py-1.5 rounded-full border font-bold text-xs transition disabled:opacity-50 ${isDarkMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-slate-300 text-slate-600 hover:bg-white'}`}
-                  >
-                    {t("Dismiss", "বাতিল")}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {loading && !pendingAction && (
-            <div className="flex justify-start">
-              <div className={`px-4 py-2.5 rounded-2xl rounded-bl-md text-sm flex items-center gap-1 ${isDarkMode ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-400'}`}>
-                <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:-0.3s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce [animation-delay:-0.15s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-current animate-bounce" />
-              </div>
+          {busy && !ui.some(u => (u.kind === 'tool' && u.state === 'running') || (u.kind === 'action' && (u.status === 'pending' || u.status === 'applying'))) && (
+            <div className="flex items-center gap-1.5 py-1" aria-label="thinking">
+              {[0, 1, 2].map(i => (
+                <span key={i} className={`w-1.5 h-1.5 rounded-full animate-pulse ${isDarkMode ? 'bg-slate-500' : 'bg-slate-400'}`} style={{ animationDelay: `${i * 160}ms` }} />
+              ))}
             </div>
           )}
 
           {error && (
-            <div className={`px-3 py-2 rounded-xl text-sm font-bold border ${isDarkMode ? 'bg-red-900/40 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700'}`}>
-              ⚠️ {error}
+            <div className={`px-4 py-2.5 text-sm border ${isDarkMode ? 'bg-red-950/40 border-red-900/60 text-red-300' : 'bg-red-50 border-red-100 text-red-700'}`} style={{ borderRadius: 14 }}>
+              {error}
             </div>
           )}
           <div ref={endRef} />
         </div>
 
-        {/* Input */}
-        <div className={`border-t p-3.5 ${isDarkMode ? 'border-slate-700/60' : 'border-slate-100'}`}>
-          <label className={`flex items-start gap-2 text-[11px] mb-2 cursor-pointer select-none ${subText}`}>
-            <input type="checkbox" checked={useData} onChange={e => setUseData(e.target.checked)} className="mt-0.5" />
-            <span>{t(
-              "Let the AI read live shop data this message (stock, sales, due — never customer names or phones)",
-              "এই মেসেজে AI-কে লাইভ শপ ডেটা দেখতে দিন (স্টক, বিক্রয়, বাকি — কাস্টমারের নাম/ফোন নয়)"
-            )}</span>
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
+        {/* Composer */}
+        <div className="px-4 pb-3 pt-1">
+          <div
+            className={`flex items-end gap-2 border px-4 py-2 transition focus-within:border-indigo-400 ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+            style={{ borderRadius: 24 }}
+          >
+            <textarea
+              ref={taRef}
+              rows={1}
               value={input}
               maxLength={1500}
               onChange={e => setInput(e.target.value)}
+              onInput={e => { const el = e.currentTarget; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 120) + 'px'; }}
               onKeyDown={e => {
                 if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as any).isComposing) {
                   e.preventDefault();
                   send(input);
                 }
               }}
-              placeholder={t("Type your question or describe a problem...", "আপনার প্রশ্ন বা সমস্যা লিখুন...")}
-              className={`flex-1 min-w-0 px-4 py-2.5 rounded-full border text-sm outline-none focus:ring-2 focus:ring-indigo-500/30 transition ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-200'}`}
+              placeholder={t("Message the assistant...", "সহকারীকে লিখুন...")}
+              className="flex-1 min-w-0 bg-transparent outline-none resize-none text-sm py-1.5 max-h-[120px]"
+              style={{ border: 'none', boxShadow: 'none' }}
             />
-            <button
-              onClick={() => send(input)}
-              disabled={loading || !input.trim() || !!pendingAction}
-              className="w-10 h-10 shrink-0 rounded-full bg-gradient-to-br from-indigo-500 to-violet-500 hover:brightness-110 text-white font-black text-sm transition disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center shadow-lg shadow-indigo-500/30"
-              aria-label={t("Send", "পাঠান")}
-            >
-              ➤
-            </button>
+            {busy ? (
+              <button onClick={stop} title={t("Stop", "থামান")} className={`w-9 h-9 shrink-0 rounded-full flex items-center justify-center transition ${isDarkMode ? 'bg-slate-700 text-white' : 'bg-slate-800 text-white'}`}>
+                {AiIcon.stop}
+              </button>
+            ) : (
+              <button onClick={() => send(input)} disabled={!canSend} title={t("Send", "পাঠান")} className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white transition disabled:opacity-35 disabled:cursor-not-allowed" style={{ background: '#4f46e5' }}>
+                {AiIcon.send}
+              </button>
+            )}
           </div>
-          <div className={`text-[10px] mt-2 ${subText}`}>
-            {t("AI can make mistakes, web info may be out of date, and every change needs your tap to apply. For medicine decisions, check with a doctor or pharmacist.", "AI ভুল করতে পারে, ওয়েবের তথ্য পুরনো হতে পারে, এবং প্রতিটি পরিবর্তনের জন্য আপনার অনুমোদন লাগবে। ওষুধ সংক্রান্ত সিদ্ধান্তে ডাক্তার/ফার্মাসিস্টের পরামর্শ নিন।")}
+          <div className={`text-[11px] text-center mt-2 ${muted}`}>
+            {dataAccess
+              ? t("Reads your shop data (no phone numbers or passwords). Changes only happen after you tap Apply. AI can make mistakes.", "দোকানের ডেটা পড়ে (ফোন নম্বর বা পাসওয়ার্ড নয়)। পরিবর্তন শুধু আপনি \"প্রয়োগ করুন\" চাপলেই হয়। AI ভুল করতে পারে।")
+              : t("Chat only - shop data is off. AI can make mistakes.", "শুধু চ্যাট - দোকানের ডেটা বন্ধ। AI ভুল করতে পারে।")}
           </div>
         </div>
       </div>
@@ -2737,6 +2755,9 @@ export default function Home() {
   // ============================================================
   const [medicines, setMedicines] = useState<any[]>([]);
   const medicinesRef = useRef<any[]>([]);
+  const aiToolsRef = useRef<AiToolbox | null>(null);
+  const reconReportRef = useRef<any>(null);
+  const autoFixReasonRef = useRef<string>("");
   // Tracks the last-applied RAW string for each cloud key. Every local
   // write (checkout, edit, etc.) round-trips back through the SSE listener
   // moments later as an echo of the exact same value — without this check,
@@ -3142,46 +3163,6 @@ export default function Home() {
     const day = parts.find(p => p.type === 'day')!.value;
     return `${y}-${m}-${day}`;
   };
-
-  // ============================================================
-  // AI ASSISTANT — daily token-usage meter (client-side, per device)
-  // ------------------------------------------------------------
-  // Gemini returns usageMetadata.totalTokenCount per call; /api/gemini
-  // forwards it back as `usage`. We keep a running total for "today"
-  // in localStorage (device-local, like theme/sound) purely so the
-  // meter in the panel has something real to show. It auto-resets the
-  // first time a new calendar day is seen.
-  //
-  // IMPORTANT: this hook must stay up here, BEFORE any conditional
-  // `return` later in this component (e.g. the Access-Locked screen).
-  // Hooks must run in the same order on every render — placing a hook
-  // after an early return breaks that order and crashes the whole app
-  // with React error #269 ("Rendered fewer hooks than expected").
-  // ============================================================
-  const todayKeyForUsage = () => toLocalISODate(new Date());
-  const [aiUsage, setAiUsage] = useState<{ used: number; limit: number; day: string }>(() => {
-    if (typeof window === 'undefined') return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: '' };
-    try {
-      const raw = localStorage.getItem('madina_v7_ai_token_usage');
-      const parsed = raw ? JSON.parse(raw) : null;
-      const today = toLocalISODate(new Date());
-      if (parsed && parsed.day === today) return { used: parsed.used || 0, limit: AI_DAILY_TOKEN_LIMIT, day: today };
-      return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: today };
-    } catch {
-      return { used: 0, limit: AI_DAILY_TOKEN_LIMIT, day: toLocalISODate(new Date()) };
-    }
-  });
-
-  const recordAiUsage = useCallback((totalTokens: number) => {
-    setAiUsage(prev => {
-      const today = todayKeyForUsage();
-      const next = prev.day === today
-        ? { used: prev.used + (totalTokens || 0), limit: AI_DAILY_TOKEN_LIMIT, day: today }
-        : { used: (totalTokens || 0), limit: AI_DAILY_TOKEN_LIMIT, day: today };
-      try { localStorage.setItem('madina_v7_ai_token_usage', JSON.stringify(next)); } catch { /* ignore quota errors */ }
-      return next;
-    });
-  }, []);
 
   // ============================================================
   // SYNC STATUS STATE
@@ -4916,6 +4897,7 @@ export default function Home() {
         dueListArr, medsArr, stockMovArr, paymentLedgerArr,
       };
 
+      reconReportRef.current = report;
       setReconReport(report);
 
       // Log the reconciliation run to audit trail
@@ -5003,7 +4985,8 @@ export default function Home() {
   const autoBusyRef = useRef(false);
 
   const autoFixAndCheck = async () => {
-    if (autoBusyRef.current || cartRef.current.length > 0) return;
+    if (autoBusyRef.current) { autoFixReasonRef.current = 'ANOTHER_REPAIR_RUNNING'; return; }
+    if (cartRef.current.length > 0) { autoFixReasonRef.current = 'CART_NOT_EMPTY'; return; }
     autoBusyRef.current = true;
     try {
       const keys = ['madina_v7_invoices', 'madina_v7_payment_ledger', 'madina_v7_cash_ledger', 'madina_v7_stock_movements'];
@@ -5071,7 +5054,9 @@ export default function Home() {
       setAutoFixed(done);
       await runReconciliation();
       localStorage.setItem('madina_v7_last_autofix', new Date().toDateString());
-    } catch {
+      return done;
+    } catch (e: any) {
+      autoFixReasonRef.current = String(e?.message || 'ERROR');
       addToast(t('Auto check could not finish. Check internet.', 'অটো চেক শেষ হয়নি। ইন্টারনেট দেখুন।'), 'error');
     } finally {
       autoBusyRef.current = false;
@@ -8212,165 +8197,412 @@ export default function Home() {
   }
 
   // ============================================================
-  // AI ASSISTANT — builds a compact, anonymous shop summary that is
-  // sent to Gemini ONLY when the user asks for shop-aware answers.
-  // No customer names/phones. Sales/profit/due are included only if
-  // this user's role is allowed to see them in the app.
+  // AI ASSISTANT — tools the assistant can use on the shop's data.
+  // READ tools: honour the signed-in user's permissions. Never expose
+  //   passwords, logins, Telegram settings or customer phone numbers.
+  // WRITE tools (admin only): never run until the user taps Apply on a
+  //   card showing the exact change. They save through the same
+  //   race-safe cloud helpers the rest of the app uses, record stock
+  //   adjustments in the stock ledger, and add an audit-log entry.
   // ============================================================
-  const buildAiContext = (): string => {
-    const now = new Date();
-    const todayISO = toLocalISODate(now);
+  const buildAiTools = () => {
+    const isAdmin = currentUserRole === "ADMIN";
+    const can = (k: string) => checkShouldRenderTabOption(k);
+    const canSales = can("invoices") || can("daily_sale_view") || can("analytics");
+    const canProfit = can("daily_profit_view") || can("monthly_profit_view");
+    const canDue = can("due_list_view") || can("daily_due_view");
+    const canExpense = can("expense_tracker") || can("expense_view_history");
+    const canPurchase = can("purchase_history") || can("daily_purchases_view");
+    const denied = (what: string) => ({ ok: false, error: `This user is not allowed to view ${what}.` });
+    const adminOnly = () => ({ ok: false, error: "This needs an admin account." });
+
+    const sym = currencySymbol;
     const thr = parseInt(lowStockThreshold) || 10;
-    const fmt = (n: number) => Math.round(n * 100) / 100;
-    const lines: string[] = [];
-    lines.push(`Shop: ${pharmacyName}. Today: ${todayISO}. Currency: ${currencySymbol}.`);
-    lines.push(`Medicines in inventory: ${medicines.length}.`);
+    const r2 = (n: any) => Math.round((Number(n) || 0) * 100) / 100;
+    const lim = (v: any, def: number, max: number) => Math.min(Math.max(parseInt(v) || def, 1), max);
+    const dayOfInvoice = (inv: any) => (inv?.timestamp ? toLocalISODate(new Date(inv.timestamp)) : "");
+    const looseDay = (s: any): string => {
+      const d = new Date(String(s || "").split("|")[0].trim());
+      return isNaN(d.getTime()) ? "" : toLocalISODate(d);
+    };
+    const isDay = (s: any) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    const inRange = (day: string, from?: string, to?: string) => !day || ((!from || day >= from) && (!to || day <= to));
+    const daysAgoISO = (n: number) => toLocalISODate(new Date(Date.now() - n * 86400000));
+    const todayISO = toLocalISODate(new Date());
 
-    const medLine = (m: any) => `- ${m.name} | stock ${m.stock} | expires ${m.expire || 'n/a'}${m.supplier ? ` | supplier ${m.supplier}` : ''}`;
-    const soonLimit = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
-    const isExpired = (m: any) => !!m.expire && new Date(m.expire) < now;
-    const expiresSoon = (m: any) => !!m.expire && new Date(m.expire) >= now && new Date(m.expire) <= soonLimit;
+    const expiredM = (m: any) => !!m.expire && new Date(m.expire) < new Date();
+    const expSoonM = (m: any) => !!m.expire && new Date(m.expire) >= new Date() && new Date(m.expire) <= new Date(Date.now() + 90 * 86400000);
+    const lowM = (m: any) => m.stock > 0 && m.stock <= (parseInt(m.lowStockAlert) || thr);
 
-    const outOfStock = medicines.filter(m => m.stock === 0);
-    const low = medicines.filter(m => m.stock > 0 && m.stock <= (m.lowStockAlert || thr)).sort((a, b) => a.stock - b.stock);
-    const expired = medicines.filter(m => m.stock > 0 && isExpired(m));
-    const soon = medicines.filter(m => m.stock > 0 && expiresSoon(m));
+    const medView = (m: any) => ({
+      ref: aiRefFor(m.id), name: m.name, generic: m.generic, category: m.category, stock: m.stock,
+      price: m.price, ...(canProfit ? { buyPrice: m.buyPrice } : {}),
+      expire: m.expire, supplier: m.supplier, rack: m.rack, lowStockAlert: m.lowStockAlert,
+    });
 
-    lines.push(`Out of stock: ${outOfStock.length}. Low stock: ${low.length}. Expired (still in stock): ${expired.length}. Expiring within 90 days: ${soon.length}.`);
-    if (outOfStock.length) lines.push(`Out of stock list (up to 30): ${outOfStock.slice(0, 30).map(m => m.name).join(', ')}`);
-    if (low.length) { lines.push('Low stock (lowest first, up to 25):'); low.slice(0, 25).forEach(m => lines.push(medLine(m))); }
-    if (expired.length) { lines.push('Expired but still in stock (up to 15):'); expired.slice(0, 15).forEach(m => lines.push(medLine(m))); }
-    if (soon.length) { lines.push('Expiring within 90 days (up to 15):'); soon.slice(0, 15).forEach(m => lines.push(medLine(m))); }
+    const salesIn = (from: string, to: string) => {
+      const list = invoices.filter((i: any) => inRange(dayOfInvoice(i), from, to));
+      const total = list.reduce((s: number, i: any) => s + (Number(i.finalBill) || 0), 0);
+      const profit = list.reduce((s: number, i: any) => s + (Number(i.profit) || 0), 0);
+      return { list, summary: { sales: r2(total), invoices: list.length, ...(canProfit ? { profit: r2(profit) } : {}) } };
+    };
 
-    if (checkShouldRenderTabOption("daily_sale_view")) {
-      const weekAgo = toLocalISODate(new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000));
-      const inRange = (inv: any, from: string) => {
-        if (!inv?.timestamp) return false;
-        const d = toLocalISODate(new Date(inv.timestamp));
-        return d >= from && d <= todayISO;
+    // ---------- inventory data checks (used by run_health_check) ----------
+    const inventoryChecks = () => {
+      const meds = medicinesRef.current;
+      type Grp = { type: string; severity: string; description: string; items: any[]; fixes?: any[] };
+      const groups: Record<string, Grp> = {};
+      const add = (type: string, severity: string, description: string, item: any, fix?: any) => {
+        const g = (groups[type] = groups[type] || { type, severity, description, items: [] as any[], fixes: [] as any[] });
+        g.items.push(item);
+        if (fix) g.fixes!.push(fix);
       };
-      const todays = invoices.filter(i => inRange(i, todayISO));
-      const week = invoices.filter(i => inRange(i, weekAgo));
-      const sum = (list: any[], key: string) => list.reduce((s: number, i: any) => s + (i[key] || 0), 0);
-      lines.push(`Sales today: ${fmt(sum(todays, 'finalBill'))} from ${todays.length} invoices. Sales last 7 days: ${fmt(sum(week, 'finalBill'))} from ${week.length} invoices.`);
-      if (checkShouldRenderTabOption("daily_profit_view")) {
-        lines.push(`Profit today: ${fmt(sum(todays, 'profit'))}. Profit last 7 days: ${fmt(sum(week, 'profit'))}.`);
-      }
-      const sold: Record<string, number> = {};
-      week.forEach((inv: any) => (inv.items || []).forEach((it: any) => {
-        sold[it.name] = (sold[it.name] || 0) + (parseInt(it.qty) || 0);
+      const byName = new Map<string, any[]>();
+      meds.forEach((m: any) => {
+        const ref = aiRefFor(m.id);
+        const nm = String(m.name ?? "");
+        const key = nm.trim().toLowerCase().replace(/\s+/g, " ");
+        byName.set(key, [...(byName.get(key) || []), m]);
+        if (!Number.isFinite(Number(m.stock)) || Number(m.stock) < 0) add("invalid_stock", "ERROR", "Stock is negative or not a number", { ref, name: nm, stock: m.stock });
+        if (!(Number(m.price) > 0)) add("missing_sell_price", "ERROR", "Selling price is missing or zero", { ref, name: nm, price: m.price });
+        else if (Number(m.buyPrice) > Number(m.price)) add("selling_below_cost", "WARNING", "Selling price is lower than buy price", { ref, name: nm, buyPrice: m.buyPrice, price: m.price });
+        if (!m.expire || isNaN(new Date(m.expire).getTime())) add("bad_expiry_date", "WARNING", "Expiry date is missing or invalid", { ref, name: nm, expire: m.expire });
+        else if (m.stock > 0 && expiredM(m)) add("expired_in_stock", "WARNING", "Expired medicine still has stock (needs a physical check)", { ref, name: nm, stock: m.stock, expire: m.expire });
+        if (nm !== nm.trim() || /\s{2,}/.test(nm)) add("name_spacing", "INFO", "Name has extra spaces", { ref, name: nm }, { ref, name: nm.trim().replace(/\s+/g, " ") });
+        if (!(parseInt(m.lowStockAlert) > 0)) add("missing_low_stock_alert", "INFO", "Low-stock alert level is missing", { ref, name: nm }, { ref, lowStockAlert: thr });
+        if (!m.category) add("missing_category", "INFO", "Category is missing", { ref, name: nm });
+      });
+      byName.forEach((list, key) => {
+        if (key && list.length > 1) add("duplicate_name", "WARNING", "Same medicine name appears more than once", { name: list[0].name, refs: list.map((m: any) => aiRefFor(m.id)) });
+      });
+      return Object.values(groups).map(g => ({
+        type: g.type, severity: g.severity, description: g.description, count: g.items.length,
+        examples: g.items.slice(0, 8),
+        ...(g.fixes && g.fixes.length ? { safeFixes: g.fixes.slice(0, 40) } : {}),
       }));
-      const top = Object.entries(sold).sort((a, b) => b[1] - a[1]).slice(0, 8);
-      if (top.length) lines.push(`Best sellers last 7 days (qty): ${top.map(([n, q]) => `${n} ${q}`).join(', ')}`);
-    }
+    };
 
-    if (checkShouldRenderTabOption("due_list_view")) {
-      lines.push(`Outstanding customer due: ${fmt(dueList.reduce((s: number, d: any) => s + (d.totalDue || 0), 0))} across ${dueList.length} customers.`);
-    }
-
-    return lines.join('\n').slice(0, 7500);
-  };
-
-  // ============================================================
-  // AI ASSISTANT — tool executor
-  // ------------------------------------------------------------
-  // Every branch here matches one entry in AI_TOOL_DECLARATIONS above.
-  // Mutating branches reuse the SAME race-safe cloud helpers the rest of
-  // the app uses (updateMedicinesOnCloud / appendStockMovements /
-  // appendAuditEntry / handleUpdateAdvancedConfig), so an AI-applied fix
-  // is indistinguishable in the ledgers from a human-applied one — it is
-  // fully auditable and never bypasses Firebase sync.
-  // ============================================================
-  const findMedicineForAi = (nameOrId: string): any | null => {
-    const list = medicinesRef.current;
-    if (!nameOrId) return null;
-    const byId = list.find(m => String(m.id) === String(nameOrId).replace(/^#/, ''));
-    if (byId) return byId;
-    const lower = String(nameOrId).trim().toLowerCase();
-    const exact = list.find(m => (m.name || '').toLowerCase() === lower);
-    if (exact) return exact;
-    const partial = list.filter(m => (m.name || '').toLowerCase().includes(lower));
-    return partial.length === 1 ? partial[0] : null;
-  };
-
-  const runAiTool = async (name: string, args: any): Promise<{ ok: boolean; summary: string }> => {
-    try {
+    // ---------- READ tools ----------
+    const read = async (name: string, a: any): Promise<any> => {
+      a = a || {};
       switch (name) {
-        case 'get_shop_diagnostics': {
-          return { ok: true, summary: buildAiContext() };
+        case "get_overview": {
+          const meds = medicinesRef.current;
+          const out: any = {
+            ok: true, shop: pharmacyName, today: todayISO, currency: sym, userRole: currentUserRole,
+            database: DATA_ROOT === "madina_data" ? "LIVE shop data" : "TEST data (localhost) - not the live shop",
+            inventory: {
+              medicines: meds.length,
+              outOfStock: meds.filter((m: any) => m.stock === 0).length,
+              lowStock: meds.filter(lowM).length,
+              expiredInStock: meds.filter((m: any) => m.stock > 0 && expiredM(m)).length,
+              expiringIn90Days: meds.filter((m: any) => m.stock > 0 && expSoonM(m)).length,
+              stockValueAtRetail: r2(meds.reduce((s: number, m: any) => s + (Number(m.price) || 0) * (Number(m.stock) || 0), 0)),
+              ...(canProfit ? { stockValueAtCost: r2(meds.reduce((s: number, m: any) => s + (Number(m.buyPrice) || 0) * (Number(m.stock) || 0), 0)) } : {}),
+            },
+          };
+          if (canSales) out.sales = { today: salesIn(todayISO, todayISO).summary, last7Days: salesIn(daysAgoISO(6), todayISO).summary, thisMonth: salesIn(todayISO.slice(0, 8) + "01", todayISO).summary };
+          if (canDue) out.dues = { totalOutstanding: r2(dueList.reduce((s: number, d: any) => s + (Number(d.totalDue) || 0), 0)), customersWithDue: dueList.filter((d: any) => (Number(d.totalDue) || 0) > 0).length };
+          if (canExpense) out.expensesThisMonth = r2(expenseList.filter((e: any) => looseDay(e.date || e.dateString) >= todayISO.slice(0, 8) + "01").reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0));
+          return out;
         }
 
-        case 'find_medicines': {
-          const q = String(args?.query || '').trim().toLowerCase();
-          const matches = medicinesRef.current
-            .filter(m => (m.name || '').toLowerCase().includes(q))
-            .slice(0, 10)
-            .map(m => `#${m.id} ${m.name} | stock ${m.stock} | expires ${m.expire || 'n/a'} | price ${m.price}`);
-          return { ok: true, summary: matches.length ? matches.join('\n') : `No medicine matching "${args?.query}" was found.` };
+        case "search_medicines": {
+          if (!can("inventory")) return denied("the inventory");
+          const q = String(a.query || "").trim().toLowerCase();
+          const filter = String(a.filter || "all");
+          let list = medicinesRef.current.filter((m: any) => {
+            if (q && ![m.name, m.generic, m.category, m.supplier].some((x: any) => String(x || "").toLowerCase().includes(q))) return false;
+            if (filter === "low_stock") return lowM(m);
+            if (filter === "out_of_stock") return m.stock === 0;
+            if (filter === "expired") return expiredM(m);
+            if (filter === "expiring_soon") return expSoonM(m);
+            return true;
+          });
+          if (filter === "low_stock") list = [...list].sort((x: any, y: any) => x.stock - y.stock);
+          else if (filter === "expiring_soon" || filter === "expired") list = [...list].sort((x: any, y: any) => String(x.expire).localeCompare(String(y.expire)));
+          else list = [...list].sort((x: any, y: any) => String(x.name).localeCompare(String(y.name)));
+          const n = lim(a.limit, 25, 60);
+          return { ok: true, total: list.length, shown: Math.min(n, list.length), items: list.slice(0, n).map(medView) };
         }
 
-        case 'adjust_stock': {
-          const med = findMedicineForAi(args?.medicine);
-          if (!med) return { ok: false, summary: `Could not find exactly one medicine matching "${args?.medicine}". Use find_medicines first to get the exact name or #id.` };
-          const newStock = Math.max(0, Math.round(Number(args?.new_stock)));
-          if (!Number.isFinite(newStock)) return { ok: false, summary: 'new_stock must be a valid number.' };
-          const oldStock = med.stock;
-          const ok = await updateMedicinesOnCloud(list => list.map(m => m.id === med.id ? { ...m, stock: newStock } : m));
-          if (ok) {
-            const now = new Date();
-            await appendStockMovements(buildStockMovementEntries(
-              'ADJUSTMENT', `AI-${Date.now()}`, args?.reason || 'AI assistant stock correction',
-              { [med.id]: Math.abs(newStock - oldStock) }, [{ ...med, stock: oldStock }], now.toISOString(), toLocalISODate(now)
-            ));
-            await appendAuditEntry({ action: 'AI_STOCK_ADJUSTMENT', affectedRecord: med.name, previousValue: oldStock, newValue: newStock, note: args?.reason || '' });
+        case "get_sales": {
+          if (!canSales) return denied("sales");
+          const from = isDay(a.from) ? a.from : daysAgoISO(6);
+          const to = isDay(a.to) ? a.to : todayISO;
+          const { list, summary } = salesIn(from, to);
+          const byDay: Record<string, { sales: number; invoices: number }> = {};
+          const items: Record<string, { qty: number; revenue: number }> = {};
+          const methods: Record<string, number> = {};
+          let discount = 0, returned = 0;
+          list.forEach((inv: any) => {
+            const d = dayOfInvoice(inv);
+            byDay[d] = byDay[d] || { sales: 0, invoices: 0 };
+            byDay[d].sales += Number(inv.finalBill) || 0; byDay[d].invoices += 1;
+            methods[inv.paymentMethod || "Unknown"] = (methods[inv.paymentMethod || "Unknown"] || 0) + (Number(inv.finalBill) || 0);
+            discount += Number(inv.discount) || 0;
+            if (inv.isReturned) returned++;
+            (inv.items || []).forEach((it: any) => {
+              const q = parseInt(it.qty) || 0;
+              const row = (items[it.name] = items[it.name] || { qty: 0, revenue: 0 });
+              row.qty += q; row.revenue += q * (Number(it.price) || 0);
+            });
+          });
+          const out: any = {
+            ok: true, from, to, currency: sym, ...summary, discountGiven: r2(discount), returnedInvoices: returned,
+            byDay: Object.entries(byDay).sort(([x], [y]) => x.localeCompare(y)).map(([date, v]) => ({ date, sales: r2(v.sales), invoices: v.invoices })),
+            bestSellers: Object.entries(items).sort(([, x], [, y]) => y.qty - x.qty).slice(0, 10).map(([name, v]) => ({ name, qty: v.qty, revenue: r2(v.revenue) })),
+            byPaymentMethod: Object.fromEntries(Object.entries(methods).map(([k, v]) => [k, r2(v)])),
+          };
+          if (a.include_invoices) {
+            out.invoices = [...list].sort((x: any, y: any) => String(y.timestamp).localeCompare(String(x.timestamp))).slice(0, lim(a.limit, 20, 50)).map((inv: any) => ({
+              invoiceId: inv.invoiceId, date: dayOfInvoice(inv), customer: inv.customer, total: r2(inv.finalBill), paid: r2(inv.cashReceived), due: r2(inv.due),
+              payment: inv.paymentMethod, returned: !!inv.isReturned, ...(canProfit ? { profit: r2(inv.profit) } : {}),
+              items: (inv.items || []).slice(0, 12).map((it: any) => ({ name: it.name, qty: it.qty, price: it.price })),
+            }));
           }
-          return ok
-            ? { ok: true, summary: `Stock for ${med.name} changed from ${oldStock} to ${newStock}.` }
-            : { ok: false, summary: `Could not save the stock change for ${med.name} — check the connection and try again.` };
+          return out;
         }
 
-        case 'fix_expiry_date': {
-          const med = findMedicineForAi(args?.medicine);
-          if (!med) return { ok: false, summary: `Could not find exactly one medicine matching "${args?.medicine}". Use find_medicines first.` };
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(String(args?.new_expiry || ''))) return { ok: false, summary: 'new_expiry must be in YYYY-MM-DD format.' };
-          const oldExpire = med.expire;
-          const ok = await updateMedicinesOnCloud(list => list.map(m => m.id === med.id ? { ...m, expire: args.new_expiry } : m));
-          if (ok) await appendAuditEntry({ action: 'AI_EXPIRY_FIX', affectedRecord: med.name, previousValue: oldExpire, newValue: args.new_expiry });
-          return ok
-            ? { ok: true, summary: `Expiry for ${med.name} changed from ${oldExpire || 'n/a'} to ${args.new_expiry}.` }
-            : { ok: false, summary: `Could not save the expiry change for ${med.name} — check the connection and try again.` };
+        case "get_dues": {
+          if (!canDue) return denied("customer dues");
+          const q = String(a.query || "").trim().toLowerCase();
+          const list = dueList.filter((d: any) => (Number(d.totalDue) || 0) > 0 && (!q || String(d.customerName || "").toLowerCase().includes(q)))
+            .sort((x: any, y: any) => (Number(y.totalDue) || 0) - (Number(x.totalDue) || 0));
+          return {
+            ok: true, currency: sym, customers: list.length, totalOutstanding: r2(list.reduce((s: number, d: any) => s + (Number(d.totalDue) || 0), 0)),
+            list: list.slice(0, lim(a.limit, 25, 60)).map((d: any) => ({ customer: d.customerName, due: r2(d.totalDue), openInvoices: (d.invoices || []).length })),
+          };
         }
 
-        case 'update_shop_settings': {
-          const nextCurrency = args?.currency_symbol ?? currencySymbol;
-          const nextVat = args?.vat_percentage !== undefined ? String(args.vat_percentage) : vatPercentage;
-          const nextThreshold = args?.low_stock_threshold !== undefined ? String(Math.max(0, Math.round(Number(args.low_stock_threshold)))) : lowStockThreshold;
-          const nextFooter = args?.receipt_footer ?? receiptFooterMsg;
-          const changed: string[] = [];
-          if (args?.currency_symbol) changed.push(`currency → ${nextCurrency}`);
-          if (args?.vat_percentage !== undefined) changed.push(`VAT → ${nextVat}%`);
-          if (args?.low_stock_threshold !== undefined) changed.push(`low-stock alert → ${nextThreshold}`);
-          if (args?.receipt_footer) changed.push('receipt footer updated');
-          if (!changed.length) return { ok: false, summary: 'No settings fields were given to change.' };
-          handleUpdateAdvancedConfig(nextCurrency, nextVat, nextThreshold, nextFooter);
-          await appendAuditEntry({ action: 'AI_SETTINGS_UPDATE', note: changed.join(', ') });
-          return { ok: true, summary: `Settings updated: ${changed.join(', ')}.` };
+        case "get_expenses": {
+          if (!canExpense) return denied("expenses");
+          const from = isDay(a.from) ? a.from : todayISO.slice(0, 8) + "01";
+          const to = isDay(a.to) ? a.to : todayISO;
+          const list = expenseList.filter((e: any) => inRange(looseDay(e.date || e.dateString), from, to));
+          const byCat: Record<string, number> = {};
+          list.forEach((e: any) => { byCat[e.category || "Other"] = (byCat[e.category || "Other"] || 0) + (Number(e.amount) || 0); });
+          return {
+            ok: true, from, to, currency: sym, count: list.length, total: r2(list.reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0)),
+            byCategory: Object.fromEntries(Object.entries(byCat).map(([k, v]) => [k, r2(v)])),
+            recent: list.slice(0, lim(a.limit, 25, 60)).map((e: any) => ({ date: looseDay(e.date || e.dateString), category: e.category, amount: r2(e.amount), note: e.note, method: e.paymentMethod })),
+          };
         }
 
-        case 'add_audit_note': {
-          const note = String(args?.note || '').trim();
-          if (!note) return { ok: false, summary: 'No note text was given.' };
-          await appendAuditEntry({ action: 'AI_NOTE', note });
-          return { ok: true, summary: `Note logged: "${note}"` };
+        case "get_purchases": {
+          if (!canPurchase) return denied("purchases");
+          const from = isDay(a.from) ? a.from : daysAgoISO(29);
+          const to = isDay(a.to) ? a.to : todayISO;
+          const co = String(a.company || "").trim().toLowerCase();
+          const list = purchaseList.filter((p: any) => inRange(looseDay(p.dateString), from, to) && (!co || String(p.companyName || "").toLowerCase().includes(co)));
+          return {
+            ok: true, from, to, currency: sym, rows: list.length,
+            totalCost: r2(list.reduce((s: number, p: any) => s + (Number(p.totalCost) || 0), 0)),
+            paid: r2(list.reduce((s: number, p: any) => s + (Number(p.paid) || 0), 0)),
+            due: r2(list.reduce((s: number, p: any) => s + (Number(p.due) || 0), 0)),
+            items: list.slice(0, lim(a.limit, 25, 60)).map((p: any) => ({ date: looseDay(p.dateString), company: p.companyName, medicine: p.medicineName, qty: p.quantity, totalCost: r2(p.totalCost), unitPrice: r2(p.unitPrice), expire: p.expireDate })),
+          };
         }
 
-        default:
-          return { ok: false, summary: `Unknown tool: ${name}` };
+        case "get_stock_movements": {
+          if (!isAdmin) return adminOnly();
+          const q = String(a.medicine || "").trim().toLowerCase();
+          const list = stockMovements.filter((m: any) => !q || String(m.medicineName || "").toLowerCase().includes(q));
+          return {
+            ok: true, total: list.length,
+            movements: list.slice(0, lim(a.limit, 25, 60)).map((m: any) => ({ when: String(m.timestamp || "").slice(0, 16).replace("T", " "), medicine: m.medicineName, type: m.type, direction: m.direction, qty: m.quantity, from: m.previousStock, to: m.resultingStock })),
+          };
+        }
+
+        case "get_audit_log": {
+          if (!isAdmin) return adminOnly();
+          return {
+            ok: true, total: auditLog.length,
+            entries: auditLog.slice(0, lim(a.limit, 20, 50)).map((e: any) => ({ when: String(e.timestamp || "").slice(0, 16).replace("T", " "), action: e.action, record: e.affectedRecord, note: e.note, by: e.userRole })),
+          };
+        }
+
+        case "run_health_check": {
+          if (!isAdmin) return adminOnly();
+          const out: any = { ok: true, inventoryIssues: inventoryChecks() };
+          reconReportRef.current = null;
+          try { await runReconciliation(); } catch { /* reported below */ }
+          const rep = reconReportRef.current;
+          if (rep && !rep.error) {
+            out.accounting = {
+              errors: rep.issueCount, warnings: rep.warningCount, cashBalanceOk: rep.cashBalanceOk, dueBalanceOk: rep.dueBalanceOk,
+              issues: (rep.issues || []).slice(0, 25).map((i: any) => ({ severity: i.severity, category: i.category, description: String(i.description || "").slice(0, 220) })),
+              note: "Accounting issues cannot be fixed by editing medicines. run_auto_fix repairs duplicate ledger entries, missing payment records and total sales/profit.",
+            };
+          } else {
+            out.accounting = { unavailable: true, note: "The accounting check could not run (check the internet connection)." };
+          }
+          return out;
+        }
       }
-    } catch (e: any) {
-      return { ok: false, summary: `The fix failed: ${e?.message || 'unknown error'}. Nothing was changed.` };
-    }
+      return { ok: false, error: `Unknown tool: ${name}` };
+    };
+
+    // ---------- WRITE tools ----------
+    const EDITABLE = ["name", "generic", "category", "stock", "buyPrice", "price", "expire", "supplier", "rack", "lowStockAlert"];
+    const INT_FIELDS = ["stock", "lowStockAlert"];
+    const NUM_FIELDS = ["buyPrice", "price"];
+
+    const planUpdate = (args: any): { ok: false; error: string } | { ok: true; plan: { id: any; name: string; fields: Record<string, any>; diffs: { field: string; from: any; to: any }[] }[] } => {
+      const list: any[] = Array.isArray(args?.changes) ? args.changes : [];
+      if (!list.length) return { ok: false, error: "No changes were given." };
+      if (list.length > 40) return { ok: false, error: "At most 40 medicines can be changed in one action." };
+      const meds = medicinesRef.current;
+      const seen = new Set<any>();
+      const plan: any[] = [];
+      for (const ch of list) {
+        const med = aiResolveMed(ch?.ref ?? ch?.id, meds);
+        if (!med) return { ok: false, error: `Unknown medicine "${ch?.ref ?? ch?.id}". Use search_medicines first and pass the ref it returns.` };
+        if (seen.has(med.id)) return { ok: false, error: `${med.name} appears twice in the same action.` };
+        seen.add(med.id);
+        const fields: Record<string, any> = {};
+        const diffs: { field: string; from: any; to: any }[] = [];
+        for (const f of EDITABLE) {
+          if (ch[f] === undefined || ch[f] === null) continue;
+          let v: any = ch[f];
+          if (INT_FIELDS.includes(f) || NUM_FIELDS.includes(f)) {
+            v = Number(v);
+            if (!Number.isFinite(v) || v < 0) return { ok: false, error: `Invalid ${f} for ${med.name}.` };
+            v = INT_FIELDS.includes(f) ? Math.round(v) : r2(v);
+          } else {
+            v = String(v).trim().slice(0, 120);
+            if (f === "name" && !v) return { ok: false, error: `Name cannot be empty (${med.name}).` };
+            if (f === "expire" && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(new Date(v).getTime()))) return { ok: false, error: `expire must be a real date like 2027-08-31 (${med.name}).` };
+          }
+          if (v !== med[f]) { fields[f] = v; diffs.push({ field: f, from: med[f], to: v }); }
+        }
+        if (diffs.length) plan.push({ id: med.id, name: med.name, fields, diffs });
+      }
+      if (!plan.length) return { ok: false, error: "Nothing would change - the values are already the same." };
+      return { ok: true, plan };
+    };
+
+    const FIELD_LABEL: Record<string, [string, string]> = {
+      name: ["Name", "নাম"], generic: ["Generic", "জেনেরিক"], category: ["Category", "ক্যাটাগরি"], stock: ["Stock", "স্টক"],
+      buyPrice: ["Buy price", "ক্রয় মূল্য"], price: ["Price", "বিক্রয় মূল্য"], expire: ["Expiry", "মেয়াদ"], supplier: ["Supplier", "সাপ্লায়ার"],
+      rack: ["Rack", "র‍্যাক"], lowStockAlert: ["Low-stock alert", "লো-স্টক সীমা"],
+    };
+    const show = (v: any) => (v === undefined || v === null || v === "" ? "—" : String(v));
+
+    const preview = (name: string, args: any) => {
+      if (name === "update_medicines") {
+        const p = planUpdate(args);
+        if (!p.ok) return { ok: false, error: p.error };
+        const rows = p.plan.slice(0, 40).map(x => ({
+          label: x.name,
+          lines: x.diffs.map(d => `${t(FIELD_LABEL[d.field][0], FIELD_LABEL[d.field][1])}: ${show(d.from)} → ${show(d.to)}`),
+        }));
+        return { ok: true, title: t(`Update ${p.plan.length} medicine${p.plan.length > 1 ? "s" : ""}`, `${p.plan.length}টি ওষুধ আপডেট`), rows };
+      }
+      if (name === "run_auto_fix") {
+        return {
+          ok: true,
+          title: t("Run the built-in data repair", "অ্যাপের ডেটা রিপেয়ার চালান"),
+          rows: [{
+            label: t("What it does", "কী করে"),
+            lines: [
+              t("Removes duplicate ledger entries", "ডুপ্লিকেট লেজার এন্ট্রি সরায়"),
+              t("Rebuilds missing payment records", "বাদ পড়া পেমেন্ট রেকর্ড তৈরি করে"),
+              t("Fixes double-counted cash and recomputes total sales/profit", "দুইবার ধরা ক্যাশ ঠিক করে, মোট বিক্রয়/লাভ নতুন করে হিসাব করে"),
+              t("A backup is saved first", "আগে ব্যাকআপ সেভ হয়"),
+            ],
+          }],
+        };
+      }
+      return { ok: false, error: `Unknown action: ${name}` };
+    };
+
+    const apply = async (name: string, args: any): Promise<any> => {
+      if (!isAdmin) return adminOnly();
+
+      if (name === "update_medicines") {
+        const p = planUpdate(args);
+        if (!p.ok) return { ok: false, error: p.error };
+        const plan = p.plan;
+        const byId = new Map<any, any>(plan.map(x => [x.id, x]));
+        const prevStock: Record<string, number> = {};
+        const before: any[] = [];
+        const after: any[] = [];
+        const saved = await updateMedicinesOnCloud((latest: any[]) => latest.map((m: any) => {
+          const x = byId.get(m.id);
+          if (!x) return m;
+          prevStock[String(m.id)] = Number(m.stock) || 0;
+          const keys = Object.keys(x.fields);
+          before.push({ id: m.id, name: m.name, ...Object.fromEntries(keys.map(k => [k, m[k]])) });
+          after.push({ id: m.id, name: x.fields.name || m.name, ...x.fields });
+          return { ...m, ...x.fields };
+        }));
+        if (!saved) return { ok: false, error: "Could not save to the cloud. Nothing was changed - check the connection and try again." };
+
+        const now = new Date();
+        const entries = plan
+          .filter(x => "stock" in x.fields && prevStock[String(x.id)] !== undefined && prevStock[String(x.id)] !== x.fields.stock)
+          .map(x => {
+            const prev = prevStock[String(x.id)];
+            return {
+              movementId: `MOV-${Date.now()}-${genId()}`, transactionId: `TXN-ADJ-${Date.now()}-${genId()}`, reference: `ADJ-${x.id}`,
+              medicineId: x.id, medicineName: x.name, type: "ADJUSTMENT" as const,
+              quantity: Math.abs(x.fields.stock - prev), previousStock: prev, resultingStock: x.fields.stock,
+              direction: x.fields.stock >= prev ? "IN" : "OUT", timestamp: now.toISOString(),
+              dateString: now.toLocaleDateString([], { year: "numeric", month: "short", day: "2-digit" }),
+            };
+          });
+        try { if (entries.length) await appendStockMovements(entries); } catch { /* ledger write is best-effort here */ }
+        try {
+          await appendAuditEntry({
+            action: "AI_UPDATE_MEDICINES",
+            affectedRecord: plan.map(x => x.name).join(", ").slice(0, 300),
+            previousValue: before, newValue: after,
+            note: String(args?.reason || "Changed via AI assistant").slice(0, 200),
+          });
+        } catch { /* audit write is best-effort */ }
+        return { ok: true, updated: plan.length, stockAdjustmentsRecorded: entries.length, details: plan.map(x => ({ name: x.name, changes: x.diffs })) };
+      }
+
+      if (name === "run_auto_fix") {
+        autoFixReasonRef.current = "";
+        const done = await autoFixAndCheck();
+        if (!done) {
+          const why = String(autoFixReasonRef.current || "");
+          let msg = t("The repair could not run. Nothing was changed.", "রিপেয়ার চালানো যায়নি। কিছুই বদলায়নি।");
+          if (why === "CART_NOT_EMPTY") msg = t("The POS cart has items. Finish or clear the sale, then try again. Nothing was changed.", "POS কার্টে পণ্য আছে। বিক্রি শেষ করুন বা কার্ট খালি করুন, তারপর আবার চেষ্টা করুন। কিছুই বদলায়নি।");
+          else if (why === "ANOTHER_REPAIR_RUNNING") msg = t("Another check/repair is already running. Wait a minute and try again. Nothing was changed.", "আরেকটা চেক/রিপেয়ার চলছে। এক মিনিট পরে আবার চেষ্টা করুন। কিছুই বদলায়নি।");
+          else if (why.startsWith("FETCH_FAILED:")) msg = t(`The repair needs data that is missing or could not be read (${why.slice(13).replace("madina_v7_", "")}). On a new or test database this is normal. Nothing was changed.`, `রিপেয়ারের জন্য দরকারি ডেটা নেই বা পড়া যায়নি (${why.slice(13).replace("madina_v7_", "")})। নতুন বা টেস্ট ডেটাবেসে এটা স্বাভাবিক। কিছুই বদলায়নি।`);
+          else if (why.startsWith("FETCH_MALFORMED:")) msg = t(`Some stored data (${why.slice(16).replace("madina_v7_", "")}) is unreadable, so the repair stopped. Nothing was changed.`, `সংরক্ষিত কিছু ডেটা (${why.slice(16).replace("madina_v7_", "")}) পড়া যাচ্ছে না, তাই রিপেয়ার থেমেছে। কিছুই বদলায়নি।`);
+          else if (why === "BACKUP_FAILED") msg = t("The safety backup could not be saved, so the repair stopped. Nothing was changed.", "সেফটি ব্যাকআপ সেভ হয়নি, তাই রিপেয়ার থেমেছে। কিছুই বদলায়নি।");
+          else if (why === "SAVE_FAILED") msg = t("Saving the repaired data did not complete. Run the health check again to see the current state.", "ঠিক করা ডেটা সেভ সম্পূর্ণ হয়নি। এখনকার অবস্থা দেখতে আবার হেলথ চেক চালান।");
+          return { ok: false, error: msg, reason: why || undefined };
+        }
+        return { ok: true, fixed: done, note: done.length ? "Repairs applied and a backup was saved." : "Nothing needed fixing." };
+      }
+      return { ok: false, error: `Unknown action: ${name}` };
+    };
+
+    const LABELS: Record<string, [string, string]> = {
+      get_overview: ["Checking the shop overview", "দোকানের সারাংশ দেখছি"],
+      search_medicines: ["Looking through the inventory", "ইনভেন্টরি দেখছি"],
+      get_sales: ["Reading sales", "বিক্রয় দেখছি"],
+      get_dues: ["Reading customer dues", "বাকির তালিকা দেখছি"],
+      get_expenses: ["Reading expenses", "খরচ দেখছি"],
+      get_purchases: ["Reading purchases", "ক্রয় দেখছি"],
+      get_stock_movements: ["Reading the stock ledger", "স্টক লেজার দেখছি"],
+      get_audit_log: ["Reading the audit log", "অডিট লগ দেখছি"],
+      run_health_check: ["Checking your data for problems", "ডেটায় সমস্যা খুঁজছি"],
+    };
+
+    return {
+      canWrite: isAdmin,
+      isWrite: (name: string) => name === "update_medicines" || name === "run_auto_fix",
+      label: (name: string, _args: any) => { const l = LABELS[name]; return l ? t(l[0], l[1]) : name; },
+      read, preview, apply,
+    } as AiToolbox;
   };
+  aiToolsRef.current = buildAiTools();
 
   // ============================================================
   // MAIN APP
@@ -9863,16 +10095,7 @@ export default function Home() {
           ========================================================= */}
           {activeTab === "ai_assistant" && checkShouldRenderTabOption("ai_assistant") && (
             <div key="ai-tab" className="animate-tab-content">
-              <AiAssistantPanel
-                isDarkMode={isDarkMode}
-                t={t}
-                language={language}
-                getContext={buildAiContext}
-                tools={AI_TOOL_DECLARATIONS}
-                onRunTool={runAiTool}
-                usage={aiUsage}
-                recordUsage={recordAiUsage}
-              />
+              <AiAssistantPanel isDarkMode={isDarkMode} t={t} language={language} toolsRef={aiToolsRef} />
             </div>
           )}
 
