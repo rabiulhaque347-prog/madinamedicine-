@@ -21,6 +21,9 @@ import { NextRequest, NextResponse } from "next/server";
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const GEMINI_MODEL = "gemini-2.0-flash"; // ফ্রি টিয়ারে দ্রুত ও ভালো মডেল
 
+type JsonObject = Record<string, unknown>;
+const isObject = (value: unknown): value is JsonObject => value !== null && typeof value === "object" && !Array.isArray(value);
+
 function buildPrompt(name: string, lang: string) {
   return `তুমি একজন অভিজ্ঞ বাংলাদেশী ডাক্তার এবং ফার্মাসিস্ট। তোমাকে যে ওষুধের নাম দেওয়া হবে (নামটি ভুল বানান, ছোট হাতের লেখা, অথবা শুধু একটা অংশ হতে পারে), সবচেয়ে কাছাকাছি মিলে যাওয়া আসল ওষুধটি চিনে নিয়ে সেই ওষুধ সম্পর্কে একজন ডাক্তার যেভাবে রোগীকে বলেন, ঠিক সেভাবে বিস্তারিত তথ্য দাও।
 
@@ -80,14 +83,15 @@ function extractJson(text: string): string | null {
 
 // Gemini error body থেকে আসল কারণ বের করে একটা মানুষ-বোঝা message বানায়
 function explainGeminiError(status: number, errText: string): { code: string; message: string } {
-  let parsed: any = null;
+  let parsed: unknown = null;
   try {
     parsed = JSON.parse(errText);
   } catch {
     // not JSON, ignore
   }
-  const googleStatus = parsed?.error?.status || "";
-  const googleMessage = parsed?.error?.message || errText;
+  const error = isObject(parsed) && isObject(parsed.error) ? parsed.error : {};
+  const googleStatus = typeof error.status === "string" ? error.status : "";
+  const googleMessage = typeof error.message === "string" ? error.message : errText;
 
   if (status === 400 && /API key not valid|API_KEY_INVALID/i.test(googleMessage)) {
     return {
@@ -122,8 +126,10 @@ function explainGeminiError(status: number, errText: string): { code: string; me
 
 export async function POST(req: NextRequest) {
   try {
-    const { name, lang } = await req.json();
-    const trimmed = (name || "").trim();
+    const body: unknown = await req.json();
+    const name = isObject(body) && typeof body.name === "string" ? body.name : "";
+    const lang = isObject(body) && body.lang === "en" ? "en" : "bn";
+    const trimmed = name.trim();
 
     if (!trimmed) {
       return NextResponse.json({ error: "EMPTY_NAME" }, { status: 400 });
@@ -166,9 +172,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const data = await response.json();
-    const text =
-      data?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("") || "";
+    const responseData: unknown = await response.json();
+    const data = isObject(responseData) ? responseData : {};
+    const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+    const candidate = isObject(candidates[0]) ? candidates[0] : {};
+    const content = isObject(candidate.content) ? candidate.content : {};
+    const parts = Array.isArray(content.parts) ? content.parts : [];
+    const text = parts
+      .filter(isObject)
+      .map(part => typeof part.text === "string" ? part.text : "")
+      .join("");
 
     const jsonStr = extractJson(text);
     if (!jsonStr) {
@@ -185,10 +198,11 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ result: parsed });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("medicine-info route error:", err);
+    const message = isObject(err) && typeof err.message === "string" ? err.message : "unknown";
     return NextResponse.json(
-      { error: "SERVER_ERROR", message: err?.message || "unknown" },
+      { error: "SERVER_ERROR", message },
       { status: 500 }
     );
   }

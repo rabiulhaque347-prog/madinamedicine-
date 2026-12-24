@@ -72,7 +72,19 @@ const S = (description: string) => ({ type: 'STRING', description });
 const N = (description: string) => ({ type: 'NUMBER', description });
 const I = (description: string) => ({ type: 'INTEGER', description });
 
-const ALL_TOOLS: any[] = [
+type GeminiSchema = {
+    type: string;
+    description?: string;
+    enum?: string[];
+    properties?: Record<string, GeminiSchema>;
+    items?: GeminiSchema;
+    required?: string[];
+};
+type GeminiFunctionDeclaration = { name: string; description: string; parameters?: GeminiSchema };
+type JsonObject = Record<string, unknown>;
+type GeminiGenerationConfig = { maxOutputTokens: number; thinkingConfig?: { thinkingLevel: string } };
+
+const ALL_TOOLS: GeminiFunctionDeclaration[] = [
     { name: 'get_overview', description: 'Shop snapshot: inventory counts (out of stock, low, expired, expiring), stock value, sales today / last 7 days / this month, outstanding dues, this month\'s expenses. Start here for general questions.' },
     {
         name: 'search_medicines', description: 'Search or list medicines in inventory. Returns ref, name, generic, category, stock, price, expiry, supplier, rack.',
@@ -143,42 +155,49 @@ const ADMIN_ONLY = new Set(['get_stock_movements', 'get_audit_log', 'run_health_
 // real cause is visible instead of a vague "problem".
 async function readDetail(r: Response): Promise<string> {
     try {
-        const eb: any = await r.json();
-        return String(eb?.error?.message || eb?.error?.status || '').replace(/\s+/g, ' ').slice(0, 200);
+        const value: unknown = await r.json();
+        const error = isObj(value) && isObj(value.error) ? value.error : {};
+        return String(error.message || error.status || '').replace(/\s+/g, ' ').slice(0, 200);
     } catch { return ''; }
 }
 
-type Part = Record<string, any>;
+type Part = JsonObject;
 type Content = { role: 'user' | 'model'; parts: Part[] };
 
-const isObj = (v: any) => v && typeof v === 'object' && !Array.isArray(v);
+const isObj = (v: unknown): v is JsonObject => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** Keep only the part types we understand, with size limits. Returns null if invalid. */
-function cleanPart(p: any): Part | null {
+function cleanPart(p: unknown): Part | null {
     if (!isObj(p)) return null;
     const out: Part = {};
     if (typeof p.text === 'string') out.text = p.text.slice(0, 8000);
     if (p.thought === true) out.thought = true;
     if (typeof p.thoughtSignature === 'string' && p.thoughtSignature.length <= 30_000) out.thoughtSignature = p.thoughtSignature;
     if (isObj(p.functionCall) && typeof p.functionCall.name === 'string' && p.functionCall.name.length <= 64) {
-        out.functionCall = { name: p.functionCall.name, args: isObj(p.functionCall.args) ? p.functionCall.args : {} };
-        if (typeof p.functionCall.id === 'string') out.functionCall.id = p.functionCall.id.slice(0, 200);
+        const functionCall: JsonObject = { name: p.functionCall.name, args: isObj(p.functionCall.args) ? p.functionCall.args : {} };
+        if (typeof p.functionCall.id === 'string') functionCall.id = p.functionCall.id.slice(0, 200);
+        out.functionCall = functionCall;
     }
     if (isObj(p.functionResponse) && typeof p.functionResponse.name === 'string' && p.functionResponse.name.length <= 64) {
-        out.functionResponse = { name: p.functionResponse.name, response: isObj(p.functionResponse.response) ? p.functionResponse.response : {} };
-        if (typeof p.functionResponse.id === 'string') out.functionResponse.id = p.functionResponse.id.slice(0, 200);
+        const functionResponse: JsonObject = { name: p.functionResponse.name, response: isObj(p.functionResponse.response) ? p.functionResponse.response : {} };
+        if (typeof p.functionResponse.id === 'string') functionResponse.id = p.functionResponse.id.slice(0, 200);
+        out.functionResponse = functionResponse;
     }
     return Object.keys(out).length ? out : null;
 }
 
-function cleanContents(raw: any): Content[] | null {
+function cleanContents(raw: unknown): Content[] | null {
     if (!Array.isArray(raw) || !raw.length || raw.length > MAX_CONTENTS) return null;
     const out: Content[] = [];
     for (const c of raw) {
         if (!isObj(c) || (c.role !== 'user' && c.role !== 'model') || !Array.isArray(c.parts) || !c.parts.length || c.parts.length > MAX_PARTS) return null;
-        const parts: (Part | null)[] = c.parts.map(cleanPart);
-        if (parts.some(p => !p)) return null;
-        out.push({ role: c.role, parts: parts as Part[] });
+        const parts: Part[] = [];
+        for (const rawPart of c.parts) {
+            const part = cleanPart(rawPart);
+            if (!part) return null;
+            parts.push(part);
+        }
+        out.push({ role: c.role, parts });
     }
     if (out[0].role !== 'user' || out[out.length - 1].role !== 'user') return null;
     return out;
@@ -203,9 +222,12 @@ export async function POST(req: NextRequest) {
         const ip = (req.headers.get('x-forwarded-for') || 'local').split(',')[0].trim();
         const text = await req.text();
         if (text.length > MAX_BODY_CHARS) return NextResponse.json({ error: 'Too large' }, { status: 413 });
-        let body: any = null;
-        try { body = JSON.parse(text); } catch { /* bad json */ }
-        lang = body?.lang === 'bn' ? 'bn' : 'en';
+        let body: JsonObject = {};
+        try {
+            const parsed: unknown = JSON.parse(text);
+            if (isObj(parsed)) body = parsed;
+        } catch { /* bad json */ }
+        lang = body.lang === 'bn' ? 'bn' : 'en';
 
         if (rateLimited(ip)) {
             return NextResponse.json({
@@ -220,14 +242,19 @@ export async function POST(req: NextRequest) {
             }, { status: 500 });
         }
 
-        const contents = cleanContents(body?.contents);
+        const contents = cleanContents(body.contents);
         if (!contents) return NextResponse.json({ error: 'Bad request' }, { status: 400 });
 
-        const useTools = body?.tools === true;
-        const admin = body?.admin === true;
+        const useTools = body.tools === true;
+        const admin = body.admin === true;
         const declarations = useTools ? ALL_TOOLS.filter(f => admin || !ADMIN_ONLY.has(f.name)) : [];
 
-        const payload: any = {
+        const payload: {
+            systemInstruction: { parts: { text: string }[] };
+            contents: Content[];
+            generationConfig: GeminiGenerationConfig;
+            tools?: { functionDeclarations: GeminiFunctionDeclaration[] }[];
+        } = {
             systemInstruction: { parts: [{ text: SYSTEM_PROMPT + (admin ? '\n\nThe signed-in user is an ADMIN.' : '\n\nThe signed-in user is STAFF (read-only; some data may be off limits).') + (useTools ? '' : '\n\nShop data access is switched off for this chat: you have no tools. For shop-specific questions, tell the user to switch on "Data access".') }] },
             contents,
             generationConfig: { maxOutputTokens: 8192 },
@@ -292,14 +319,19 @@ export async function POST(req: NextRequest) {
             }, { status: 502 });
         }
 
-        const data = await res.json();
-        const rawParts: any[] = data?.candidates?.[0]?.content?.parts ?? [];
+        const responseData: unknown = await res.json();
+        const data = isObj(responseData) ? responseData : {};
+        const candidates = Array.isArray(data.candidates) ? data.candidates : [];
+        const firstCandidate = isObj(candidates[0]) ? candidates[0] : {};
+        const content = isObj(firstCandidate.content) ? firstCandidate.content : {};
+        const rawParts = Array.isArray(content.parts) ? content.parts : [];
         const parts = rawParts.map(cleanPart).filter(Boolean) as Part[];
-        const reply = parts.filter(p => typeof p.text === 'string' && !p.thought).map(p => p.text).join('').trim();
+        const reply = parts.filter(p => typeof p.text === 'string' && p.thought !== true).map(p => p.text as string).join('').trim();
         const hasCall = parts.some(p => p.functionCall);
 
         if (!reply && !hasCall) {
-            const blocked = !!data?.promptFeedback?.blockReason;
+            const promptFeedback = isObj(data.promptFeedback) ? data.promptFeedback : {};
+            const blocked = Boolean(promptFeedback.blockReason);
             return NextResponse.json({
                 error: blocked
                     ? errorText(lang, 'That question was blocked by the AI safety filter.', 'এই প্রশ্নটি AI-এর সেফটি ফিল্টারে আটকে গেছে।')
@@ -310,9 +342,10 @@ export async function POST(req: NextRequest) {
         // `parts` is sent back verbatim by the browser on the next step (Gemini needs the
         // original parts, including thought signatures, to continue a tool conversation).
         return NextResponse.json({ parts, text: reply });
-    } catch (err: any) {
-        console.error('[gemini] error', err?.name || 'unknown');
-        if (err?.name === 'TimeoutError') {
+    } catch (err: unknown) {
+        const name = isObj(err) && typeof err.name === 'string' ? err.name : 'unknown';
+        console.error('[gemini] error', name);
+        if (name === 'TimeoutError') {
             return NextResponse.json({
                 error: errorText(lang, 'The AI model is taking too long to answer. Please try again (or set a faster GEMINI_MODEL).', 'AI মডেল উত্তর দিতে অনেক দেরি করছে। আবার চেষ্টা করুন (অথবা GEMINI_MODEL-এ দ্রুততর মডেল দিন)।'),
             }, { status: 504 });
@@ -343,17 +376,21 @@ export async function GET(req: NextRequest) {
     try {
         const lr = await fetch(`${base}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey }, signal: AbortSignal.timeout(15_000) });
         if (lr.ok) {
-            const lj: any = await lr.json();
-            available = (lj.models || [])
-                .filter((m: any) => (m.supportedGenerationMethods || []).includes('generateContent') && /gemini/.test(String(m.name)))
-                .map((m: any) => String(m.name).replace(/^models\//, ''));
+            const modelList: unknown = await lr.json();
+            const modelData = isObj(modelList) && Array.isArray(modelList.models) ? modelList.models : [];
+            available = modelData
+                .filter(isObj)
+                .filter(model => Array.isArray(model.supportedGenerationMethods)
+                    && model.supportedGenerationMethods.includes('generateContent')
+                    && /gemini/.test(String(model.name)))
+                .map(model => String(model.name).replace(/^models\//, ''));
         }
     } catch { /* list is optional */ }
 
     const results = await Promise.all(wanted.map(async model => {
         const started = Date.now();
         try {
-            const gc: any = { maxOutputTokens: 64 };
+            const gc: GeminiGenerationConfig = { maxOutputTokens: 64 };
             if (/^gemini-4-/.test(model) && SEND_THINKING) gc.thinkingConfig = { thinkingLevel: THINKING };
             const r = await fetch(`${base}/models/${encodeURIComponent(model)}:generateContent`, {
                 method: 'POST',
@@ -362,8 +399,9 @@ export async function GET(req: NextRequest) {
                 signal: AbortSignal.timeout(30_000),
             });
             return { model, ok: r.ok, status: r.status, seconds: Math.round((Date.now() - started) / 100) / 10, detail: r.ok ? '' : await readDetail(r) };
-        } catch (e: any) {
-            return { model, ok: false, status: 0, seconds: Math.round((Date.now() - started) / 100) / 10, detail: e?.name === 'TimeoutError' ? 'no answer within 30 s' : (e?.name || 'error') };
+        } catch (e: unknown) {
+            const name = isObj(e) && typeof e.name === 'string' ? e.name : 'error';
+            return { model, ok: false, status: 0, seconds: Math.round((Date.now() - started) / 100) / 10, detail: name === 'TimeoutError' ? 'no answer within 30 s' : name };
         }
     }));
 
