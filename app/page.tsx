@@ -1,7 +1,7 @@
 "use client";
-import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition, useSyncExternalStore, useEffectEvent } from 'react';
-import Image from 'next/image';
-import { User as LgUser, Lock as LgLock, Eye as LgEye, EyeOff as LgEyeOff, ArrowRight as LgArrowRight, ArrowLeft as LgArrowLeft, ShieldCheck as LgShield, Users as LgUsers, AlertCircle as LgAlert, Send as LgSend, Check as LgCheck } from 'lucide-react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, startTransition } from 'react';
+import { TrendingUp, TrendingDown } from 'lucide-react';
+import { User as LgUser, Lock as LgLock, Eye as LgEye, EyeOff as LgEyeOff, ArrowRight as LgArrowRight, ArrowLeft as LgArrowLeft, ShieldCheck as LgShield, Users as LgUsers, AlertCircle as LgAlert, Send as LgSend, Check as LgCheck, Zap as LgZap, Package as LgPackage, Cloud as LgCloud, Pill as LgPill } from 'lucide-react';
 
 // ============================================================
 // MADINA MEDICINE CORNER - PROFESSIONAL PHARMACY POS SYSTEM
@@ -172,7 +172,7 @@ const CACHE_MAX_AGE_MS = 10 * 60 * 1000;
 // the old behaviour (no cache, root stream) so saving a sale can NEVER break.
 let revSupported = true;
 
-const newRev = () => `${currentTimestamp().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const newRev = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
 // key -> last raw string we hold + the revision it corresponds to
 const rawCache = new Map<string, { rev: string; value: string; at: number }>();
@@ -203,7 +203,7 @@ const fbInvalidateAll = () => {
 };
 
 // Add a fresh revision stamp for every key in a root-level PATCH body.
-const fbAttachRevs = (body: Record<string, string | null>, keys: string[]) => {
+const fbAttachRevs = (body: Record<string, any>, keys: string[]) => {
   if (!revSupported) return;
   for (const key of keys) {
     if (NO_CACHE_KEYS.has(key)) continue;
@@ -261,7 +261,7 @@ const multiPathWrite = async (
       }
       return 'failed';
     }
-    const now = currentTimestamp();
+    const now = Date.now();
     for (const key of Object.keys(revs)) {
       const v = updates[key];
       if (typeof v === 'string') rawCache.set(key, { rev: revs[key], value: v, at: now });
@@ -269,12 +269,12 @@ const multiPathWrite = async (
       knownRev[key] = revs[key];
     }
     return 'ok';
-  } catch (err: unknown) {
+  } catch (err: any) {
     // Unknown whether the server applied it: drop our cached copies so the
     // next read (or the SSE echo) fetches the truth.
     forget();
     for (const key of Object.keys(revs)) rawCache.delete(key);
-    if (errorName(err) === 'AbortError') return 'unknown';
+    if (err?.name === 'AbortError') return 'unknown';
     return 'failed';
   }
 };
@@ -295,7 +295,7 @@ const fbGet = async (key: string): Promise<string | null> => {
   if (cacheable) {
     revBefore = await fetchRev(key);
     const c = rawCache.get(key);
-    if (revBefore && c && c.rev === revBefore && currentTimestamp() - c.at < CACHE_MAX_AGE_MS) {
+    if (revBefore && c && c.rev === revBefore && Date.now() - c.at < CACHE_MAX_AGE_MS) {
       return c.value;
     }
   }
@@ -306,7 +306,7 @@ const fbGet = async (key: string): Promise<string | null> => {
     if (typeof data !== 'string') return null;
     // revBefore was read BEFORE the value: if the key changed in between,
     // the stored rev is older than the value -> next read just refetches.
-    if (cacheable && revBefore) rawCache.set(key, { rev: revBefore, value: data, at: currentTimestamp() });
+    if (cacheable && revBefore) rawCache.set(key, { rev: revBefore, value: data, at: Date.now() });
     return data;
   } catch { return null; }
 };
@@ -392,237 +392,22 @@ type TxState = 'PENDING' | 'STOCK_COMMITTED' | 'COMMITTED';
 interface TxRecord {
   state: TxState;
   soldQtyByMedId: Record<number, number>;
-  updatedMeds: MedicineRecord[];      // populated after STOCK_COMMITTED
+  updatedMeds: any[];      // populated after STOCK_COMMITTED
   invoiceId: string;
   timestamp: number;
 }
 
-type DataId = number;
-
-interface MedicineRecord {
-  id: DataId;
-  name: string;
-  generic?: string;
-  category: string;
-  stock: number;
-  price: number;
-  buyPrice: number;
-  company?: string;
-  supplier?: string;
-  expire: string;
-  rack?: string;
-  lowStockAlert?: number;
-  batchNo?: string;
-  [key: string]: unknown;
-}
-
-interface CartItemRecord extends MedicineRecord { qty: number | string; }
-interface InvoiceItemRecord {
-  id: DataId;
-  name: string;
-  qty: number | string;
-  price: number;
-  buyPrice: number;
-  [key: string]: unknown;
-}
-interface InvoiceRecord {
-  invoiceId: string;
-  transactionId?: string;
-  customer: string;
-  phone: string;
-  dateString: string;
-  timestamp: string;
-  date?: string;
-  items: InvoiceItemRecord[];
-  finalBill: number;
-  subTotal: number;
-  vat: number;
-  discount: number;
-  due: number;
-  cashReceived: number;
-  profit: number;
-  paymentMethod: string;
-  status?: string;
-  isReturned?: boolean;
-  footerMsg?: string;
-  returnDetails?: { refundedAmount: number; action: string; timestamp: string; reason: string; [key: string]: unknown } | null;
-  [key: string]: unknown;
-}
-interface DueInvoiceRecord { invoiceId: string; amount: number; date: string; }
-interface DueRecord {
-  id: DataId;
-  customerName: string;
-  phone: string;
-  totalDue: number;
-  invoices?: DueInvoiceRecord[];
-  [key: string]: unknown;
-}
-interface PurchaseRecord {
-  id: DataId;
-  voucherId?: string;
-  transactionId?: string;
-  companyName?: string;
-  medicineName: string;
-  genericName?: string;
-  category?: string;
-  batchNo?: string;
-  quantity: number;
-  expireDate: string;
-  totalCost: number;
-  paid?: number;
-  unitPrice: number;
-  retailPrice: number;
-  rackLocation?: string;
-  lowStockAlert?: number;
-  due?: number;
-  dateString?: string;
-  timestamp?: string;
-  [key: string]: unknown;
-}
-interface ExpenseRecord {
-  id: DataId;
-  transactionId?: string;
-  category: string;
-  amount: number;
-  note?: string;
-  paymentMethod?: string;
-  date?: string;
-  dateString?: string;
-  timestamp?: string;
-  [key: string]: unknown;
-}
-interface LedgerRecord {
-  id?: number;
-  paymentId?: string;
-  movementId?: string;
-  transactionId?: string;
-  invoiceId?: string;
-  originalInvoiceId?: string;
-  paymentType?: string;
-  type?: string;
-  direction?: string;
-  amount?: number;
-  cashReceived?: number;
-  dueCreated?: number;
-  paymentMethod?: string;
-  timestamp?: string;
-  dateString?: string;
-  date?: string;
-  medicineId?: DataId;
-  medicineName?: string;
-  customerName?: string;
-  phone?: string;
-  quantity?: number;
-  previousStock?: number;
-  resultingStock?: number;
-  reference?: string;
-  [key: string]: unknown;
-}
-interface AuditRecord {
-  auditId?: string;
-  timestamp: string;
-  action?: string;
-  affectedRecord?: string;
-  note?: string;
-  userRole?: string;
-  transactionId?: string;
-  deviceHint?: string;
-  [key: string]: unknown;
-}
-interface ReconciliationIssue {
-  severity: 'ERROR' | 'WARNING' | 'INFO';
-  category: string;
-  description: string;
-  detail?: unknown;
-  ts?: string;
-  [key: string]: unknown;
-}
-interface StockIssue {
-  medicineId: number;
-  name: string;
-  expectedStock: number;
-  actualStock: number;
-  diff: number;
-  lastMovement?: LedgerRecord;
-}
-interface ReconciliationReport {
-  error?: string;
-  runAt: string;
-  issueCount: number;
-  warningCount: number;
-  salesRevenue: number;
-  salesProfit: number;
-  ledgerNetCash: number;
-  dueListTotal: number;
-  cashBalanceOk: boolean;
-  dueBalanceOk: boolean;
-  stockIssues: StockIssue[];
-  invoicesList: InvoiceRecord[];
-  expenseArr: ExpenseRecord[];
-  stockMovArr: LedgerRecord[];
-  cashIn: number;
-  cashOut: number;
-  cashDiff: number;
-  dueCollected: number;
-  dueDiff: number;
-  expectedNetCash: number;
-  expectedOutstandingDue: number;
-  totalDueCollected: number;
-  totalDueCreated: number;
-  totalInvoices: number;
-  totalPurchases: number;
-  totalExpenses: number;
-  totalVat: number;
-  expenseCash: number;
-  grossRevenue: number;
-  saleTimeCash: number;
-  profitFromInvoices: number;
-  refunds: number;
-  totalDiscount: number;
-  issues: ReconciliationIssue[];
-  purchasesList: PurchaseRecord[];
-  dueCLog: LedgerRecord[];
-  cashLedgerArr: LedgerRecord[];
-  dueListArr: DueRecord[];
-  medsArr: MedicineRecord[];
-  paymentLedgerArr: LedgerRecord[];
-  [key: string]: unknown;
-}
-interface PurchaseVoucherRecord {
-  voucherId: string;
-  companyName: string;
-  dateStr: string;
-  items: PurchaseVoucherItemRecord[];
-  totalCost: number;
-  totalPaid: number;
-  totalDue: number;
-}
-interface PurchaseVoucherItemRecord {
-  id: DataId;
-  medicineName: string;
-  genericName?: string;
-  category?: string;
-  batchNo?: string;
-  expireDate?: string;
-  quantity: number;
-  unitPrice: number;
-  retailPrice: number;
-  totalCost: number;
-}
-interface ReturnedItemSummary { id: number; name: string; qtyReturned: number; pricePerUnit: number; }
-interface PurchaseVoucherView extends PurchaseVoucherRecord { voucherKey: string; logIds: number[]; }
-interface MonthlyDueRow { key: string; customerName: string; phone: string; monthDue: number; invoices: DueInvoiceRecord[]; liveDue?: DueRecord | null; remaining?: number; }
-
 const PENDING_TX_MAX_RETRIES = 4;
 
-const parseJsonArray = <T,>(raw: string | null | undefined): T[] => {
-  if (!raw) return [];
-  const parsed: unknown = JSON.parse(raw);
-  if (!Array.isArray(parsed)) throw new TypeError('Expected Firebase list data to be a JSON array.');
-  return parsed as T[];
+/** Read a single transaction record from Firebase. Returns null if not found. */
+const readTxRecord = async (transactionId: string): Promise<TxRecord | null> => {
+  try {
+    const raw = await fbGet('madina_v7_pending_tx');
+    if (!raw) return null;
+    const map: Record<string, TxRecord> = JSON.parse(raw);
+    return map[transactionId] ?? null;
+  } catch { return null; }
 };
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
 /**
  * Write (or update) a transaction record using ETag optimistic locking.
@@ -640,10 +425,10 @@ const writeTxRecord = async (
   for (let attempt = 0; attempt < PENDING_TX_MAX_RETRIES; attempt++) {
     try {
       const { data: raw, etag } = await fbGetWithETag('madina_v7_pending_tx');
-      const map: Record<string, TxRecord> = raw ? JSON.parse(raw) : {};
+      const map: Record<string, any> = raw ? JSON.parse(raw) : {};
 
       // Prune committed/stale entries older than 48 h to prevent unbounded growth
-      const cutoff = currentTimestamp() - 172800000; // 48 h
+      const cutoff = Date.now() - 172800000; // 48 h
       for (const k of Object.keys(map)) {
         if (map[k]?.timestamp && map[k].timestamp < cutoff) delete map[k];
         if (map[k]?.state === 'COMMITTED') delete map[k]; // always prune committed
@@ -657,7 +442,7 @@ const writeTxRecord = async (
         return 'ok';
       }
 
-      map[transactionId] = { ...record, timestamp: currentTimestamp() };
+      map[transactionId] = { ...record, timestamp: Date.now() };
       const serialized = JSON.stringify(map);
 
       let putResult: 'ok' | 'conflict' | 'error' | 'unknown';
@@ -694,6 +479,18 @@ const clearTxRecord = async (transactionId: string): Promise<void> => {
   }).catch(() => { /* non-critical — sale is already fully committed */ });
 };
 
+// ── Legacy aliases for any remaining call sites outside executeFinalCheckout ──
+// (The main sale flow uses writeTxRecord/readTxRecord/clearTxRecord directly.)
+const readPendingTx = async (transactionId: string) => {
+  const rec = await readTxRecord(transactionId);
+  if (!rec) return null;
+  return {
+    stockDeducted: rec.state === 'STOCK_COMMITTED' || rec.state === 'COMMITTED',
+    soldQtyByMedId: rec.soldQtyByMedId,
+    updatedMeds: rec.updatedMeds,
+  };
+};
+
 // Read ALL cloud keys at once. Used ONCE on app load (and for backups).
 // The same response also carries /_rev, so we seed the revision cache
 // from one consistent snapshot -- no second download is ever needed.
@@ -708,10 +505,10 @@ const fbGetAll = async (): Promise<Record<string, string> | null> => {
     if (!res.ok) return null;
     const data = await res.json();
     if (!data || typeof data !== 'object') return null;
-    const revs: Record<string, unknown> =
+    const revs: Record<string, any> =
       data[REV_KEY] && typeof data[REV_KEY] === 'object' ? data[REV_KEY] : {};
     const result: Record<string, string> = {};
-    const now = currentTimestamp();
+    const now = Date.now();
     for (const k of CLOUD_SYNC_KEYS) {
       if (typeof data[k] !== 'string') continue;
       result[k] = data[k];
@@ -732,7 +529,7 @@ const fbGetAll = async (): Promise<Record<string, string> | null> => {
 // Debug helper: run  __fbSizes()  in the browser console to see which
 // keys are the biggest (bytes). Handy for deciding what to trim next.
 if (typeof window !== 'undefined') {
-  (window as Window & { __fbSizes?: () => Promise<{ key: string; KB: number }[] | undefined> }).__fbSizes = async () => {
+  (window as any).__fbSizes = async () => {
     const all = await fbGetAll();
     if (!all) { console.warn('Could not read Firebase'); return; }
     const rows = Object.keys(all)
@@ -791,13 +588,13 @@ const fbConditionalPut = async (key: string, value: string, etag: string): Promi
     if (res.status === 412) return 'conflict'; // another device changed it
     if (res.ok) return 'ok';
     return 'error';
-  } catch (err: unknown) {
+  } catch (err: any) {
     // AbortError = our timeout fired AFTER the request was sent.
     // Firebase MAY have received and committed the write — we cannot
     // safely treat this as 'error' (which implies "nothing changed").
     // Return 'unknown' so callers surface this to the user instead of
     // lying "nothing was changed" when stock may have been deducted.
-    if (errorName(err) === 'AbortError') return 'unknown';
+    if (err?.name === 'AbortError') return 'unknown';
     return 'error'; // connection never established — safe failed
   }
 };
@@ -840,7 +637,7 @@ const validateAndPrepareStock = async (
   soldQtyByMedId: Record<number, number>,
   t: (en: string, bn: string) => string
 ): Promise<
-  | { ok: true; updatedMeds: MedicineRecord[]; preDeductMeds: MedicineRecord[] }
+  | { ok: true; updatedMeds: any[]; preDeductMeds: any[] }
   | { ok: false; reason: 'insufficient'; details: string[] }
   | { ok: false; reason: 'network' }
 > => {
@@ -849,14 +646,14 @@ const validateAndPrepareStock = async (
     const rawMeds = await fbGet('madina_v7_meds'); // rev-validated: only downloads if meds changed
     if (!rawMeds) return { ok: false, reason: 'network' };
 
-    let freshMeds: MedicineRecord[];
-    try { freshMeds = parseJsonArray<MedicineRecord>(rawMeds); } catch { return { ok: false, reason: 'network' }; }
+    let freshMeds: any[];
+    try { freshMeds = JSON.parse(rawMeds); } catch { return { ok: false, reason: 'network' }; }
 
     // Validate every cart item against the live stock
     const insufficientItems: string[] = [];
     for (const [medIdStr, requestedQty] of Object.entries(soldQtyByMedId)) {
       const medId = Number(medIdStr);
-      const med = freshMeds.find((m) => m.id === medId);
+      const med = freshMeds.find((m: any) => m.id === medId);
       const available = med ? (med.stock ?? 0) : 0;
       if (requestedQty > available) {
         const name = med?.name ?? `ID:${medId}`;
@@ -868,7 +665,7 @@ const validateAndPrepareStock = async (
     if (insufficientItems.length > 0) return { ok: false, reason: 'insufficient', details: insufficientItems };
 
     // Compute deducted meds array — NOT written here; returned to caller
-    const updatedMeds = freshMeds.map((m) =>
+    const updatedMeds = freshMeds.map((m: any) =>
       soldQtyByMedId[m.id]
         ? { ...m, stock: Math.max(0, m.stock - soldQtyByMedId[m.id]) }
         : m
@@ -879,6 +676,15 @@ const validateAndPrepareStock = async (
     return { ok: true, updatedMeds, preDeductMeds: freshMeds };
   }
   return { ok: false, reason: 'network' };
+};
+
+// Keep deductStockAtomically as an alias so any other call sites outside
+// executeFinalCheckout continue to compile.  The main sale path now uses
+// validateAndPrepareStock instead.
+const deductStockAtomically = validateAndPrepareStock;
+
+const fbDelete = async (key: string): Promise<boolean> => {
+  return (await multiPathWrite({ [key]: null }, 10000)) === 'ok';
 };
 
 // ── Firebase live sync (revision stream) ────────────────────
@@ -919,13 +725,12 @@ const fbListenAllLegacy = (onChange: (data: Record<string, string>) => void): ((
   let es: EventSource | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
-  const extractResult = (path: string, data: unknown): Record<string, string> => {
+  const extractResult = (path: string, data: any): Record<string, string> => {
     const result: Record<string, string> = {};
     if (!data) return result;
     if (path === '/' || path === '') {
       if (typeof data === 'object') {
-        const values = data as Record<string, unknown>;
-        for (const k of CLOUD_SYNC_KEYS) if (typeof values[k] === 'string') result[k] = values[k];
+        for (const k of CLOUD_SYNC_KEYS) if (typeof data[k] === 'string') result[k] = data[k];
       }
     } else {
       const key = path.replace(/^\//, '');
@@ -943,8 +748,8 @@ const fbListenAllLegacy = (onChange: (data: Record<string, string>) => void): ((
         if (Object.keys(result).length > 0) onChange(result);
       } catch { /* malformed event */ }
     };
-    es.addEventListener('put', onEvt);
-    es.addEventListener('patch', onEvt);
+    es.addEventListener('put', onEvt as any);
+    es.addEventListener('patch', onEvt as any);
     es.onerror = () => { es?.close(); es = null; if (!stopped) retryTimer = setTimeout(connect, 5000); };
   };
   connect();
@@ -979,7 +784,7 @@ const fbListenAll = (onChange: (data: Record<string, string>) => void): (() => v
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let retryDelay = 5000;
   let stopped = false;
-  const startedAt = currentTimestamp();
+  const startedAt = Date.now();
 
   const remoteRev: Record<string, string> = {};
   const dirty = new Set<string>();
@@ -1006,7 +811,7 @@ const fbListenAll = (onChange: (data: Record<string, string>) => void): (() => v
     const interval = intervalFor(key);
     if (interval < 0) { dirty.delete(key); return; }
     const last = lastFetchAt[key] ?? startedAt;
-    const wait = Math.max(minWait, force ? 0 : Math.max(0, last + interval - currentTimestamp()));
+    const wait = Math.max(minWait, force ? 0 : Math.max(0, last + interval - Date.now()));
     timers[key] = setTimeout(() => { delete timers[key]; void run(key); }, wait);
   };
 
@@ -1016,7 +821,7 @@ const fbListenAll = (onChange: (data: Record<string, string>) => void): (() => v
     let ok = false;
     try {
       const value = await fbGet(key); // downloads only if the rev changed
-      lastFetchAt[key] = currentTimestamp();
+      lastFetchAt[key] = Date.now();
       if (value !== null && !stopped) {
         const c = rawCache.get(key);
         if (c) knownRev[key] = c.rev;
@@ -1031,12 +836,11 @@ const fbListenAll = (onChange: (data: Record<string, string>) => void): (() => v
     if (!stopped && dirty.has(key)) schedule(key, false, ok ? 0 : 15000);
   };
 
-  const handleRevs = (path: string, data: unknown) => {
+  const handleRevs = (path: string, data: any) => {
     const updates: Record<string, string> = {};
     if (path === '/' || path === '') {
       if (data && typeof data === 'object') {
-        const revData = data as Record<string, unknown>;
-        for (const k of Object.keys(revData)) if (typeof revData[k] === 'string') updates[k] = revData[k];
+        for (const k of Object.keys(data)) if (typeof data[k] === 'string') updates[k] = data[k];
       }
     } else {
       const seg = path.replace(/^\//, '').split('/')[0];
@@ -1087,8 +891,8 @@ const fbListenAll = (onChange: (data: Record<string, string>) => void): (() => v
         handleRevs(payload.path || '/', payload.data);
       } catch { /* malformed event */ }
     };
-    es.addEventListener('put', onEvt);
-    es.addEventListener('patch', onEvt);
+    es.addEventListener('put', onEvt as any);
+    es.addEventListener('patch', onEvt as any);
     es.onerror = () => {
       es?.close();
       es = null;
@@ -1171,9 +975,7 @@ const getSharedAudioContext = (): AudioContext | null => {
   if (typeof window === 'undefined') return null;
   try {
     if (!__sharedAudioCtx || __sharedAudioCtx.state === 'closed') {
-      const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioContextClass) return null;
-      __sharedAudioCtx = new AudioContextClass();
+      __sharedAudioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
     }
     if (__sharedAudioCtx.state === 'suspended') {
       __sharedAudioCtx.resume();
@@ -1238,6 +1040,13 @@ const createSound = (type: 'success' | 'click' | 'error' | 'add' | 'login' | 'no
 };
 
 
+// Static data - defined outside component to avoid recreation on every render
+const defaultMedicines = [
+  { id: 1, name: "Napa Extend (500mg)", category: "Tablet", buyPrice: 11, price: 15, stock: 120, expire: "2027-12-01", generic: "Paracetamol", rack: "A-2", supplier: "Beximco Pharmaceuticals Ltd.", lowStockAlert: 10 },
+  { id: 2, name: "Ace Plus", category: "Tablet", buyPrice: 9, price: 12, stock: 4, expire: "2026-09-15", generic: "Paracetamol + Caffeine", rack: "A-2", supplier: "Square Pharmaceuticals Ltd.", lowStockAlert: 10 },
+  { id: 3, name: "Seclo 20mg", category: "Capsule", buyPrice: 5, price: 7, stock: 200, expire: "2025-04-10", generic: "Omeprazole", rack: "B-1", supplier: "Incepta Pharmaceuticals Ltd.", lowStockAlert: 10 },
+  { id: 4, name: "Tusca Syrup", category: "Syrup", buyPrice: 65, price: 85, stock: 45, expire: "2027-01-20", generic: "Dextromethorphan", rack: "C-4", supplier: "Sandoz", lowStockAlert: 10 }
+];
 
 const initialMedicineCompanies = [
   "Square Pharmaceuticals Ltd.", "Incepta Pharmaceuticals Ltd.", "Beximco Pharmaceuticals Ltd.",
@@ -1325,12 +1134,23 @@ const allCategories = [
 //
 // Deriving from the invoice array everywhere guarantees every device
 // and every code path always agree, and nothing is lost on Firebase re-sync.
-const computeSalesAndProfit = (invoicesList: InvoiceRecord[]) => {
-  const invoiceSales = invoicesList.reduce((sum, inv) => sum + (inv.finalBill || 0), 0);
-  const profit = invoicesList.reduce((sum, inv) => sum + (inv.profit || 0), 0);
+const computeSalesAndProfit = (invoicesList: any[], _dueCollectionLogList: any[]) => {
+  const invoiceSales = invoicesList.reduce((sum: number, inv: any) => sum + (inv.finalBill || 0), 0);
+  const profit = invoicesList.reduce((sum: number, inv: any) => sum + (inv.profit || 0), 0);
   // Cash received = cash taken at sale + due collected later.
   // Tracked in the cash ledger. Sales revenue is invoiceSales only — no double-count.
   return { sales: invoiceSales, profit };
+};
+
+// ── Cash received summary (for dashboard display) ─────────────
+// Separate from Sales Revenue: this is actual cash/digital payments received.
+const computeCashReceived = (invoicesList: any[], dueCollectionLogList: any[]) => {
+  const saleTimeCash = invoicesList.reduce((sum: number, inv: any) => {
+    // cashReceived at sale time, capped at finalBill (no over-counting change)
+    return sum + Math.min(inv.cashReceived ?? inv.finalBill ?? 0, inv.finalBill ?? 0);
+  }, 0);
+  const collectedDue = dueCollectionLogList.reduce((sum: number, log: any) => sum + (log.amount || 0), 0);
+  return saleTimeCash + collectedDue;
 };
 
 // Theme CSS variable injection (static - defined outside component)
@@ -1340,7 +1160,30 @@ const themeStyles: Record<string, React.CSSProperties> = {
 }
 
 // ============================================================
-// UNIQUE ID GENERATOR — plain `currentTimestamp()` (or `currentTimestamp() + Math.random()`)
+// CREATOR PANEL — "digital rain" backdrop columns, generated once
+// at module load (NOT inside the component) so the conditionally
+// -rendered Creator branch never has to call a Hook to produce it —
+// that would break React's rules of Hooks since that branch only
+// renders for some users on some renders.
+// ============================================================
+const MATRIX_RAIN_GLYPHS = "01アイウエオカキクケコサシスセソ#$%&<>{}[]/\\=+*";
+const MATRIX_RAIN_COLUMNS = Array.from({ length: 18 }, (_, i) => {
+  const glyphCount = 18 + Math.floor(Math.random() * 14);
+  let chars = "";
+  for (let j = 0; j < glyphCount; j++) {
+    chars += MATRIX_RAIN_GLYPHS[Math.floor(Math.random() * MATRIX_RAIN_GLYPHS.length)] + "\n";
+  }
+  return {
+    id: i,
+    left: (i / 18) * 100 + (Math.random() * 3 - 1.5),
+    duration: 9 + Math.random() * 10,
+    delay: Math.random() * -14,
+    chars,
+  };
+});
+
+// ============================================================
+// UNIQUE ID GENERATOR — plain `Date.now()` (or `Date.now() + Math.random()`)
 // collides when several list items are created in the same millisecond
 // (e.g. a bulk purchase cart with multiple line items, or a checkout that
 // logs an invoice + a due-collection entry back to back). Adding a tiny
@@ -1350,20 +1193,18 @@ const themeStyles: Record<string, React.CSSProperties> = {
 // when called thousands of times within the same millisecond.
 // ============================================================
 let __idSeq = 0;
-const currentTimestamp = () => Date.now();
-const genId = () => currentTimestamp() * 1000 + (++__idSeq % 1000);
-const errorName = (error: unknown) => error instanceof Error ? error.name :
-  error && typeof error === 'object' && 'name' in error && typeof error.name === 'string' ? error.name : '';
+const genId = () => Date.now() * 1000 + (++__idSeq % 1000);
 
 // De-duplicates an array's `id` field: if two items share the same id
 // (this could happen from old data saved before genId() existed — e.g.
-// a Bulk Purchase that used the fragile `currentTimestamp() + Math.random()`
+// a Bulk Purchase that used the fragile `Date.now() + Math.random()`
 // pattern), every item after the first one with that id gets a fresh,
 // guaranteed-unique id. This "self-heals" already-saved duplicate-id
 // data the moment it loads, instead of showing the React duplicate-key
 // warning forever.
-const dedupeIds = <T extends { id?: string | number }>(arr: T[]): { list: T[]; changed: boolean } => {
-  const seen = new Set<string | number>();
+const dedupeIds = (arr: any[]): { list: any[]; changed: boolean } => {
+  if (!Array.isArray(arr)) return { list: arr, changed: false };
+  const seen = new Set<any>();
   let changed = false;
   const list = arr.map(item => {
     if (item && item.id !== undefined && item.id !== null) {
@@ -1379,9 +1220,579 @@ const dedupeIds = <T extends { id?: string | number }>(arr: T[]): { list: T[]; c
 };
 
 
+// ── Hoisted static animation CSS (moved out of component so it
+// isn't recreated as a new string on every single re-render) ──
+const CSS_SPIN = `
+          @keyframes spin-slow { to { transform: rotate(360deg); } }
+          @keyframes pulse-ring { 0%,100%{transform:scale(1);opacity:0.6} 50%{transform:scale(1.15);opacity:0.3} }
+          @keyframes fadein { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
+        `;
+const CSS_FLOAT = `
+          @keyframes float-up { 0%{transform:translateY(100vh) scale(0);opacity:0} 10%{opacity:0.6} 90%{opacity:0.2} 100%{transform:translateY(-20px) scale(1);opacity:0} }
+          @keyframes login-slide-in { from{opacity:0;transform:translateY(30px) scale(0.97)} to{opacity:1;transform:translateY(0) scale(1)} }
+          @keyframes clock-tick { 0%{transform:scale(1)} 50%{transform:scale(1.03)} 100%{transform:scale(1)} }
+          @keyframes logo-pulse { 0%,100%{box-shadow:0 0 0 0 rgba(20,184,166,0.4)} 50%{box-shadow:0 0 0 12px rgba(20,184,166,0)} }
+          @keyframes shimmer { 0%{background-position:-200% 0} 100%{background-position:200% 0} }
+          @keyframes spin-slow { to { transform: rotate(360deg); } }
+          @keyframes fadein { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+          @keyframes shake { 0%,100%{transform:translateX(0)} 15%{transform:translateX(-8px)} 30%{transform:translateX(8px)} 45%{transform:translateX(-6px)} 60%{transform:translateX(6px)} 75%{transform:translateX(-3px)} 90%{transform:translateX(3px)} }
+          @keyframes sidebar-item { from{opacity:0;transform:translateX(-12px)} to{opacity:1;transform:translateX(0)} }
+          @keyframes tab-content { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+          @keyframes toast-in { from{opacity:0;transform:translateX(100%) scale(0.9)} to{opacity:1;transform:translateX(0) scale(1)} }
+          @keyframes badge-pop { 0%{transform:scale(1)} 50%{transform:scale(1.4)} 100%{transform:scale(1)} }
+          @keyframes counter-up { from{opacity:0;transform:translateY(6px)} to{opacity:1;transform:translateY(0)} }
+          @keyframes card-hover { from{transform:translateY(0)} to{transform:translateY(-3px)} }
+          @keyframes progress-fill { from{width:0%} to{width:var(--target-width,100%)} }
+          .animate-login-slide { animation: login-slide-in 0.5s cubic-bezier(0.22,1,0.36,1) forwards; }
+          .animate-clock { animation: clock-tick 1s ease-in-out infinite; }
+          .animate-logo-pulse { animation: logo-pulse 2s ease-in-out infinite; }
+          .animate-shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
+          .animate-sidebar-item { animation: sidebar-item 0.3s ease forwards; }
+          .animate-tab-content { animation: tab-content 0.05s ease forwards; }
+          .animate-toast-in { animation: toast-in 0.35s cubic-bezier(0.22,1,0.36,1) forwards; }
+          .animate-badge-pop { animation: badge-pop 0.3s ease; }
+          .btn-press:active { transform: scale(0.96) !important; transition: transform 0.1s; }
+          @keyframes dashEmojiFloat { 0%,100%{transform:translateY(0) rotate(0deg)} 50%{transform:translateY(-8px) rotate(6deg)} }
+          @keyframes dashEmojiPulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.2)} }
+          @keyframes dashEmojiRise { 0%,100%{transform:translateY(0) scale(1)} 40%{transform:translateY(-10px) scale(1.15)} 60%{transform:translateY(-10px) scale(1.15)} }
+          @keyframes dashEmojiWiggle { 0%,100%{transform:rotate(0deg)} 20%{transform:rotate(-12deg)} 40%{transform:rotate(12deg)} 60%{transform:rotate(-8deg)} 80%{transform:rotate(8deg)} }
+          @keyframes dashEmojiShake { 0%,100%{transform:translateX(0) rotate(0deg)} 25%{transform:translateX(-5px) rotate(-8deg)} 75%{transform:translateX(5px) rotate(8deg)} }
+          @keyframes dashEmojiSpin { 0%{transform:rotate(0deg) scale(1)} 50%{transform:rotate(180deg) scale(1.1)} 100%{transform:rotate(360deg) scale(1)} }
+          @keyframes dashEmojiPop { 0%,100%{transform:scale(1) translateY(0)} 30%{transform:scale(1.25) translateY(-5px)} 60%{transform:scale(0.9) translateY(2px)} }
+        `;
+const CSS_FLOAT_2 = `
+        @keyframes float-up { 0%{transform:translateY(100vh) scale(0);opacity:0} 10%{opacity:0.6} 90%{opacity:0.2} 100%{transform:translateY(-20px) scale(1);opacity:0} }
+        @keyframes login-slide-in { from{opacity:0;transform:translateY(30px) scale(0.97)} to{opacity:1;transform:translateY(0) scale(1)} }
+        @keyframes clock-tick { 0%{transform:scale(1)} 50%{transform:scale(1.03)} 100%{transform:scale(1)} }
+        @keyframes logo-pulse { 0%,100%{box-shadow:0 0 0 0 rgba(20,184,166,0.4)} 50%{box-shadow:0 0 0 12px rgba(20,184,166,0)} }
+        @keyframes spin-slow { to { transform: rotate(360deg); } }
+        @keyframes fadein { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+        @keyframes shake { 0%,100%{transform:translateX(0)} 15%{transform:translateX(-8px)} 30%{transform:translateX(8px)} 45%{transform:translateX(-6px)} 60%{transform:translateX(6px)} 75%{transform:translateX(-3px)} 90%{transform:translateX(3px)} }
+        @keyframes sidebar-item { from{opacity:0;transform:translateX(-12px)} to{opacity:1;transform:translateX(0)} }
+        @keyframes tab-content { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
+        @keyframes toast-in { from{opacity:0;transform:translateX(110%) scale(0.9)} to{opacity:1;transform:translateX(0) scale(1)} }
+        @keyframes toast-out { from{opacity:1;transform:translateX(0)} to{opacity:0;transform:translateX(110%)} }
+        @keyframes badge-pop { 0%{transform:scale(1)} 50%{transform:scale(1.5)} 100%{transform:scale(1)} }
+        @keyframes progress-stripe { from{background-position:40px 0} to{background-position:0 0} }
+        @keyframes header-glow { 0%,100%{box-shadow:0 1px 0 rgba(20,184,166,0)} 50%{box-shadow:0 1px 8px rgba(20,184,166,0.15)} }
+        /* ── Scroll reveal (auto-applied to cards/sections) ── */
+        .sr-auto { opacity: 0; transform: translateY(28px); transition: opacity 0.65s cubic-bezier(0.22,1,0.36,1), transform 0.65s cubic-bezier(0.22,1,0.36,1); will-change: opacity, transform; }
+        .sr-auto.sr-visible { opacity: 1; transform: translateY(0); }
+        @media (prefers-reduced-motion: reduce) {
+          .sr-auto { opacity: 1 !important; transform: none !important; transition: none !important; }
+        }
+        .animate-login-slide { animation: login-slide-in 0.5s cubic-bezier(0.22,1,0.36,1) forwards; }
+        .animate-clock { animation: clock-tick 1s ease-in-out infinite; }
+        .animate-logo-pulse { animation: logo-pulse 2s ease-in-out infinite; }
+        .animate-shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
+        .animate-sidebar-item { animation: sidebar-item 0.3s ease forwards; }
+        .animate-tab-content { animation: tab-content 0.05s ease forwards; }
+        .animate-toast-in { animation: toast-in 0.35s cubic-bezier(0.22,1,0.36,1) forwards; }
+        .animate-badge-pop { animation: badge-pop 0.3s ease; }
+        .btn-press { transition: transform 0.12s, box-shadow 0.12s; }
+        .btn-press:active { transform: scale(0.95) !important; }
+        .card-hover { transition: transform 0.2s, box-shadow 0.2s; }
+        .card-hover:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.12); }
+        @media (max-width: 768px) {
+          .ccard svg { display: none !important; }
+          .card-hover:hover { transform: none !important; box-shadow: none !important; }
+          [style*="willChange"], [style*="will-change"] { will-change: auto !important; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+        }
+        @keyframes emoji-bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-8px)} }
+        @keyframes emoji-spin { 0%{transform:rotate(0deg)} 100%{transform:rotate(360deg)} }
+        @keyframes emoji-pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.3)} }
+        @keyframes emoji-float { 0%,100%{transform:translateY(0) rotate(-5deg)} 50%{transform:translateY(-10px) rotate(5deg)} }
+        @keyframes emoji-rise { 0%,100%{transform:translateY(0) scale(1)} 50%{transform:translateY(-10px) scale(1.2)} }
+        @keyframes emoji-shake { 0%,100%{transform:rotate(0deg)} 25%{transform:rotate(-15deg)} 75%{transform:rotate(15deg)} }
+        @keyframes emoji-swing { 0%,100%{transform:rotate(-10deg)} 50%{transform:rotate(10deg)} }
+        @keyframes emoji-pop { 0%,100%{transform:scale(1)} 30%{transform:scale(1.35)} 60%{transform:scale(0.9)} }
+        .anim-bounce { animation: emoji-bounce 1.2s ease-in-out infinite; display:inline-block; }
+        .anim-spin   { animation: emoji-spin 3s linear infinite; display:inline-block; }
+        .anim-pulse  { animation: emoji-pulse 1.5s ease-in-out infinite; display:inline-block; }
+        .anim-float  { animation: emoji-float 2s ease-in-out infinite; display:inline-block; }
+        .anim-rise   { animation: emoji-rise 1.8s ease-in-out infinite; display:inline-block; }
+        .anim-shake  { animation: emoji-shake 0.8s ease-in-out infinite; display:inline-block; }
+        .anim-swing  { animation: emoji-swing 1.4s ease-in-out infinite; display:inline-block; }
+        .anim-pop    { animation: emoji-pop 1.6s ease-in-out infinite; display:inline-block; }
+        /* ── Unified professional card border system ── */
+        .ccard { border-width: 1px !important; border-style: solid !important; }
+        .cc-teal, .cc-indigo, .cc-amber, .cc-emerald, .cc-blue, .cc-red,
+        .cc-orange, .cc-violet, .cc-pink, .cc-rose, .cc-green, .cc-slate,
+        .cc-cyan, .cc-purple { border-color: #e2e8f0 !important; }
+        .dark .cc-teal, .dark .cc-indigo, .dark .cc-amber, .dark .cc-emerald,
+        .dark .cc-blue, .dark .cc-red, .dark .cc-orange, .dark .cc-violet,
+        .dark .cc-pink, .dark .cc-rose, .dark .cc-green, .dark .cc-slate,
+        .dark .cc-cyan, .dark .cc-purple { border-color: #334155 !important; }
+
+        /* ══════════════════════════════════════════════════════════
+           GLASSMORPHISM / TRANSPARENCY LAYER — site-wide
+           Applied purely via CSS on top of existing utility classes,
+           so no component markup needs to change and nothing breaks.
+           Falls back gracefully on browsers without backdrop-filter.
+           ══════════════════════════════════════════════════════════ */
+        @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+
+          /* Light-mode solid card surfaces → frosted glass */
+          .ccard.bg-white,
+          .bg-white.border-slate-200,
+          .ccard.bg-slate-50,
+          .ccard.bg-slate-100,
+          .ccard.bg-amber-50 {
+            background-color: rgba(255,255,255,0.66) !important;
+            backdrop-filter: blur(18px) saturate(180%);
+            -webkit-backdrop-filter: blur(18px) saturate(180%);
+            border-color: rgba(226,232,240,0.7) !important;
+          }
+
+          /* Dark-mode solid card surfaces → frosted glass */
+          .ccard.bg-slate-800,
+          .ccard.bg-slate-800\/60,
+          .ccard.bg-slate-800\/40,
+          .bg-slate-800.border-slate-700,
+          .ccard.bg-slate-900\/40,
+          .ccard.bg-rose-950\/50 {
+            background-color: rgba(30,41,59,0.55) !important;
+            backdrop-filter: blur(18px) saturate(180%);
+            -webkit-backdrop-filter: blur(18px) saturate(180%);
+            border-color: rgba(51,65,85,0.6) !important;
+          }
+
+          /* Sidebar navigation */
+          nav.sidebar-collapse.bg-white,
+          nav.sidebar-collapse {
+            backdrop-filter: blur(20px) saturate(160%);
+            -webkit-backdrop-filter: blur(20px) saturate(160%);
+          }
+          nav.sidebar-collapse.bg-white { background-color: rgba(255,255,255,0.72) !important; }
+          nav.sidebar-collapse.bg-slate-900\/50 { background-color: rgba(15,23,42,0.55) !important; }
+
+          /* Top header bar already uses bg-*/90 + blur — deepen it slightly */
+          .bg-white\/90.backdrop-blur-md { background-color: rgba(255,255,255,0.78) !important; }
+          .bg-slate-900\/90.backdrop-blur-md { background-color: rgba(15,23,42,0.7) !important; }
+
+          /* Modal sheets (mobile bottom sheets, receipts, etc.) */
+          .bg-white\/60.backdrop-blur-2xl { background-color: rgba(255,255,255,0.62) !important; }
+          .bg-slate-900\/50.backdrop-blur-2xl { background-color: rgba(15,23,42,0.5) !important; }
+        }
+
+        /* Subtle premium polish: soft shadow + gentle lift on glass cards */
+        .ccard {
+          box-shadow: 0 4px 24px -8px rgba(15,23,42,0.10), 0 1px 2px rgba(15,23,42,0.04);
+          transition: background-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
+        }
+        .dark .ccard, [class*="bg-slate-8"].ccard, [class*="bg-slate-9"].ccard {
+          box-shadow: 0 4px 28px -8px rgba(0,0,0,0.35), 0 1px 2px rgba(0,0,0,0.2);
+        }
+        @media (hover: hover) {
+          .ccard.card-hover:hover { box-shadow: 0 12px 32px -8px rgba(15,23,42,0.16), 0 2px 6px rgba(15,23,42,0.08); }
+        }
+        /* Input fields — colorful focus */
+        input:focus, select:focus, textarea:focus {
+          outline: none !important;
+          border-color: #14b8a6 !important;
+          box-shadow: 0 0 0 3px rgba(20,184,166,0.2) !important;
+        }
+        /* Table rows */
+        tbody tr:nth-child(even) { background-color: rgba(20,184,166,0.035); }
+        tbody tr:hover { background-color: rgba(20,184,166,0.07) !important; }
+
+        .sidebar-nav-btn { transition: all 0.18s ease; border: 2px solid transparent; border-radius: 11px; }
+        .sidebar-nav-btn:hover { padding-left: 16px !important; }
+
+        /* ── Collapsible sidebar: thin icon-rail by default, expands on hover ──
+           Was a deliberate ~0.38s "slide" animation. Sped way up per request
+           so hovering reveals the menu almost instantly. Pure CSS — no
+           JS/render logic involved, so this doesn't touch POS/Dashboard. */
+        .sidebar-collapse {
+          width: 4.5rem;
+          transition: width 0.04s linear;
+          will-change: width;
+          overflow: hidden;
+        }
+        .sidebar-collapse:hover {
+          width: 17rem;
+        }
+        .sidebar-collapse .sidebar-nav-btn:hover { padding-left: 12px !important; }
+
+        /* Auto-width reveal (grid 0fr→1fr) — always fits the text, never clips */
+        .sc-wrap {
+          display: grid;
+          grid-template-columns: 0fr;
+          min-width: 0;
+          transition: grid-template-columns 0.04s linear;
+        }
+        .sidebar-collapse:hover .sc-wrap {
+          grid-template-columns: 1fr;
+        }
+        .sc-wrap > * {
+          overflow: hidden;
+          min-width: 0;
+          white-space: nowrap;
+        }
+        .sc-fade {
+          opacity: 0;
+          transition: opacity 0.04s linear;
+        }
+        .sidebar-collapse:hover .sc-fade {
+          opacity: 1;
+          transition: opacity 0.04s linear;
+        }
+
+        .sc-row { justify-content: center; }
+        .sidebar-collapse:hover .sc-row { justify-content: space-between; }
+        .sc-row-solo { justify-content: center; }
+        .sidebar-collapse:hover .sc-row-solo { justify-content: flex-start; }
+        .sidebar-collapse .sidebar-nav-btn { gap: 0; }
+        .sidebar-collapse:hover .sidebar-nav-btn { gap: 0.5rem; }
+        .sidebar-collapse .sc-icons { gap: 0; }
+        .sidebar-collapse:hover .sc-icons { gap: 0.5rem; }
+        .sc-icons { justify-content: center; }
+        .sidebar-collapse:hover .sc-icons { justify-content: flex-start; }
+
+        .sc-heading {
+          white-space: nowrap;
+          overflow: hidden;
+          opacity: 0;
+          max-height: 0;
+          margin-bottom: 0;
+          transition: opacity 0.18s ease, max-height 0.3s ease, margin 0.3s ease;
+        }
+        .sidebar-collapse:hover .sc-heading {
+          opacity: 1;
+          max-height: 2rem;
+          margin-bottom: 0.375rem;
+          transition: opacity 0.32s ease 0.1s, max-height 0.34s ease, margin 0.34s ease;
+        }
+
+        /* Bottom clock / user info — hard swap between a compact icon and full
+           content, so nothing ever wraps or overflows the narrow collapsed rail */
+        .sc-bottom { transition: padding 0.32s ease; }
+        .sc-collapsed-only { display: flex; }
+        .sidebar-collapse:hover .sc-collapsed-only { display: none; }
+        .sc-expanded-only { display: none; }
+        .sidebar-collapse:hover .sc-expanded-only { display: block; }
+        .snav-pos     { border-width: 2px !important; border-style: solid !important; border-color: #4f46e5 !important; }
+        .snav-dash    { border-width: 2px !important; border-style: solid !important; border-color: #6366f1 !important; }
+        .snav-stock   { border-width: 2px !important; border-style: solid !important; border-color: #f59e0b !important; }
+        .snav-stockin { border-width: 2px !important; border-style: solid !important; border-color: #10b981 !important; }
+        .snav-newprod { border-width: 2px !important; border-style: solid !important; border-color: #22c55e !important; }
+        .snav-ph      { border-width: 2px !important; border-style: solid !important; border-color: #8b5cf6 !important; }
+        .snav-cph     { border-width: 2px !important; border-style: solid !important; border-color: #a78bfa !important; }
+        .snav-inv     { border-width: 2px !important; border-style: solid !important; border-color: #3b82f6 !important; }
+        .snav-due     { border-width: 2px !important; border-style: solid !important; border-color: #ef4444 !important; }
+        .snav-duecol  { border-width: 2px !important; border-style: solid !important; border-color: #10b981 !important; }
+        .snav-report  { border-width: 2px !important; border-style: solid !important; border-color: #f97316 !important; }
+        .snav-ret     { border-width: 2px !important; border-style: solid !important; border-color: #ec4899 !important; }
+        .snav-set     { border-width: 2px !important; border-style: solid !important; border-color: #64748b !important; }
+        .snav-perm    { border-width: 2px !important; border-style: solid !important; border-color: #f43f5e !important; }
+        .snav-closing { border-width: 2px !important; border-style: solid !important; border-color: #a855f7 !important; }
+        .snav-daily   { border-width: 2px !important; border-style: solid !important; border-color: #0ea5e9 !important; }
+        .snav-monthly { border-width: 2px !important; border-style: solid !important; border-color: #7c3aed !important; }
+        .snav-exp     { border-width: 2px !important; border-style: solid !important; border-color: #f43f5e !important; }
+        .snav-pos.bg-indigo-500,.snav-dash.bg-indigo-500,.snav-stock.bg-indigo-500,
+        .snav-stockin.bg-indigo-500,.snav-newprod.bg-indigo-500,.snav-ph.bg-indigo-500,.snav-cph.bg-indigo-500,
+        .snav-inv.bg-indigo-500,.snav-due.bg-indigo-500,.snav-duecol.bg-indigo-500,.snav-report.bg-indigo-500,
+        .snav-ret.bg-indigo-500,.snav-set.bg-indigo-500,.snav-perm.bg-indigo-500,.snav-closing.bg-indigo-500,.snav-exp.bg-indigo-500
+        { border-color: rgba(255,255,255,0.45) !important; box-shadow: 0 0 10px rgba(20,184,166,0.35); }
+        @media print {
+          .receipt-print, .receipt-print * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
+          .cph-print-report, .cph-print-report * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
+          .cph-print-report { position: static !important; }
+          @page { size: auto; margin: 10mm; }
+          body, html { background: #fff !important; }
+
+          /* Make all printed receipt/report text clear & bold — easy to read on paper */
+          .receipt-print *, .cph-print-report * {
+            font-weight: 600 !important;
+            opacity: 1 !important;
+          }
+          .receipt-print .text-slate-200, .cph-print-report .text-slate-200,
+          .receipt-print .text-slate-300, .cph-print-report .text-slate-300,
+          .receipt-print .text-slate-400, .cph-print-report .text-slate-400,
+          .receipt-print .text-slate-500, .cph-print-report .text-slate-500,
+          .receipt-print .text-slate-600, .cph-print-report .text-slate-600 {
+            color: #1e293b !important;
+          }
+          .receipt-print .font-semibold, .cph-print-report .font-semibold,
+          .receipt-print .font-bold, .cph-print-report .font-bold,
+          .receipt-print .font-black, .cph-print-report .font-black,
+          .receipt-print th, .cph-print-report th {
+            font-weight: 800 !important;
+          }
+          .receipt-print .text-sm, .cph-print-report .text-sm {
+            font-size: 0.95rem !important;
+            line-height: 1.5 !important;
+          }
+          .receipt-print table, .cph-print-report table { font-size: 0.95rem !important; }
+        }
+      `;
+const CSS_BAGFLOAT = `
+                        @keyframes bagFloat{0%,100%{transform:translateY(0) rotate(-1.2deg) scale(1)}50%{transform:translateY(-4.8px) rotate(1.2deg) scale(1.024)}}
+                        @keyframes bagGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                        @keyframes coinSpin1{0%{transform:translateY(-10.8px) scaleX(1);opacity:0}15%{opacity:1}40%{transform:translateY(1.2px) scaleX(-1);opacity:1}70%{transform:translateY(6px) scaleX(1);opacity:1}85%,100%{transform:translateY(8.4px);opacity:0}}
+                        @keyframes coinSpin2{0%{transform:translateY(-8.4px) scaleX(1);opacity:0}20%{opacity:1}45%{transform:translateY(1.2px) scaleX(-1);opacity:1}75%{transform:translateY(4.8px) scaleX(1);opacity:1}90%,100%{opacity:0}}
+                        @keyframes coinSpin3{0%{transform:translateY(-12px) scaleX(1);opacity:0}10%{opacity:1}38%{transform:translateY(1.2px) scaleX(-1);opacity:1}65%{transform:translateY(7.2px) scaleX(1);opacity:1}80%,100%{opacity:0}}
+                        @keyframes shimmer{0%,100%{opacity:0.15}50%{opacity:0.55}}
+                        @keyframes sparkle1{0%,100%{transform:scale(0.4) rotate(0deg);opacity:0}40%,60%{transform:scale(1.12) rotate(180deg);opacity:1}}
+                        @keyframes sparkle2{0%,100%{transform:scale(0.4) rotate(0deg);opacity:0}30%,70%{transform:scale(1) rotate(54deg);opacity:0.9}}
+                        #mbag{animation:bagFloat 3.2s ease-in-out infinite,bagGlow 3.2s ease-in-out infinite;transform-origin:32px 38px;will-change:transform}
+                        #c1{animation:coinSpin1 3.2s 0.16s ease-in infinite;transform-origin:20px 18px;will-change:transform}
+                        #c2{animation:coinSpin2 3.2s 0.88s ease-in infinite;transform-origin:36px 14px;will-change:transform}
+                        #c3{animation:coinSpin3 3.2s 1.44s ease-in infinite;transform-origin:44px 22px;will-change:transform}
+                        #sh1{animation:shimmer 3.2s 0s ease-in-out infinite}
+                        #sh2{animation:shimmer 3.2s 0.64s ease-in-out infinite}
+                        #sp1{animation:sparkle1 3.2s 0.32s ease-in-out infinite;transform-origin:12px 12px;will-change:transform}
+                        #sp2{animation:sparkle2 3.2s 1.28s ease-in-out infinite;transform-origin:50px 10px;will-change:transform}
+                      `;
+const CSS_CALFLOAT = `
+                        @keyframes calFloat{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-3.6px) scale(1.03)}}
+                        @keyframes calGlow{0%,100%{opacity:0.85}50%{opacity:1}}
+                        @keyframes dateFlip{0%,30%{opacity:1;transform:scaleY(1)}40%{opacity:0;transform:scaleY(0)}50%{opacity:1;transform:scaleY(1)}100%{opacity:1}}
+                        @keyframes ringRotate{0%{transform:rotate(0deg)}100%{transform:rotate(360deg)}}
+                        @keyframes dotPulse{0%,100%{opacity:0.3;transform:scale(1)}50%{opacity:1;transform:scale(1.24)}}
+                        @keyframes pageFlip{0%,60%{transform:scaleY(1)}70%{transform:scaleY(0)}80%{transform:scaleY(1)}100%{transform:scaleY(1)}}
+                        #cal{animation:calFloat 3.52s ease-in-out infinite,calGlow 3.52s ease-in-out infinite;transform-origin:32px 36px;will-change:transform}
+                        #dt{animation:dateFlip 4.8s 0.8s ease-in-out infinite;transform-origin:32px 42px;will-change:transform}
+                        #ring{animation:ringRotate 12.8s linear infinite;transform-origin:32px 32px;will-change:transform}
+                        #d1{animation:dotPulse 1.92s 0s ease-in-out infinite;will-change:transform}
+                        #d2{animation:dotPulse 1.92s 0.48s ease-in-out infinite;will-change:transform}
+                        #d3{animation:dotPulse 1.92s 0.96s ease-in-out infinite;will-change:transform}
+                        #page{animation:pageFlip 4.8s 1.6s ease-in-out infinite;transform-origin:32px 30px;will-change:transform}
+                      `;
+const CSS_B1GROW = `
+                          @keyframes b1grow{0%,100%{transform:scaleY(0.6)}50%{transform:scaleY(1.09)}}
+                          @keyframes b2grow{0%,100%{transform:scaleY(0.7)}50%{transform:scaleY(1.12)}}
+                          @keyframes b3grow{0%,100%{transform:scaleY(0.8)}50%{transform:scaleY(1.15)}}
+                          @keyframes arrDash{0%,100%{transform:translate(0,0) scale(1)}40%{transform:translate(6px,-7px) scale(1.06)}60%{transform:translate(6px,-7px) scale(1.06)}}
+                          @keyframes baseGlow{0%,100%{opacity:0.4}50%{opacity:0.9}}
+                          @keyframes shimBars{0%{opacity:0.1}50%{opacity:0.5}100%{opacity:0.1}}
+                          @keyframes particle{0%{transform:translate(0,0);opacity:0.8}100%{transform:translate(var(--px),var(--py));opacity:0}}
+                          #b1{animation:b1grow 2.88s 0s ease-in-out infinite;transform-origin:14px 48px;will-change:transform}
+                          #b2{animation:b2grow 2.88s 0.32s ease-in-out infinite;transform-origin:27px 48px;will-change:transform}
+                          #b3{animation:b3grow 2.88s 0.64s ease-in-out infinite;transform-origin:40px 48px;will-change:transform}
+                          #arr{animation:arrDash 2.56s ease-in-out infinite;will-change:transform}
+                          #base{animation:baseGlow 2.88s ease-in-out infinite}
+                          #p1{--px:-8px;--py:-12px;animation:particle 1.92s 0.48s ease-out infinite;transform-origin:44px 14px;will-change:transform}
+                          #p2{--px:8px;--py:-10px;animation:particle 1.92s 1.12s ease-out infinite;transform-origin:44px 14px;will-change:transform}
+                          #p3{--px:2px;--py:-14px;animation:particle 1.92s 1.76s ease-out infinite;transform-origin:44px 14px;will-change:transform}
+                        `;
+const CSS_RKTLAUNCH = `
+                          @keyframes rktLaunch{0%,100%{transform:translateY(0) rotate(0deg)}35%{transform:translateY(-7.8px) rotate(-1.8deg)}65%{transform:translateY(-7.8px) rotate(1.8deg)}}
+                          @keyframes fireFlick{0%,100%{transform:scaleY(1) scaleX(1)}25%{transform:scaleY(1.36) scaleX(0.7)}50%{transform:scaleY(0.8) scaleX(1.15)}75%{transform:scaleY(1.3) scaleX(0.75)}}
+                          @keyframes smoke1Up{0%{transform:translateY(0) scale(0.88);opacity:0.5}100%{transform:translateY(-13.2px) scale(1.48);opacity:0}}
+                          @keyframes smoke2Up{0%{transform:translateY(0) scale(0.82);opacity:0.4}100%{transform:translateY(-10.8px) scale(1.3);opacity:0}}
+                          @keyframes orbitDot{0%{transform:rotate(0deg) translateX(20px) rotate(0deg);opacity:0.6}100%{transform:rotate(360deg) translateX(20px) rotate(-360deg);opacity:0.6}}
+                          @keyframes orbitDot2{0%{transform:rotate(72deg) translateX(18px) rotate(-72deg);opacity:0.4}100%{transform:rotate(480deg) translateX(18px) rotate(-480deg);opacity:0.4}}
+                          @keyframes rktGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                          #rkt{animation:rktLaunch 3.2s ease-in-out infinite,rktGlow 3.2s ease-in-out infinite;transform-origin:32px 40px;will-change:transform}
+                          #fire{animation:fireFlick 0.288s linear infinite;transform-origin:32px 48px;will-change:transform}
+                          #sm1{animation:smoke1Up 1.28s 0s ease-out infinite;will-change:transform}
+                          #sm2{animation:smoke2Up 1.28s 0.448s ease-out infinite;will-change:transform}
+                          #od1{animation:orbitDot 6.4s linear infinite;transform-origin:32px 28px;will-change:transform}
+                          #od2{animation:orbitDot2 6.4s linear infinite;transform-origin:32px 28px;will-change:transform}
+                        `;
+const CSS_CARTROLL = `
+                          @keyframes cartRoll{0%,100%{transform:translateX(0)}25%{transform:translateX(3px)}75%{transform:translateX(-2px)}}
+                          @keyframes cartGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                          @keyframes wheelSpin{0%{transform:rotate(0deg)}100%{transform:rotate(360deg)}}
+                          @keyframes it1Jump{0%,70%,100%{transform:translateY(0) rotate(0deg)}35%{transform:translateY(-6px) rotate(-4.8deg)}}
+                          @keyframes it2Jump{0%,70%,100%{transform:translateY(0) rotate(0deg)}35%{transform:translateY(-8.4px) rotate(3deg)}}
+                          @keyframes it3Jump{0%,70%,100%{transform:translateY(0) rotate(0deg)}35%{transform:translateY(-5.4px) rotate(-3deg)}}
+                          @keyframes plusPop{0%,100%{transform:scale(0.4);opacity:0}50%{transform:scale(1.18);opacity:1}}
+                          #cart{animation:cartRoll 2.24s ease-in-out infinite,cartGlow 2.88s ease-in-out infinite;will-change:transform}
+                          #w1{animation:wheelSpin 1.6s linear infinite;transform-origin:22px 47px;will-change:transform}
+                          #w2{animation:wheelSpin 1.6s linear infinite;transform-origin:44px 47px;will-change:transform}
+                          #it1{animation:it1Jump 2.56s 0s ease-in-out infinite;transform-origin:22px 24px;will-change:transform}
+                          #it2{animation:it2Jump 2.56s 0.32s ease-in-out infinite;transform-origin:32px 20px;will-change:transform}
+                          #it3{animation:it3Jump 2.56s 0.64s ease-in-out infinite;transform-origin:42px 24px;will-change:transform}
+                          #plus{animation:plusPop 2.56s 1.28s ease-in-out infinite;transform-origin:54px 12px;will-change:transform}
+                        `;
+const CSS_BAGSWING = `
+                          @keyframes bagSwing{0%,100%{transform:rotate(-4.8deg) translateY(0)}25%{transform:rotate(4.8deg) translateY(-1.8px)}50%{transform:rotate(-3.6deg) translateY(-0.6px)}75%{transform:rotate(3.6deg) translateY(-1.2px)}}
+                          @keyframes tagBounce{0%,100%{transform:translateY(0) rotate(-6deg)}50%{transform:translateY(-4.2px) rotate(6deg)}}
+                          @keyframes bagGlow{0%,100%{opacity:0.85}50%{opacity:1}}
+                          @keyframes checkPop{0%,60%,100%{transform:scale(0.4);opacity:0}75%{transform:scale(1.18);opacity:1}90%{transform:scale(1);opacity:1}}
+                          @keyframes shimBag{0%,100%{opacity:0.1}50%{opacity:0.4}}
+                          #bag{animation:bagSwing 3.2s ease-in-out infinite,bagGlow 3.2s ease-in-out infinite;transform-origin:32px 22px;will-change:transform}
+                          #tag{animation:tagBounce 3.2s 0.48s ease-in-out infinite;transform-origin:43px 14px;will-change:transform}
+                          #chk{animation:checkPop 4.8s 0.8s ease-in-out infinite;transform-origin:32px 38px;will-change:transform}
+                          #shbag{animation:shimBag 3.2s ease-in-out infinite}
+                        `;
+const CSS_HGSPIN = `
+                        @keyframes hgSpin{0%,40%{transform:rotate(0deg)}60%,100%{transform:rotate(180deg)}}
+                        @keyframes sandFill{0%{transform:scaleY(0);opacity:0}10%{opacity:1}80%{transform:scaleY(1);opacity:1}95%,100%{opacity:0}}
+                        @keyframes sandDrop{0%,30%{transform:translateY(0);opacity:1}85%,100%{transform:translateY(10.8px);opacity:0}}
+                        @keyframes ripple1{0%{transform:scale(0.7);opacity:0.6}100%{transform:scale(1.48);opacity:0}}
+                        @keyframes ripple2{0%{transform:scale(0.7);opacity:0.4}100%{transform:scale(1.72);opacity:0}}
+                        @keyframes glassGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                        #hg{animation:hgSpin 6.4s 0.8s cubic-bezier(0.4,0,0.2,1) infinite,glassGlow 3.2s ease-in-out infinite;transform-origin:32px 32px;will-change:transform}
+                        #sf{animation:sandFill 3.2s 0.8s ease-in infinite;transform-origin:32px 20px}
+                        #sd{animation:sandDrop 3.2s 0.8s ease-in infinite}
+                        #rip1{animation:ripple1 3.2s 0s ease-out infinite}
+                        #rip2{animation:ripple2 3.2s 0.96s ease-out infinite}
+                      `;
+const CSS_CLIPSHAKE = `
+                        @keyframes clipShake{0%,100%{transform:rotate(0deg)}15%{transform:rotate(-4.2deg)}30%{transform:rotate(4.2deg)}45%{transform:rotate(-2.4deg)}60%{transform:rotate(2.4deg)}75%,100%{transform:rotate(0deg)}}
+                        @keyframes clipGlow{0%,100%{opacity:0.85}50%{opacity:1}}
+                        @keyframes alertPulse{0%,100%{transform:scale(1);opacity:0.8}50%{transform:scale(1.24);opacity:1}}
+                        @keyframes alertRing{0%{transform:scale(1);opacity:0.5}100%{transform:scale(1.54);opacity:0}}
+                        @keyframes lineWrite1{0%{stroke-dashoffset:22}60%,100%{stroke-dashoffset:0}}
+                        @keyframes lineWrite2{0%,20%{stroke-dashoffset:18}80%,100%{stroke-dashoffset:0}}
+                        @keyframes lineWrite3{0%,40%{stroke-dashoffset:14}100%{stroke-dashoffset:0}}
+                        @keyframes penMove{0%{transform:translate(0,0)}33%{transform:translate(4px,8px)}66%{transform:translate(0px,16px)}100%{transform:translate(0,0)}}
+                        #clip{animation:clipShake 4.48s ease-in-out infinite,clipGlow 3.2s ease-in-out infinite;transform-origin:32px 36px;will-change:transform}
+                        #al{animation:alertPulse 1.6s ease-in-out infinite}
+                        #alring{animation:alertRing 1.6s ease-out infinite}
+                        #l1{animation:lineWrite1 4.48s ease-in-out infinite;stroke-dasharray:22}
+                        #l2{animation:lineWrite2 4.48s ease-in-out infinite;stroke-dasharray:18}
+                        #l3{animation:lineWrite3 4.48s ease-in-out infinite;stroke-dasharray:14}
+                        #pen{animation:penMove 4.48s ease-in-out infinite}
+                      `;
+const CSS_PHVIB = `
+                          @keyframes phVib{0%,80%,100%{transform:rotate(0deg)}10%{transform:rotate(-7.2deg)}20%{transform:rotate(7.2deg)}30%{transform:rotate(-4.8deg)}40%{transform:rotate(4.8deg)}50%{transform:rotate(-3deg)}60%{transform:rotate(3deg)}}
+                          @keyframes phGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                          @keyframes ping1{0%{transform:scale(0.88);opacity:0.8}100%{transform:scale(2.2);opacity:0}}
+                          @keyframes ping2{0%{transform:scale(0.88);opacity:0.6}100%{transform:scale(2.5);opacity:0}}
+                          @keyframes coinPop{0%,70%,100%{transform:translateY(0) scale(0.4);opacity:0}78%{transform:translateY(-7.2px) scale(1.18);opacity:1}90%{transform:translateY(-9.6px) scale(1);opacity:0.8}98%{opacity:0}}
+                          @keyframes screenFlash{0%,85%,100%{opacity:0.55}88%{opacity:0.9}}
+                          #ph{animation:phVib 4s ease-in-out infinite,phGlow 3.2s ease-in-out infinite;transform-origin:32px 32px;will-change:transform}
+                          #p1{animation:ping1 2.56s 0s ease-out infinite;transform-origin:46px 15px;will-change:transform}
+                          #p2{animation:ping2 2.56s 0.72s ease-out infinite;transform-origin:46px 15px;will-change:transform}
+                          #cn{animation:coinPop 4s ease-in-out infinite;transform-origin:32px 20px;will-change:transform}
+                          #scr{animation:screenFlash 4s ease-in-out infinite}
+                        `;
+const CSS_CARDPOP = `
+                          @keyframes cardPop{0%,100%{transform:translateY(0) rotate(-2.4deg) scale(1)}50%{transform:translateY(-6px) rotate(2.4deg) scale(1.036)}}
+                          @keyframes cardGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                          @keyframes chipShine{0%,100%{opacity:0.35;transform:scale(1)}50%{opacity:0.85;transform:scale(1.03)}}
+                          @keyframes waveFlow{0%{transform:translateX(-14px);opacity:0}40%{opacity:0.7}100%{transform:translateX(14px);opacity:0}}
+                          @keyframes tapRipple{0%{transform:scale(0.7);opacity:0.7}100%{transform:scale(1.72);opacity:0}}
+                          @keyframes tapRipple2{0%{transform:scale(0.7);opacity:0.5}100%{transform:scale(2.08);opacity:0}}
+                          #crd{animation:cardPop 3.2s ease-in-out infinite,cardGlow 3.2s ease-in-out infinite;will-change:transform}
+                          #chip{animation:chipShine 3.2s ease-in-out infinite;will-change:transform}
+                          #wave{animation:waveFlow 3.2s 0.8s ease-in-out infinite;will-change:transform}
+                          #tr1{animation:tapRipple 2.4s 1.6s ease-out infinite;transform-origin:50px 12px;will-change:transform}
+                          #tr2{animation:tapRipple2 2.4s 2.08s ease-out infinite;transform-origin:50px 12px;will-change:transform}
+                        `;
+const CSS_CIRCLEPULSE = `
+                        @keyframes circlePulse{0%,100%{transform:scale(1);opacity:0.5}50%{transform:scale(1.072);opacity:0.88}}
+                        @keyframes circleGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                        @keyframes checkDraw{0%{stroke-dashoffset:70;opacity:0.2}50%,100%{stroke-dashoffset:0;opacity:1}}
+                        @keyframes sp1Pop{0%,55%,100%{transform:scale(0.4) rotate(0deg);opacity:0}68%{transform:scale(1.24) rotate(27deg);opacity:1}85%{transform:scale(1) rotate(18deg);opacity:0.8}95%{opacity:0}}
+                        @keyframes sp2Pop{0%,60%,100%{transform:scale(0.4);opacity:0}72%{transform:scale(1.18);opacity:1}88%{transform:scale(1);opacity:0.8}96%{opacity:0}}
+                        @keyframes sp3Pop{0%,65%,100%{transform:scale(0.4);opacity:0}76%{transform:scale(1.3);opacity:1}90%{transform:scale(1);opacity:0.8}97%{opacity:0}}
+                        @keyframes burstLine{0%,50%{stroke-dashoffset:20;opacity:0}70%{stroke-dashoffset:0;opacity:1}90%,100%{opacity:0}}
+                        #chkc{animation:circlePulse 2.56s ease-in-out infinite,circleGlow 2.56s ease-in-out infinite;transform-origin:32px 32px;will-change:transform}
+                        #chkm{stroke-dasharray:70;animation:checkDraw 2.56s ease-in-out infinite}
+                        #sp1{animation:sp1Pop 2.56s 1.12s ease-out infinite;transform-origin:12px 14px;will-change:transform}
+                        #sp2{animation:sp2Pop 2.56s 1.44s ease-out infinite;transform-origin:50px 16px;will-change:transform}
+                        #sp3{animation:sp3Pop 2.56s 1.76s ease-out infinite;transform-origin:32px 6px}
+                        #bl1{stroke-dasharray:20;animation:burstLine 2.56s 1.2s ease-out infinite;transform-origin:10px 22px}
+                        #bl2{stroke-dasharray:20;animation:burstLine 2.56s 1.44s ease-out infinite;transform-origin:54px 22px}
+                      `;
+const CSS_WLTOPEN = `
+                        @keyframes wltOpen{0%,100%{transform:scaleY(1) rotate(-1.2deg)}50%{transform:scaleY(1.042) rotate(1.2deg)}}
+                        @keyframes wltGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                        @keyframes cf1Fly{0%{transform:translate(0,0) scale(0.4);opacity:0}18%{transform:translate(-6px,-14px) scale(1.12);opacity:1}65%{transform:translate(-12px,-28px) scale(0.88);opacity:0.6}100%{transform:translate(-16px,-38px) scale(0.4);opacity:0}}
+                        @keyframes cf2Fly{0%{transform:translate(0,0) scale(0.4);opacity:0}22%{transform:translate(5px,-12px) scale(1.06);opacity:1}70%{transform:translate(12px,-24px) scale(0.88);opacity:0.5}100%{transform:translate(16px,-34px) scale(0.4);opacity:0}}
+                        @keyframes cf3Fly{0%{transform:translate(0,0) scale(0.4);opacity:0}30%{transform:translate(0px,-16px) scale(1.18);opacity:1}75%{transform:translate(4px,-30px) scale(0.82);opacity:0.4}100%{transform:translate(6px,-40px) scale(0.4);opacity:0}}
+                        @keyframes coinShine{0%,100%{opacity:0.6}50%{opacity:1}}
+                        #wlt{animation:wltOpen 3.52s ease-in-out infinite,wltGlow 3.2s ease-in-out infinite;will-change:transform}
+                        #cf1{animation:cf1Fly 3.52s 0.48s ease-out infinite;transform-origin:32px 24px;will-change:transform}
+                        #cf2{animation:cf2Fly 3.52s 1.12s ease-out infinite;transform-origin:32px 24px;will-change:transform}
+                        #cf3{animation:cf3Fly 3.52s 1.76s ease-out infinite;transform-origin:32px 24px}
+                        #cs{animation:coinShine 3.2s ease-in-out infinite}
+                      `;
+const CSS_STARSPIN = `
+                          @keyframes starSpin{0%{transform:rotate(0deg) scale(1)}40%{transform:rotate(180deg) scale(1.108)}100%{transform:rotate(360deg) scale(1)}}
+                          @keyframes starGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                          @keyframes twinkle1{0%,100%{opacity:0.2;transform:scale(0.76) rotate(0deg)}50%{opacity:1;transform:scale(1.18) rotate(9deg)}}
+                          @keyframes twinkle2{0%,100%{opacity:0.3;transform:scale(0.82)}50%{opacity:0.9;transform:scale(1.12)}}
+                          @keyframes twinkle3{0%,100%{opacity:0.15;transform:scale(0.7) rotate(0deg)}50%{opacity:0.8;transform:scale(1.06) rotate(-6deg)}}
+                          @keyframes orbitDot{0%{transform:rotate(0deg) translateX(28px) rotate(0deg)}100%{transform:rotate(360deg) translateX(28px) rotate(-360deg)}}
+                          #star{animation:starSpin 6.4s linear infinite,starGlow 3.2s ease-in-out infinite;transform-origin:32px 32px;will-change:transform}
+                          #t1{animation:twinkle1 2.4s 0s ease-in-out infinite;transform-origin:8px 12px;will-change:transform}
+                          #t2{animation:twinkle2 2.4s 0.72s ease-in-out infinite;transform-origin:52px 16px;will-change:transform}
+                          #t3{animation:twinkle3 2.4s 1.44s ease-in-out infinite;transform-origin:8px 52px;will-change:transform}
+                          #t4{animation:twinkle1 2.4s 2.08s ease-in-out infinite;transform-origin:52px 50px;will-change:transform}
+                          #od{animation:orbitDot 8s linear infinite;transform-origin:32px 32px}
+                        `;
+const CSS_BOXBOUNCE = `
+                          @keyframes boxBounce{0%,100%{transform:translateY(0) rotate(0deg)}35%{transform:translateY(-7.2px) rotate(-3deg)}60%{transform:translateY(-7.2px) rotate(-2.4deg)}}
+                          @keyframes boxGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                          @keyframes lidOpen{0%,100%{transform:scaleY(1)}45%,65%{transform:scaleY(0.15)}}
+                          @keyframes itemRise{0%,30%,100%{transform:translateY(0);opacity:0}42%{transform:translateY(-10.8px);opacity:1}68%{transform:translateY(-13.2px);opacity:0.7}80%,90%{opacity:0}}
+                          @keyframes shimBox{0%,100%{opacity:0.1}50%{opacity:0.4}}
+                          @keyframes dustPuff{0%{transform:scale(0.7);opacity:0.6}100%{transform:scale(1.6);opacity:0}}
+                          #box{animation:boxBounce 3.52s ease-in-out infinite,boxGlow 3.2s ease-in-out infinite;will-change:transform}
+                          #lid{animation:lidOpen 3.52s ease-in-out infinite;transform-origin:32px 20px;will-change:transform}
+                          #item{animation:itemRise 3.52s ease-in-out infinite;will-change:transform}
+                          #shb{animation:shimBox 3.2s ease-in-out infinite}
+                          #dp1{animation:dustPuff 3.52s 0.64s ease-out infinite;transform-origin:20px 48px;will-change:transform}
+                          #dp2{animation:dustPuff 3.52s 0.96s ease-out infinite;transform-origin:44px 48px;will-change:transform}
+                        `;
+const CSS_TROPSHAKE = `
+                          @keyframes tropShake{0%,100%{transform:rotate(0deg) scale(1)}15%{transform:rotate(-4.2deg) scale(1.03)}30%{transform:rotate(4.2deg) scale(1.03)}45%{transform:rotate(-2.4deg)}60%{transform:rotate(2.4deg)}75%,100%{transform:rotate(0deg) scale(1)}}
+                          @keyframes tropGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                          @keyframes glowRing{0%,100%{r:22;opacity:0.07}50%{r:26;opacity:0.22}}
+                          @keyframes star1Fly{0%{transform:translate(0,0) scale(0.4) rotate(0deg);opacity:0}25%{opacity:1;transform:scale(1.18)}100%{transform:translate(-14px,-16px) scale(0.4) rotate(180deg);opacity:0}}
+                          @keyframes star2Fly{0%{transform:translate(0,0) scale(0.4) rotate(0deg);opacity:0}30%{opacity:1;transform:scale(1.12)}100%{transform:translate(16px,-18px) scale(0.4) rotate(-180deg);opacity:0}}
+                          @keyframes star3Fly{0%{transform:translate(0,0) scale(0.4) rotate(0deg);opacity:0}20%{opacity:1;transform:scale(1.24)}100%{transform:translate(2px,-22px) scale(0.4) rotate(72deg);opacity:0}}
+                          @keyframes confetti1{0%{transform:translate(0,0) rotate(0deg);opacity:0}20%{opacity:1}100%{transform:translate(-18px,-8px) rotate(180deg);opacity:0}}
+                          @keyframes confetti2{0%{transform:translate(0,0) rotate(0deg);opacity:0}25%{opacity:1}100%{transform:translate(18px,-6px) rotate(-180deg);opacity:0}}
+                          #trop{animation:tropShake 4.8s ease-in-out infinite,tropGlow 3.2s ease-in-out infinite;transform-origin:32px 34px;will-change:transform}
+                          #glow{animation:glowRing 4s ease-in-out infinite;will-change:transform}
+                          #s1{animation:star1Fly 3.2s 0s ease-out infinite;transform-origin:16px 12px;will-change:transform}
+                          #s2{animation:star2Fly 3.2s 0.88s ease-out infinite;transform-origin:48px 14px;will-change:transform}
+                          #s3{animation:star3Fly 3.2s 1.76s ease-out infinite;transform-origin:32px 8px;will-change:transform}
+                          #cf1{animation:confetti1 3.2s 0.48s ease-out infinite;transform-origin:10px 20px;will-change:transform}
+                          #cf2{animation:confetti2 3.2s 1.28s ease-out infinite;transform-origin:54px 18px;will-change:transform}
+                        `;
+const CSS_WARNSHAKE = `
+                          @keyframes warnShake{0%,100%{transform:rotate(0deg) scale(1)}8%{transform:rotate(-6deg) scale(1.048)}16%{transform:rotate(6deg) scale(1.048)}24%{transform:rotate(-4.2deg)}32%{transform:rotate(4.2deg)}40%,100%{transform:rotate(0deg) scale(1)}}
+                          @keyframes warnGlow{0%,100%{opacity:0.88}50%{opacity:1}}
+                          @keyframes bangBlink{0%,100%{opacity:1;transform:scaleY(1)}50%{opacity:0.15;transform:scaleY(0.5)}}
+                          @keyframes sw1Grow{0%{transform:scale(0.64);opacity:0.7}100%{transform:scale(1.48);opacity:0}}
+                          @keyframes sw2Grow{0%{transform:scale(0.64);opacity:0.5}100%{transform:scale(1.72);opacity:0}}
+                          @keyframes sw3Grow{0%{transform:scale(0.64);opacity:0.3}100%{transform:scale(1.96);opacity:0}}
+                          @keyframes lightFlash{0%,90%,100%{opacity:0}45%,55%{opacity:0.4}}
+                          #wrn{animation:warnShake 3.52s ease-in-out infinite,warnGlow 3.52s ease-in-out infinite;transform-origin:32px 34px;will-change:transform}
+                          #bang{animation:bangBlink 0.88s ease-in-out infinite;will-change:transform}
+                          #sw1{animation:sw1Grow 2.24s 0s ease-out infinite;transform-origin:32px 32px;will-change:transform}
+                          #sw2{animation:sw2Grow 2.24s 0.56s ease-out infinite;transform-origin:32px 32px;will-change:transform}
+                          #sw3{animation:sw3Grow 2.24s 1.12s ease-out infinite;transform-origin:32px 32px;will-change:transform}
+                          #flash{animation:lightFlash 3.52s ease-in-out infinite;will-change:transform}
+                        `;
+const CSS_TAGWIGGLE = `
+                        @keyframes tagWiggle{0%,100%{transform:rotate(-3.6deg) scale(1)}50%{transform:rotate(3.6deg) scale(1.048)}}
+                        @keyframes pctPop{0%,100%{transform:scale(1);opacity:0.9}50%{transform:scale(1.09);opacity:1}}
+                        @keyframes sparkD1{0%,100%{transform:scale(0.4);opacity:0}40%,60%{transform:scale(1.18);opacity:1}}
+                        #dtag{animation:tagWiggle 3.2s ease-in-out infinite;transform-origin:32px 34px;will-change:transform}
+                        #dpct{animation:pctPop 2.56s ease-in-out infinite;transform-origin:32px 32px;will-change:transform}
+                        #dsp1{animation:sparkD1 2.88s 0.32s ease-in-out infinite;transform-origin:10px 12px;will-change:transform}
+                        #dsp2{animation:sparkD1 2.88s 1.28s ease-in-out infinite;transform-origin:52px 14px;will-change:transform}
+                      `;
+const CSS_CALTAGFLOAT = `
+                        @keyframes calTagFloat{0%,100%{transform:translateY(0) rotate(-1.8deg)}50%{transform:translateY(-4.2px) rotate(1.8deg)}}
+                        @keyframes mPctSpin{0%,100%{transform:rotate(0deg) scale(1)}50%{transform:rotate(6deg) scale(1.06)}}
+                        #mcal{animation:calTagFloat 3.52s ease-in-out infinite;transform-origin:32px 36px;will-change:transform}
+                        #mpct{animation:mPctSpin 3.2s ease-in-out infinite;transform-origin:40px 40px;will-change:transform}
+                      `;
+const CSS_YRRIBBON = `
+                        @keyframes yrRibbon{0%,100%{transform:rotate(-2.4deg) scale(1)}50%{transform:rotate(2.4deg) scale(1.036)}}
+                        @keyframes yrBadge{0%,100%{opacity:0.85;transform:scale(1)}50%{opacity:1;transform:scale(1.048)}}
+                        @keyframes yrShine{0%{opacity:0.1}50%{opacity:0.5}100%{opacity:0.1}}
+                        #yrib{animation:yrRibbon 3.2s ease-in-out infinite;transform-origin:32px 32px;will-change:transform}
+                        #ybdg{animation:yrBadge 3.2s 0.64s ease-in-out infinite;transform-origin:42px 20px;will-change:transform}
+                        #ysh{animation:yrShine 3.2s ease-in-out infinite}
+                      `;
+
 // ── Isolated live-clock components ───────────────────────────
 // The clock used to tick via setState in the main Home component,
-// which meant the ENTIRE app (every tab, every timer, every
+// which meant the ENTIRE app (every tab, every animation, every
 // list) re-rendered from scratch once every single second — forever,
 // even with nothing on screen changing besides the seconds digit.
 // That was the single biggest source of constant background lag.
@@ -1404,7 +1815,7 @@ const LiveDateText = React.memo(function LiveDateText() {
   useEffect(() => {
     const id = setInterval(() => {
       setVal(new Date().toLocaleDateString([], { day: '2-digit', month: 'short', year: 'numeric' }));
-    }, 60000);
+    }, 1000);
     return () => clearInterval(id);
   }, []);
   return <>{val}</>;
@@ -1412,14 +1823,15 @@ const LiveDateText = React.memo(function LiveDateText() {
 
 const DAY_NAMES_EN = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAY_NAMES_BN = ['রবিবার', 'সোমবার', 'মঙ্গলবার', 'বুধবার', 'বৃহস্পতিবার', 'শুক্রবার', 'শনিবার'];
-const subscribeMinuteTick = (callback: () => void) => {
-  const timer = window.setInterval(callback, 60_000);
-  return () => window.clearInterval(timer);
-};
-const getCurrentDayIndex = () => new Date().getDay();
 const LiveDayText = React.memo(function LiveDayText({ language }: { language: string }) {
-  const dayIndex = useSyncExternalStore(subscribeMinuteTick, getCurrentDayIndex, () => 0);
-  return <>{language === 'bn' ? DAY_NAMES_BN[dayIndex] : DAY_NAMES_EN[dayIndex]}</>;
+  const compute = () => language === 'bn' ? DAY_NAMES_BN[new Date().getDay()] : DAY_NAMES_EN[new Date().getDay()];
+  const [val, setVal] = useState(compute);
+  useEffect(() => {
+    setVal(compute());
+    const id = setInterval(() => setVal(compute()), 1000);
+    return () => clearInterval(id);
+  }, [language]);
+  return <>{val}</>;
 });
 
 // ── POS product grid card, memoized ──────────────────────────
@@ -1431,9 +1843,9 @@ const LiveDayText = React.memo(function LiveDayText({ language }: { language: st
 // re-renders if that specific medicine's own data (or the few passed
 // display props) actually changed — typing in an unrelated field no
 // longer touches these at all.
-const ProductCard = React.memo(function ProductCard({ med, onAdd, isDarkMode, currencySymbol, activeThreshold, outText, expText }: {
-  med: MedicineRecord; onAdd: (med: MedicineRecord) => void; isDarkMode: boolean; currencySymbol: string; activeThreshold: number;
-  outText: string; expText: string;
+const ProductCard = React.memo(function ProductCard({ med, onAdd, isDarkMode, currencySymbol, activeThreshold, outText, expText, outLabel, expLabel }: {
+  med: any; onAdd: (med: any) => void; isDarkMode: boolean; currencySymbol: string; activeThreshold: number;
+  outText: string; expText: string; outLabel: string; expLabel: string;
 }) {
   const isExpired = new Date(med.expire) < new Date();
   const isLowStock = med.stock <= (med.lowStockAlert || activeThreshold);
@@ -1442,7 +1854,7 @@ const ProductCard = React.memo(function ProductCard({ med, onAdd, isDarkMode, cu
       onClick={() => onAdd(med)}
       disabled={med.stock === 0 || isExpired}
 
-      className={`p-2.5 rounded-xl border ccard cc-teal text-left  hover:shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${isDarkMode ? 'bg-slate-800 border-slate-700 hover:border-indigo-500/50' : 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm'}`}
+      className={`p-2.5 rounded-xl border ccard cc-teal text-left transition hover:shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:border-indigo-500/50' : 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm'}`}
     >
       <div className="font-black text-sm truncate mb-1">{med.name}</div>
       <div className={`text-sm font-semibold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{med.category}</div>
@@ -1460,17 +1872,17 @@ const ProductCard = React.memo(function ProductCard({ med, onAdd, isDarkMode, cu
 // Same reasoning as ProductCard: only re-renders when this specific
 // cart item's own fields change, not on every unrelated keystroke.
 const CartRow = React.memo(function CartRow({ item, isDarkMode, currencySymbol, onQtyChange, onRemove }: {
-  item: CartItemRecord; isDarkMode: boolean; currencySymbol: string;
-  onQtyChange: (id: number, val: string) => void; onRemove: (item: CartItemRecord) => void;
+  item: any; isDarkMode: boolean; currencySymbol: string;
+  onQtyChange: (id: number, val: string) => void; onRemove: (item: any) => void;
 }) {
   return (
-    <div className={`flex items-center gap-2 p-2 rounded-xl ${isDarkMode ? 'bg-slate-900' : 'bg-slate-50'}`}>
+    <div className={`flex items-center gap-2 p-2 rounded-xl ${isDarkMode ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
       <div className="flex-1 min-w-0">
         <div className="font-bold text-sm truncate">{item.name}</div>
         <div className="text-sm text-indigo-500 font-mono">{item.price} {currencySymbol}</div>
       </div>
       <input type="number" min={1} value={item.qty} onChange={e => onQtyChange(item.id, e.target.value)} className={`w-12 px-1 py-0.5 text-center font-mono text-sm rounded border ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200'}`} />
-      <span className="text-sm font-mono font-black w-14 text-right">{((parseInt(String(item.qty), 10) || 0) * item.price).toFixed(1)}</span>
+      <span className="text-sm font-mono font-black w-14 text-right">{((parseInt(item.qty) || 0) * item.price).toFixed(1)}</span>
       <button onClick={() => onRemove(item)} className="text-red-400 hover:text-red-600 text-sm">✕</button>
     </div>
   );
@@ -1520,15 +1932,7 @@ const SearchBox = React.memo(function SearchBox({ onSearch, placeholder, classNa
 // (see buildAiTools inside Home). Tools that CHANGE data never run until
 // the user taps "Apply" on a card that shows exactly what will change.
 // ============================================================
-type AiArgs = Record<string, unknown>;
-type AiPlanDiff = { field: string; from: unknown; to: string | number };
-type AiPlannedMedicine = { id: number; name: string; fields: Record<string, string | number>; diffs: AiPlanDiff[] };
-type AiPart = {
-  text?: string;
-  thought?: boolean;
-  functionCall?: { name: string; args?: AiArgs; id?: string };
-  functionResponse?: { name: string; id?: string; response: unknown };
-};
+type AiPart = Record<string, any>;
 type AiContent = { role: 'user' | 'model'; parts: AiPart[] };
 type AiActionRow = { label: string; lines: string[] };
 type AiUi =
@@ -1540,34 +1944,29 @@ type AiUi =
 type AiToolbox = {
   canWrite: boolean;
   isWrite: (name: string) => boolean;
-  label: (name: string, args: AiArgs) => string;
-  read: (name: string, args: AiArgs) => Promise<unknown>;
-  preview: (name: string, args: AiArgs) => { ok: boolean; error?: string; title?: string; rows?: AiActionRow[] };
-  apply: (name: string, args: AiArgs) => Promise<unknown>;
+  label: (name: string, args: any) => string;
+  read: (name: string, args: any) => Promise<any>;
+  preview: (name: string, args: any) => { ok: boolean; error?: string; title?: string; rows?: AiActionRow[] };
+  apply: (name: string, args: any) => Promise<any>;
 };
 
 // Keeps the conversation when the user switches tabs (cleared on page refresh).
 const __aiChat: { ui: AiUi[]; history: AiContent[]; dataAccess: boolean; seq: number } = { ui: [], history: [], dataAccess: true, seq: 0 };
-const nextAiUiId = () => { __aiChat.seq += 1; return __aiChat.seq; };
-function syncAiChatSnapshot(ui: AiUi[], dataAccess: boolean) {
-  __aiChat.ui = ui;
-  __aiChat.dataAccess = dataAccess;
-}
 
 const AI_MAX_STEPS = 8;
 
 // Short, easy-to-copy handles ("M12") for medicines, so the model never has to
 // reproduce a 16-digit database id.
-const __aiIdByRef = new Map<string, number>();
+const __aiIdByRef = new Map<string, any>();
 const __aiRefById = new Map<string, string>();
 let __aiRefSeq = 0;
-function aiRefFor(id: number): string {
+function aiRefFor(id: any): string {
   const k = String(id);
   let r = __aiRefById.get(k);
   if (!r) { r = "M" + (++__aiRefSeq); __aiRefById.set(k, r); __aiIdByRef.set(r, id); }
   return r;
 }
-function aiResolveMed(x: unknown, meds: MedicineRecord[]): MedicineRecord | undefined {
+function aiResolveMed(x: any, meds: any[]): any {
   const s = String(x ?? "").trim();
   if (!s) return undefined;
   const id = __aiIdByRef.get(s.toUpperCase());
@@ -1577,10 +1976,10 @@ function aiResolveMed(x: unknown, meds: MedicineRecord[]): MedicineRecord | unde
 
 
 // Tool results are capped so one answer can never blow up the request size.
-function aiCapResult(r: unknown): unknown {
+function aiCapResult(r: any): any {
   try {
     const s = JSON.stringify(r);
-    if (!s || s.length <= 14000) return r;
+    if (s.length <= 14000) return r;
     return { ok: true, truncated: true, note: 'Result too large. Ask again with narrower filters or a smaller limit.', preview: s.slice(0, 12000) };
   } catch {
     return { ok: false, error: 'Result could not be read.' };
@@ -1670,22 +2069,20 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
   const abortRef = useRef<AbortController | null>(null);
   const decisionRef = useRef<((ok: boolean) => void) | null>(null);
   const stoppedRef = useRef(false);
-  const isLocal = useSyncExternalStore(
-    () => () => {},
-    () => ['localhost', '127.0.0.1', '0.0.0.0'].includes(window.location.hostname),
-    () => false,
-  );
+  const [isLocal, setIsLocal] = useState(false);
+  useEffect(() => { setIsLocal(['localhost', '127.0.0.1', '0.0.0.0'].includes(window.location.hostname)); }, []);
 
-  useEffect(() => { syncAiChatSnapshot(ui, dataAccess); }, [ui, dataAccess]);
+  useEffect(() => { __aiChat.ui = ui; }, [ui]);
+  useEffect(() => { __aiChat.dataAccess = dataAccess; }, [dataAccess]);
   useEffect(() => { const el = taRef.current; if (el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 120) + 'px'; } }, [input]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' }); }, [ui, busy, error]);
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [ui, busy, error]);
   useEffect(() => () => { stoppedRef.current = true; abortRef.current?.abort(); decisionRef.current?.(false); }, []);
 
-  const nid = () => nextAiUiId();
+  const nid = () => ++__aiChat.seq;
   const addUi = (item: AiUi) => setUi(u => [...u, item]);
   const patchUi = (id: number, patch: Partial<AiUi>) => setUi(u => u.map(x => (x.id === id ? ({ ...x, ...patch } as AiUi) : x)));
 
-  const execTool = async (name: string, args: AiArgs): Promise<{ result: unknown; touched: boolean }> => {
+  const execTool = async (name: string, args: any): Promise<{ result: any; touched: boolean }> => {
     const tb = toolsRef.current;
     if (!tb) return { result: { ok: false, error: 'Tools are not ready.' }, touched: false };
 
@@ -1700,10 +2097,9 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
       if (!approved) { patchUi(id, { status: 'cancelled' }); return { result: { ok: false, cancelled_by_user: true }, touched: true }; }
       patchUi(id, { status: 'applying' });
       try {
-        const result = await tb.apply(name, args);
-        const resultRecord = isRecord(result) ? result : {};
-        patchUi(id, { status: resultRecord.ok ? 'applied' : 'failed', note: resultRecord.ok ? undefined : String(resultRecord.error || '') });
-        return { result, touched: true };
+        const r = await tb.apply(name, args);
+        patchUi(id, { status: r?.ok ? 'applied' : 'failed', note: r?.ok ? undefined : String(r?.error || '') });
+        return { result: r, touched: true };
       } catch {
         patchUi(id, { status: 'failed', note: t("Could not save. Check your connection.", "সংরক্ষণ হয়নি। ইন্টারনেট দেখুন।") });
         return { result: { ok: false, error: 'Apply failed.' }, touched: true };
@@ -1713,9 +2109,9 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
     const id = nid();
     addUi({ id, kind: 'tool', label: tb.label(name, args), state: 'running' });
     try {
-      const result = await tb.read(name, args);
-      patchUi(id, { state: isRecord(result) && result.ok === false ? 'error' : 'done' });
-      return { result: aiCapResult(result), touched: true };
+      const r = await tb.read(name, args);
+      patchUi(id, { state: r?.ok === false ? 'error' : 'done' });
+      return { result: aiCapResult(r), touched: true };
     } catch {
       patchUi(id, { state: 'error' });
       return { result: { ok: false, error: 'Tool failed.' }, touched: true };
@@ -1747,7 +2143,7 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
     try {
       for (let step = 0; step < AI_MAX_STEPS; step++) {
         const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, 60000);
-        let data: Record<string, unknown>;
+        let data: any;
         try {
           const res = await fetch('/api/gemini', {
             method: 'POST',
@@ -1760,18 +2156,14 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
             }),
             signal: ctrl.signal,
           });
-          const responseData: unknown = await res.json().catch(() => ({}));
-          if (!res.ok || !isRecord(responseData) || !Array.isArray(responseData.parts)) {
-            throw new Error(isRecord(responseData) ? String(responseData.error || "") : "");
-          }
-          data = responseData;
+          data = await res.json().catch(() => ({}));
+          if (!res.ok || !Array.isArray(data.parts)) throw new Error(data.error || "");
         } finally {
           clearTimeout(timer);
         }
 
-        const parts = data.parts as AiPart[];
-        hist.push({ role: 'model', parts });
-        const calls = parts.filter(p => p.functionCall);
+        hist.push({ role: 'model', parts: data.parts });
+        const calls = (data.parts as AiPart[]).filter(p => p.functionCall);
         const reply = String(data.text || '').trim();
 
         if (!calls.length) {
@@ -1783,24 +2175,22 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
 
         const responses: AiPart[] = [];
         for (const p of calls) {
-          const functionCall = p.functionCall;
-          if (!functionCall) continue;
-          const { name, args, id } = functionCall;
-          const out = await execTool(String(name), isRecord(args) ? args : {});
+          const { name, args, id } = p.functionCall;
+          const out = await execTool(String(name), args || {});
           if (out.touched) touched = true;
           responses.push({ functionResponse: { name, ...(id ? { id } : {}), response: out.result && typeof out.result === 'object' && !Array.isArray(out.result) ? out.result : { result: out.result } } });
         }
         hist.push({ role: 'user', parts: responses });
       }
       addUi({ id: nid(), kind: 'ai', text: t("I stopped because this needed too many steps. Please ask a smaller question.", "অনেক ধাপ লাগছিল তাই থেমে গেছি। ছোট করে প্রশ্ন করুন।") });
-    } catch (e: unknown) {
+    } catch (e: any) {
       if (stoppedRef.current && !timedOut) {
         // user pressed Stop (or left the tab): no error message needed
       } else {
         setError(
-          errorName(e) === 'AbortError'
+          e?.name === 'AbortError'
             ? t("The AI took too long. Please try again.", "AI উত্তর দিতে দেরি করছে। আবার চেষ্টা করুন।")
-            : (e instanceof Error && e.message ? e.message : t("Could not reach the AI. Check your internet and try again.", "AI-তে পৌঁছানো যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"))
+            : (e?.message || t("Could not reach the AI. Check your internet and try again.", "AI-তে পৌঁছানো যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"))
         );
       }
       if (!touched) {
@@ -1856,7 +2246,7 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
   return (
     <div className="max-w-3xl mx-auto">
       <div
-        className={`flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[440px] overflow-hidden border ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200/80'}`}
+        className={`flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[440px] overflow-hidden border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200/80'}`}
         style={{ borderRadius: 24, boxShadow: isDarkMode ? 'none' : '0 1px 2px rgba(15,23,42,.04), 0 12px 32px rgba(15,23,42,.06)' }}
       >
         {/* Header */}
@@ -1875,9 +2265,9 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
               onClick={() => setDataAccess(v => !v)}
               disabled={busy}
               title={t("Let the assistant read your shop data", "সহকারীকে দোকানের ডেটা পড়তে দিন")}
-              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border  disabled:opacity-60 ${dataAccess
-                  ? (isDarkMode ? 'border-indigo-500/50 text-indigo-300 bg-indigo-500/10' : 'border-indigo-200 text-indigo-700 bg-indigo-50')
-                  : (isDarkMode ? 'border-slate-700 text-slate-400' : 'border-slate-200 text-slate-500')
+              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition disabled:opacity-60 ${dataAccess
+                ? (isDarkMode ? 'border-indigo-500/50 text-indigo-300 bg-indigo-500/10' : 'border-indigo-200 text-indigo-700 bg-indigo-50')
+                : (isDarkMode ? 'border-slate-700 text-slate-400' : 'border-slate-200 text-slate-500')
                 }`}
             >
               <span className={`inline-block w-1.5 h-1.5 rounded-full ${dataAccess ? 'bg-emerald-500' : 'bg-slate-400'}`} />
@@ -1887,7 +2277,7 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
               <button
                 onClick={newChat}
                 title={t("New chat", "নতুন চ্যাট")}
-                className={`w-8 h-8 rounded-full flex items-center justify-center border  ${isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                className={`w-8 h-8 rounded-full flex items-center justify-center border transition ${isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
               >
                 {AiIcon.plus}
               </button>
@@ -1912,7 +2302,7 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
                   <button
                     key={s.label}
                     onClick={() => { if (!dataAccess) setDataAccess(true); send(s.prompt, true); }}
-                    className={`w-full flex items-center gap-3 text-left text-sm font-medium px-4 py-3 border  ${isDarkMode ? 'border-slate-800 hover:bg-slate-800' : 'border-slate-200 hover:bg-slate-50'}`}
+                    className={`w-full flex items-center gap-3 text-left text-sm font-medium px-4 py-3 border transition ${isDarkMode ? 'border-slate-800 hover:bg-slate-800/70' : 'border-slate-200 hover:bg-slate-50'}`}
                     style={{ borderRadius: 16 }}
                   >
                     <span className="text-base">{s.icon}</span>
@@ -1944,7 +2334,7 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
               return (
                 <div key={item.id} className={`flex items-center gap-2 text-xs ${muted}`}>
                   {item.state === 'running'
-                    ? <span className="inline-block w-3 h-3 rounded-full border-2 border-current border-t-transparent " />
+                    ? <span className="inline-block w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
                     : item.state === 'done'
                       ? <span className="text-emerald-500">{AiIcon.check}</span>
                       : <span className="text-red-400">!</span>}
@@ -1955,7 +2345,7 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
             // action card
             const done = item.status !== 'pending';
             return (
-              <div key={item.id} className={`border p-4 ${isDarkMode ? 'border-slate-700 bg-slate-800' : 'border-slate-200 bg-slate-50'}`} style={{ borderRadius: 16 }}>
+              <div key={item.id} className={`border p-4 ${isDarkMode ? 'border-slate-700 bg-slate-800/50' : 'border-slate-200 bg-slate-50/80'}`} style={{ borderRadius: 16 }}>
                 <div className="text-sm font-bold mb-2">{item.title}</div>
                 <div className={`space-y-2 max-h-56 overflow-y-auto pr-1 ${done ? 'opacity-70' : ''}`}>
                   {item.rows.map((r, i) => (
@@ -1967,10 +2357,10 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
                 </div>
                 {item.status === 'pending' && (
                   <div className="flex gap-2 mt-3">
-                    <button onClick={() => decide(true)} className="px-4 py-2 text-sm font-bold text-white  hover:opacity-90" style={{ background: '#4f46e5', borderRadius: 12 }}>
+                    <button onClick={() => decide(true)} className="px-4 py-2 text-sm font-bold text-white transition hover:opacity-90" style={{ background: '#4f46e5', borderRadius: 12 }}>
                       {t("Apply", "প্রয়োগ করুন")}
                     </button>
-                    <button onClick={() => decide(false)} className={`px-4 py-2 text-sm font-semibold border  ${isDarkMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-slate-300 text-slate-600 hover:bg-white'}`} style={{ borderRadius: 12 }}>
+                    <button onClick={() => decide(false)} className={`px-4 py-2 text-sm font-semibold border transition ${isDarkMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-slate-300 text-slate-600 hover:bg-white'}`} style={{ borderRadius: 12 }}>
                       {t("Cancel", "বাতিল")}
                     </button>
                   </div>
@@ -1986,13 +2376,13 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
           {busy && !ui.some(u => (u.kind === 'tool' && u.state === 'running') || (u.kind === 'action' && (u.status === 'pending' || u.status === 'applying'))) && (
             <div className="flex items-center gap-1.5 py-1" aria-label="thinking">
               {[0, 1, 2].map(i => (
-                <span key={i} className={`w-1.5 h-1.5 rounded-full ${isDarkMode ? 'bg-slate-500' : 'bg-slate-400'}`} />
+                <span key={i} className={`w-1.5 h-1.5 rounded-full animate-pulse ${isDarkMode ? 'bg-slate-500' : 'bg-slate-400'}`} style={{ animationDelay: `${i * 160}ms` }} />
               ))}
             </div>
           )}
 
           {error && (
-            <div className={`px-4 py-2.5 text-sm border ${isDarkMode ? 'bg-red-950 border-red-900/60 text-red-300' : 'bg-red-50 border-red-100 text-red-700'}`} style={{ borderRadius: 14 }}>
+            <div className={`px-4 py-2.5 text-sm border ${isDarkMode ? 'bg-red-950/40 border-red-900/60 text-red-300' : 'bg-red-50 border-red-100 text-red-700'}`} style={{ borderRadius: 14 }}>
               {error}
             </div>
           )}
@@ -2002,7 +2392,7 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
         {/* Composer */}
         <div className="px-4 pb-3 pt-1">
           <div
-            className={`flex items-end gap-2 border px-4 py-2  focus-within:border-indigo-400 ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+            className={`flex items-end gap-2 border px-4 py-2 transition focus-within:border-indigo-400 ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
             style={{ borderRadius: 24 }}
           >
             <textarea
@@ -2013,7 +2403,7 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
               onChange={e => setInput(e.target.value)}
               onInput={e => { const el = e.currentTarget; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 120) + 'px'; }}
               onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as KeyboardEvent).isComposing) {
+                if (e.key === 'Enter' && !e.shiftKey && !(e.nativeEvent as any).isComposing) {
                   e.preventDefault();
                   send(input);
                 }
@@ -2023,11 +2413,11 @@ function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
               style={{ border: 'none', boxShadow: 'none' }}
             />
             {busy ? (
-              <button onClick={stop} title={t("Stop", "থামান")} className={`w-9 h-9 shrink-0 rounded-full flex items-center justify-center  ${isDarkMode ? 'bg-slate-700 text-white' : 'bg-slate-800 text-white'}`}>
+              <button onClick={stop} title={t("Stop", "থামান")} className={`w-9 h-9 shrink-0 rounded-full flex items-center justify-center transition ${isDarkMode ? 'bg-slate-700 text-white' : 'bg-slate-800 text-white'}`}>
                 {AiIcon.stop}
               </button>
             ) : (
-              <button onClick={() => send(input)} disabled={!canSend} title={t("Send", "পাঠান")} className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white  disabled:opacity-35 disabled:cursor-not-allowed" style={{ background: '#4f46e5' }}>
+              <button onClick={() => send(input)} disabled={!canSend} title={t("Send", "পাঠান")} className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white transition disabled:opacity-35 disabled:cursor-not-allowed" style={{ background: '#4f46e5' }}>
                 {AiIcon.send}
               </button>
             )}
@@ -2064,8 +2454,12 @@ export default function Home() {
   // The OTP itself + its expiry live in Firebase (madina_v7_reset_otp) so the
   // code survives a page refresh and works even if the user closes/reopens
   // the reset dialog before typing the code in.
+  const [forgotOtpCode, setForgotOtpCode] = useState("");
+  const [forgotOtpExpiresAt, setForgotOtpExpiresAt] = useState(0);
   const [showLoginPass, setShowLoginPass] = useState(false);
 
+  const handleLogoSecretTap = useCallback(() => { }, []);
+  const logoTapCount = 0;
 
   // ============================================================
   // CREDENTIALS & SECURITY
@@ -2074,6 +2468,8 @@ export default function Home() {
   const [adminPassword, setAdminPassword] = useState("2026");
   const [staffUsername, setStaffUsername] = useState("staff");
   const [staffPassword, setStaffPassword] = useState("staff123");
+  const [creatorUsername, setCreatorUsername] = useState("creator");
+  const [creatorPassword, setCreatorPassword] = useState("Creator@2026");
   // Telegram bot used to deliver the "Forgot Password" one-time code.
   // Set these once from Settings -> Login Credentials (Admin only).
   const [telegramBotToken, setTelegramBotToken] = useState("");
@@ -2084,6 +2480,8 @@ export default function Home() {
   const [newPasswordInput, setNewPasswordInput] = useState("2026");
   const [newStaffUsernameInput, setNewStaffUsernameInput] = useState("staff");
   const [newStaffPasswordInput, setNewStaffPasswordInput] = useState("staff123");
+  const [newCreatorUsernameInput, setNewCreatorUsernameInput] = useState("creator");
+  const [newCreatorPasswordInput, setNewCreatorPasswordInput] = useState("Creator@2026");
   const [newTelegramBotTokenInput, setNewTelegramBotTokenInput] = useState("");
   const [newTelegramChatIdInput, setNewTelegramChatIdInput] = useState("");
   const [isCredentialsFormUnlocked, setIsCredentialsFormUnlocked] = useState(false);
@@ -2095,6 +2493,85 @@ export default function Home() {
   // never silently wiped out mid-edit by an unrelated sync from another device.
   const isCredentialsFormUnlockedRef = useRef(false);
   useEffect(() => { isCredentialsFormUnlockedRef.current = isCredentialsFormUnlocked; }, [isCredentialsFormUnlocked]);
+
+  // ============================================================
+  // SCROLL REVEAL ANIMATION — automatically fades/slides cards &
+  // sections into view as the user scrolls down. No per-section
+  // edits needed: it auto-detects card-like blocks (rounded-2xl,
+  // rounded-xl, .ccard, .card-hover) anywhere on the page and a
+  // MutationObserver re-scans whenever tabs/content change, so it
+  // keeps working across the whole app automatically.
+  // ============================================================
+  useEffect(() => {
+    const REVEAL_SELECTOR = '.rounded-2xl, .rounded-xl, .ccard, .card-hover';
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('sr-visible');
+          io.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0, rootMargin: '0px 0px -40px 0px' });
+
+    // Safety net: very tall elements (long lists/tables/pages) or ones
+    // resized after being tagged can end up never crossing the observer's
+    // trigger and get stuck permanently at opacity:0 (blank/white). This
+    // periodically force-shows anything already on/near screen that
+    // hasn't revealed itself yet.
+    const forceRevealVisible = () => {
+      document.querySelectorAll('.sr-auto:not(.sr-visible)').forEach((el) => {
+        const rect = (el as HTMLElement).getBoundingClientRect();
+        if (rect.top < window.innerHeight + 200 && rect.bottom > -200) {
+          el.classList.add('sr-visible');
+          io.unobserve(el);
+        }
+      });
+    };
+    const safetyInterval = window.setInterval(forceRevealVisible, 400);
+
+    const MAX_UNIT_HEIGHT = () => window.innerHeight * 1.8;
+
+    // Recursively descend into an oversized element to find reasonably
+    // sized "units" (rows/cards/items) to animate individually, instead of
+    // giving up after one level (which is why table rows never animated).
+    const collectUnits = (el: HTMLElement, depth: number): HTMLElement[] => {
+      if (el.offsetHeight <= MAX_UNIT_HEIGHT() || depth > 6) return [el];
+      const kids = Array.from(el.children).filter((c): c is HTMLElement => c instanceof HTMLElement);
+      if (kids.length === 0) return [el];
+      return kids.flatMap((kid) => collectUnits(kid, depth + 1));
+    };
+
+    const tagAndObserve = () => {
+      document.querySelectorAll(REVEAL_SELECTOR).forEach((el) => {
+        if (el.classList.contains('sr-auto') || el.classList.contains('sr-visible')) return;
+        const ancestor = el.parentElement?.closest('.sr-auto, .sr-visible');
+        if (ancestor) return;
+        const height = (el as HTMLElement).offsetHeight;
+        // Very tall blocks (long lists/tables/whole pages) shouldn't be
+        // hidden as ONE unit — that causes a big blank/white gap. Instead,
+        // recursively dive down (through tables/rows/nested lists) to find
+        // reasonably-sized units and animate each individually (staggered),
+        // so big pages/tables still animate but never go blank.
+        if (height > MAX_UNIT_HEIGHT()) {
+          collectUnits(el as HTMLElement, 0).forEach((unit) => {
+            if (unit === el) return; // couldn't break it down further, leave as-is
+            if (unit.classList.contains('sr-auto') || unit.classList.contains('sr-visible')) return;
+            unit.classList.add('sr-auto');
+            io.observe(unit);
+          });
+          return;
+        }
+        el.classList.add('sr-auto');
+        io.observe(el);
+      });
+    };
+
+    tagAndObserve();
+    const mo = new MutationObserver(() => tagAndObserve());
+    mo.observe(document.body, { childList: true, subtree: true });
+
+    return () => { io.disconnect(); mo.disconnect(); window.clearInterval(safetyInterval); };
+  }, []);
 
   // ============================================================
   // LANGUAGE
@@ -2244,6 +2721,9 @@ export default function Home() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   // liveTime/liveDate/liveDay state removed — now handled by isolated
   // LiveTimeText/LiveDateText/LiveDayText components (see module scope above)
+  const [loginShake, setLoginShake] = useState(false);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ inventory: false, purchases: false, sales: false, reports: false, admin: false });
   const toggleGroup = (g: string) => setOpenGroups(prev => ({ ...prev, [g]: !prev[g] }));
@@ -2273,9 +2753,10 @@ export default function Home() {
   // ============================================================
   // CORE DATA STATES
   // ============================================================
-  const [medicines, setMedicines] = useState<MedicineRecord[]>([]);
-  const medicinesRef = useRef<MedicineRecord[]>([]);
+  const [medicines, setMedicines] = useState<any[]>([]);
+  const medicinesRef = useRef<any[]>([]);
   const aiToolsRef = useRef<AiToolbox | null>(null);
+  const reconReportRef = useRef<any>(null);
   const autoFixReasonRef = useRef<string>("");
   // Tracks the last-applied RAW string for each cloud key. Every local
   // write (checkout, edit, etc.) round-trips back through the SSE listener
@@ -2286,16 +2767,18 @@ export default function Home() {
   // String-comparing the raw payload before parsing catches that for free.
   const lastAppliedRawRef = useRef<Record<string, string>>({});
   useEffect(() => { medicinesRef.current = medicines; }, [medicines]);
-  const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
+  const [totalSales, setTotalSales] = useState(0);
+  const [totalProfit, setTotalProfit] = useState(0);
+  const [invoices, setInvoices] = useState<any[]>([]);
   // invoicesRef always holds the latest invoices so the Firebase listener
   // can derive sales correctly even when only due-collection-log updates
   // arrive in a given event (avoids stale closure)
-  const invoicesRef = useRef<InvoiceRecord[]>([]);
+  const invoicesRef = useRef<any[]>([]);
   useEffect(() => { invoicesRef.current = invoices; }, [invoices]);
-  const [cart, setCart] = useState<CartItemRecord[]>([]);
+  const [cart, setCart] = useState<any[]>([]);
   // cartRef always holds the latest cart so the Firebase listener
   // can re-apply pending deductions without stale closure issues
-  const cartRef = useRef<CartItemRecord[]>([]);
+  const cartRef = useRef<any[]>([]);
   useEffect(() => { cartRef.current = cart; }, [cart]);
   // ── URL Hash-based Routing ──────────────────────────────────
   // Tab state is synced with the browser URL hash (e.g. /#inventory).
@@ -2336,8 +2819,6 @@ export default function Home() {
 
   // On mount: read hash from URL to restore tab
   useEffect(() => {
-    // The URL hash is browser-only, so this must sync after hydration.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setActiveTab(getTabFromHash());
     const onHashChange = () => setActiveTab(getTabFromHash());
     window.addEventListener('hashchange', onHashChange);
@@ -2372,7 +2853,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onPopState = (e: PopStateEvent) => {
       if (editCloserRef.current) {
         // Back was pressed while an edit/modal was open — close it
         editCloserRef.current();
@@ -2397,12 +2878,12 @@ export default function Home() {
   // ============================================================
   // DUE (CUSTOMER CREDIT) SYSTEM
   // ============================================================
-  const [dueList, setDueList] = useState<DueRecord[]>([]);
+  const [dueList, setDueList] = useState<any[]>([]);
   // dueListRef always holds the latest due list so checkout/return/due-payment
   // can fall back to it if a fresh Firebase fetch fails mid-operation.
-  const dueListRef = useRef<DueRecord[]>([]);
+  const dueListRef = useRef<any[]>([]);
   useEffect(() => { dueListRef.current = dueList; }, [dueList]);
-  const [duePaymentModal, setDuePaymentModal] = useState<DueRecord | null>(null);
+  const [duePaymentModal, setDuePaymentModal] = useState<any>(null);
   const [duePayAmount, setDuePayAmount] = useState("");
 
   // ============================================================
@@ -2416,7 +2897,7 @@ export default function Home() {
   const [expensePaymentMethod, setExpensePaymentMethod] = useState("Cash");
   const [editingExpenseId, setEditingExpenseId] = useState<number | null>(null);
   const [expenseFilter, setExpenseFilter] = useState<"all" | "today" | "month">("all");
-  const [dueCollectionLog, setDueCollectionLog] = useState<LedgerRecord[]>([]);
+  const [dueCollectionLog, setDueCollectionLog] = useState<any[]>([]);
 
   // ============================================================
   // PHASE 3: PAYMENT LEDGER + CASH LEDGER
@@ -2425,11 +2906,11 @@ export default function Home() {
   //   paymentType: SALE_PAYMENT | DUE_COLLECTION | REFUND
   // cashLedger: one record per cash-affecting operation
   //   type: CASH_SALE | DUE_COLLECTION | REFUND | EXPENSE | OTHER_CASH_IN | OTHER_CASH_OUT
-  const [paymentLedger, setPaymentLedger] = useState<LedgerRecord[]>([]);
-  const paymentLedgerRef = useRef<LedgerRecord[]>([]);
+  const [paymentLedger, setPaymentLedger] = useState<any[]>([]);
+  const paymentLedgerRef = useRef<any[]>([]);
   useEffect(() => { paymentLedgerRef.current = paymentLedger; }, [paymentLedger]);
-  const [cashLedger, setCashLedger] = useState<LedgerRecord[]>([]);
-  const cashLedgerRef = useRef<LedgerRecord[]>([]);
+  const [cashLedger, setCashLedger] = useState<any[]>([]);
+  const cashLedgerRef = useRef<any[]>([]);
   useEffect(() => { cashLedgerRef.current = cashLedger; }, [cashLedger]);
 
   // Phase 4: Stock Movement Ledger
@@ -2437,19 +2918,19 @@ export default function Home() {
   // movementId, transactionId, medicineId, type (SALE|PURCHASE|RETURN|ADJUSTMENT),
   // quantity (always positive — direction encoded in type), previousStock,
   // resultingStock, timestamp, invoiceId/reference.
-  const [stockMovements, setStockMovements] = useState<LedgerRecord[]>([]);
-  const stockMovementsRef = useRef<LedgerRecord[]>([]);
+  const [stockMovements, setStockMovements] = useState<any[]>([]);
+  const stockMovementsRef = useRef<any[]>([]);
   useEffect(() => { stockMovementsRef.current = stockMovements; }, [stockMovements]);
 
   // ============================================================
   // PHASE 6: RECONCILIATION STATE
   // ============================================================
-  const [auditLog, setAuditLog] = useState<AuditRecord[]>([]);
-  const auditLogRef = useRef<AuditRecord[]>([]);
+  const [auditLog, setAuditLog] = useState<any[]>([]);
+  const auditLogRef = useRef<any[]>([]);
   useEffect(() => { auditLogRef.current = auditLog; }, [auditLog]);
 
   // Reconciliation report result (null = not yet run)
-  const [reconReport, setReconReport] = useState<ReconciliationReport | null>(null);
+  const [reconReport, setReconReport] = useState<any | null>(null);
   const [reconRunning, setReconRunning] = useState(false);
   const [reconDate, setReconDate] = useState(() => {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -2471,9 +2952,10 @@ export default function Home() {
     return `${y}-${m}-${d}`;
   });
   const [monthlyReportMonth, setMonthlyReportMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  // Keep the latest collection log available to transaction handlers that
-  // fetch it alongside other current Firebase data.
-  const dueCollectionLogRef = useRef<LedgerRecord[]>([]);
+  // dueCollectionLogRef always holds the latest log so the Firebase
+  // listener can derive sales correctly even if the due-collection-log
+  // key hasn't synced yet in the same update batch (avoids stale closure)
+  const dueCollectionLogRef = useRef<any[]>([]);
   useEffect(() => { dueCollectionLogRef.current = dueCollectionLog; }, [dueCollectionLog]);
   const [dueSearch, setDueSearch] = useState("");
   const [monthlyDueSearch, setMonthlyDueSearch] = useState("");
@@ -2494,7 +2976,10 @@ export default function Home() {
 
   ;
 
-
+  const themeClass = (lightCls: string, darkCls: string) => {
+    if (themeMode === 'light') return lightCls;
+    return darkCls;
+  };
   const [pharmacyName, setPharmacyName] = useState("Madina Medicine Corner");
   const [pharmacySlogan, setPharmacySlogan] = useState("Professional Pharmacy POS System");
   const [pharmacyAddress, setPharmacyAddress] = useState("Chaumuhani Bazar, Cumilla");
@@ -2508,7 +2993,7 @@ export default function Home() {
   // INVENTORY EDITING
   // ============================================================
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [editFormData, setEditFormData] = useState<Partial<MedicineRecord>>({});
+  const [editFormData, setEditFormData] = useState<any>({});
 
   // ============================================================
   // POS / CHECKOUT
@@ -2517,7 +3002,7 @@ export default function Home() {
   const [customerPhone, setCustomerPhone] = useState("");
   const [showCustomerSuggestions, setShowCustomerSuggestions] = useState(false);
   const [showPhoneSuggestions, setShowPhoneSuggestions] = useState(false);
-  const [selectedExistingDue, setSelectedExistingDue] = useState<DueRecord | null>(null);
+  const [selectedExistingDue, setSelectedExistingDue] = useState<any>(null);
   const [showCustomerPanel, setShowCustomerPanel] = useState(true);
   const [paymentMethod, setPaymentMethod] = useState("Cash");
   const [cashReceived, setCashReceived] = useState("");
@@ -2538,7 +3023,7 @@ export default function Home() {
   // MODALS
   // ============================================================
   const [showReceipt, setShowReceipt] = useState(false);
-  const [lastInvoice, setLastInvoice] = useState<InvoiceRecord | null>(null);
+  const [lastInvoice, setLastInvoice] = useState<any>(null);
   const [showSuccessAlert, setShowSuccessAlert] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [calculatorInput, setCalculatorInput] = useState("");
@@ -2563,32 +3048,33 @@ export default function Home() {
 
   // ── Pending sale transaction IDs (survive retries) ───────────
   // ROOT CAUSE FIX: previously executeFinalCheckout always called
-  // currentTimestamp() to generate a fresh transactionId, so EVERY press of
+  // Date.now() to generate a fresh transactionId, so EVERY press of
   // "Confirm Sale" — including a retry after stock-deducted-but-
-  // invoice-failed — started a brand-new ID.  the pending transaction record
+  // invoice-failed — started a brand-new ID.  readPendingTx(newId)
   // returned null, the code thought it was a fresh sale, and stock
   // was deducted a second time.
   //
   // The fix: generate the IDs ONCE when the cart changes (i.e. a new
   // sale starts) and store them here.  On retry the SAME IDs are
-  // reused → the existing transaction is found → stock deduction
+  // reused → readPendingTx finds the pending record → stock deduction
   // is skipped → only the invoice write is retried.
   //
   // IDs are cleared when the sale succeeds (or the cart is emptied).
   const pendingSaleTxRef = useRef<{ transactionId: string; invoiceId: string } | null>(null);
 
+  const [dashboardFilterView, setDashboardFilterView] = useState<"NONE" | "LOW_STOCK" | "EXPIRED">("NONE");
 
   // ============================================================
   // STOCK IN / PURCHASE
   // ============================================================
-  const [purchaseList, setPurchaseList] = useState<PurchaseRecord[]>([]);
-  const [expenseList, setExpenseList] = useState<ExpenseRecord[]>([]);
-  const purchaseListRef = useRef<PurchaseRecord[]>([]);
+  const [purchaseList, setPurchaseList] = useState<any[]>([]);
+  const [expenseList, setExpenseList] = useState<any[]>([]);
+  const purchaseListRef = useRef<any[]>([]);
   useEffect(() => { purchaseListRef.current = purchaseList; }, [purchaseList]);
-  const expenseListRef = useRef<ExpenseRecord[]>([]);
+  const expenseListRef = useRef<any[]>([]);
   useEffect(() => { expenseListRef.current = expenseList; }, [expenseList]);
   const [pCompanyName, setPCompanyName] = useState("");
-  const [purchaseCart, setPurchaseCart] = useState<PurchaseRecord[]>([]);
+  const [purchaseCart, setPurchaseCart] = useState<any[]>([]);
   const [pMedicineName, setPMedicineName] = useState("");
   const [pGenericName, setPGenericName] = useState("");
   const [pCategory, setPCategory] = useState("Tablet");
@@ -2627,9 +3113,9 @@ export default function Home() {
   // ============================================================
   // RETURN SYSTEM
   // ============================================================
-  const [selectedVoucher, setSelectedVoucher] = useState<PurchaseVoucherRecord | null>(null);
+  const [selectedVoucher, setSelectedVoucher] = useState<any>(null);
   const [showReturnModal, setShowReturnModal] = useState(false);
-  const [selectedInvoiceForReturn, setSelectedInvoiceForReturn] = useState<InvoiceRecord | null>(null);
+  const [selectedInvoiceForReturn, setSelectedInvoiceForReturn] = useState<any>(null);
   const [returnItemsQuantities, setReturnItemsQuantities] = useState<{ [key: number]: number }>({});
   const [returnActionType, setReturnActionType] = useState<"CASH_REFUND" | "STORE_CREDIT">("CASH_REFUND");
   const [returnReason, setReturnReason] = useState("");
@@ -2658,7 +3144,7 @@ export default function Home() {
       if (!dateStr) return new Date();
       const parts = dateStr.split('|');
       return new Date(parts[0].trim());
-    } catch {
+    } catch (e) {
       return new Date();
     }
   };
@@ -2686,6 +3172,7 @@ export default function Home() {
   // 'synced'  — successfully loaded/saved via Firebase
   // 'offline' — could not reach Firebase (no internet / server down)
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'offline'>('idle');
+  const [pendingSaveCount, setPendingSaveCount] = useState(0);
 
   // Subscribe to the module-level save tracker so the UI can clearly tell
   // the user when a save to Firebase actually failed (no internet, etc.)
@@ -2693,7 +3180,7 @@ export default function Home() {
   // NOT stored anywhere yet and must be retried.
   useEffect(() => {
     const listener = (pending: number, hasFailure: boolean) => {
-      if (pending > 0) setSyncStatus('syncing');
+      setPendingSaveCount(pending);
       if (hasFailure) {
         setSyncStatus('offline');
         addToast(
@@ -2723,8 +3210,6 @@ export default function Home() {
   // still use localStorage, since those are intentionally per-device.
   // ============================================================
   useEffect(() => {
-    // localStorage is intentionally read after hydration to keep server HTML stable.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLastBackupTime(localStorage.getItem('madina_v7_last_backup') || "");
 
     // Session is always device-local (login expires at midnight).
@@ -2756,7 +3241,7 @@ export default function Home() {
     if (savedTheme) setThemeMode(savedTheme === 'dark' ? 'dark' : 'light');
     else if (savedDark) setThemeMode(JSON.parse(savedDark) ? 'dark' : 'light');
     if (savedSound !== null) setSoundEnabled(JSON.parse(savedSound));
-    if (savedLang) setLanguage(savedLang === 'bn' ? 'bn' : 'en');
+    if (savedLang) setLanguage(savedLang as any);
 
     // Helper: apply loaded cloud data to all state setters
     const applyData = (data: Record<string, string | null>) => {
@@ -2764,24 +3249,24 @@ export default function Home() {
 
       const savedMeds = g('madina_v7_meds');
       if (savedMeds) {
-        const parsedMeds = parseJsonArray<MedicineRecord>(savedMeds);
+        const parsedMeds = JSON.parse(savedMeds);
         const { list: dedupedMeds, changed: medsChanged } = dedupeIds(parsedMeds);
         setMedicines(dedupedMeds);
         if (medsChanged) cloudSet('madina_v7_meds', JSON.stringify(dedupedMeds));
       }
 
       const savedInvoices = g('madina_v7_invoices');
-      let parsedInvoices: InvoiceRecord[] = [];
+      let parsedInvoices: any[] = [];
       if (savedInvoices) {
         try {
-          parsedInvoices = parseJsonArray<InvoiceRecord>(savedInvoices);
+          parsedInvoices = JSON.parse(savedInvoices);
           setInvoices(parsedInvoices);
         } catch { /* skip malformed */ }
       }
 
       const savedPurchases = g('madina_v7_purchases');
       if (savedPurchases) {
-        const parsedPurchases = parseJsonArray<PurchaseRecord>(savedPurchases);
+        const parsedPurchases = JSON.parse(savedPurchases);
         const { list: dedupedPurchases, changed: purchasesChanged } = dedupeIds(parsedPurchases);
         setPurchaseList(dedupedPurchases);
         if (purchasesChanged) cloudSet('madina_v7_purchases', JSON.stringify(dedupedPurchases));
@@ -2789,7 +3274,7 @@ export default function Home() {
 
       const savedDueList = g('madina_v7_due_list');
       if (savedDueList) {
-        const parsedDueList = parseJsonArray<DueRecord>(savedDueList);
+        const parsedDueList = JSON.parse(savedDueList);
         const { list: dedupedDueList, changed: dueListChanged } = dedupeIds(parsedDueList);
         setDueList(dedupedDueList);
         if (dueListChanged) cloudSet('madina_v7_due_list', JSON.stringify(dedupedDueList));
@@ -2798,7 +3283,7 @@ export default function Home() {
       const savedExpenses = g('madina_v7_expenses');
       if (savedExpenses) {
         try {
-          const parsedExpenses = parseJsonArray<ExpenseRecord>(savedExpenses);
+          const parsedExpenses = JSON.parse(savedExpenses);
           const { list: dedupedExpenses, changed: expensesChanged } = dedupeIds(parsedExpenses);
           setExpenseList(dedupedExpenses);
           if (expensesChanged) cloudSet('madina_v7_expenses', JSON.stringify(dedupedExpenses));
@@ -2806,12 +3291,27 @@ export default function Home() {
       }
 
       const savedDueCLog = g('madina_v7_due_collection_log');
-      let parsedDueCLog: LedgerRecord[] = [];
+      let parsedDueCLog: any[] = [];
       if (savedDueCLog) {
         try {
-          parsedDueCLog = parseJsonArray<LedgerRecord>(savedDueCLog);
+          parsedDueCLog = JSON.parse(savedDueCLog);
           setDueCollectionLog(parsedDueCLog);
         } catch { /* skip malformed */ }
+      }
+
+      // Recalculate sales & profit from invoices + due collections for cross-device
+      // consistency (source of truth). Fall back to stored value only when neither
+      // invoices nor due-collection-log is available.
+      if (parsedInvoices.length > 0 || parsedDueCLog.length > 0) {
+        const { sales: derivedSales, profit: derivedProfit } = computeSalesAndProfit(parsedInvoices, parsedDueCLog);
+        setTotalSales(derivedSales);
+        setTotalProfit(derivedProfit);
+      } else {
+        const savedSales = g('madina_v7_sales');
+        if (savedSales) setTotalSales(parseFloat(savedSales) || 0);
+
+        const savedProfit = g('madina_v7_profit');
+        if (savedProfit) setTotalProfit(parseFloat(savedProfit) || 0);
       }
 
       const savedCompanies = g('madina_v7_companies');
@@ -2875,7 +3375,11 @@ export default function Home() {
       const savedStaffPass = g('madina_v7_staff_pass');
       if (savedStaffPass) { setStaffPassword(savedStaffPass); setNewStaffPasswordInput(savedStaffPass); }
 
+      const savedCreatorUser = g('madina_v7_creator_user');
+      if (savedCreatorUser) { setCreatorUsername(savedCreatorUser); setNewCreatorUsernameInput(savedCreatorUser); }
 
+      const savedCreatorPass = g('madina_v7_creator_pass');
+      if (savedCreatorPass) { setCreatorPassword(savedCreatorPass); setNewCreatorPasswordInput(savedCreatorPass); }
 
       const savedBotToken = g('madina_v7_telegram_bot_token');
       if (savedBotToken) { setTelegramBotToken(savedBotToken); setNewTelegramBotTokenInput(savedBotToken); }
@@ -2959,7 +3463,7 @@ export default function Home() {
     const unsubscribe = fbListenAll((cloudData) => {
       let didApplyAnything = false;
 
-      const apply = <T,>(key: string, setter: (v: T) => void, parse: (s: string) => T = JSON.parse) => {
+      const apply = (key: string, setter: (v: any) => void, parse: (s: string) => any = JSON.parse) => {
         const value = cloudData[key];
         if (value !== undefined && value !== lastAppliedRawRef.current[key]) {
           try { setter(parse(value)); lastAppliedRawRef.current[key] = value; didApplyAnything = true; } catch { /* skip malformed */ }
@@ -2973,7 +3477,7 @@ export default function Home() {
         lastAppliedRawRef.current['madina_v7_meds'] = medsValue;
         didApplyAnything = true;
         try {
-          const rawFreshMeds = parseJsonArray<MedicineRecord>(medsValue);
+          const rawFreshMeds: any[] = JSON.parse(medsValue);
           const { list: freshMeds, changed: medsChanged } = dedupeIds(rawFreshMeds);
           if (medsChanged) cloudSet('madina_v7_meds', JSON.stringify(freshMeds));
           // Use cartRef (always latest) to re-apply pending cart deductions
@@ -2982,9 +3486,9 @@ export default function Home() {
             setMedicines(freshMeds);
           } else {
             const adjustedMeds = freshMeds.map(med => {
-              const cartItem = currentCart.find((c) => c.id === med.id);
+              const cartItem = currentCart.find((c: any) => c.id === med.id);
               if (cartItem) {
-                const cartQty = parseInt(String(cartItem.qty), 10) || 0;
+                const cartQty = parseInt(cartItem.qty) || 0;
                 return { ...med, stock: Math.max(0, med.stock - cartQty) };
               }
               return med;
@@ -2997,14 +3501,17 @@ export default function Home() {
       // When invoices and/or due-collection-log update from Firebase, recalculate
       // sales & profit from BOTH together so all devices always show consistent
       // data and a due collection is never "lost" on resync.
+      let freshInvoicesForSales: any[] | null = null;
+      let freshDueLogForSales: any[] | null = null;
 
       const invoicesValue = cloudData['madina_v7_invoices'];
       if (invoicesValue !== undefined && invoicesValue !== lastAppliedRawRef.current['madina_v7_invoices']) {
         lastAppliedRawRef.current['madina_v7_invoices'] = invoicesValue;
         didApplyAnything = true;
         try {
-            const freshInvoices = parseJsonArray<InvoiceRecord>(invoicesValue);
+          const freshInvoices: any[] = JSON.parse(invoicesValue);
           setInvoices(freshInvoices);
+          freshInvoicesForSales = freshInvoices;
         } catch { /* skip malformed */ }
       }
 
@@ -3013,22 +3520,33 @@ export default function Home() {
         lastAppliedRawRef.current['madina_v7_due_collection_log'] = dueLogValue;
         didApplyAnything = true;
         try {
-            const freshDueLog = parseJsonArray<LedgerRecord>(dueLogValue);
+          const freshDueLog: any[] = JSON.parse(dueLogValue);
           setDueCollectionLog(freshDueLog);
+          freshDueLogForSales = freshDueLog;
         } catch { /* skip malformed */ }
       }
 
-      apply<PurchaseRecord[]>('madina_v7_purchases', (v) => {
+      if (freshInvoicesForSales !== null || freshDueLogForSales !== null) {
+        const invoicesForCalc = freshInvoicesForSales ?? invoicesRef.current;
+        const dueLogForCalc = freshDueLogForSales ?? dueCollectionLogRef.current;
+        const { sales: derivedSales, profit: derivedProfit } = computeSalesAndProfit(invoicesForCalc, dueLogForCalc);
+        setTotalSales(prev => prev === derivedSales ? prev : derivedSales);
+        setTotalProfit(prev => prev === derivedProfit ? prev : derivedProfit);
+      } else {
+        apply('madina_v7_sales', setTotalSales, parseFloat);
+        apply('madina_v7_profit', setTotalProfit, parseFloat);
+      }
+      apply('madina_v7_purchases', (v: any) => {
         const { list, changed } = dedupeIds(v);
         setPurchaseList(list);
         if (changed) cloudSet('madina_v7_purchases', JSON.stringify(list));
       });
-      apply<DueRecord[]>('madina_v7_due_list', (v) => {
+      apply('madina_v7_due_list', (v: any) => {
         const { list, changed } = dedupeIds(v);
         setDueList(list);
         if (changed) cloudSet('madina_v7_due_list', JSON.stringify(list));
       });
-      apply<ExpenseRecord[]>('madina_v7_expenses', (v) => {
+      apply('madina_v7_expenses', (v: any) => {
         const { list, changed } = dedupeIds(v);
         setExpenseList(list);
         if (changed) cloudSet('madina_v7_expenses', JSON.stringify(list));
@@ -3060,10 +3578,12 @@ export default function Home() {
       apply('madina_v7_admin_pass', (v: string) => { setAdminPassword(v); if (!formIsBeingEdited) setNewPasswordInput(v); }, (s: string) => s);
       apply('madina_v7_staff_user', (v: string) => { setStaffUsername(v); if (!formIsBeingEdited) setNewStaffUsernameInput(v); }, (s: string) => s);
       apply('madina_v7_staff_pass', (v: string) => { setStaffPassword(v); if (!formIsBeingEdited) setNewStaffPasswordInput(v); }, (s: string) => s);
+      apply('madina_v7_creator_user', (v: string) => { setCreatorUsername(v); if (!formIsBeingEdited) setNewCreatorUsernameInput(v); }, (s: string) => s);
+      apply('madina_v7_creator_pass', (v: string) => { setCreatorPassword(v); if (!formIsBeingEdited) setNewCreatorPasswordInput(v); }, (s: string) => s);
       apply('madina_v7_telegram_bot_token', (v: string) => { setTelegramBotToken(v); if (!formIsBeingEdited) setNewTelegramBotTokenInput(v); }, (s: string) => s);
       apply('madina_v7_telegram_chat_id', (v: string) => { setTelegramChatId(v); if (!formIsBeingEdited) setNewTelegramChatIdInput(v); }, (s: string) => s);
-      apply<Record<string, boolean>>('madina_v7_staff_perms', (v) => setStaffVisibleModules((prev) => ({ ...prev, ...v })));
-      apply<Record<string, boolean>>('madina_v7_admin_perms', (v) => setAdminVisibleModules((prev) => ({ ...prev, ...v })));
+      apply('madina_v7_staff_perms', (v: any) => setStaffVisibleModules((prev: any) => ({ ...prev, ...v })));
+      apply('madina_v7_admin_perms', (v: any) => setAdminVisibleModules((prev: any) => ({ ...prev, ...v })));
       apply('madina_v7_system_locked', (v: string) => setSystemLocked(v === "1"), (s: string) => s);
       // Same reasoning as the credentials draft above: keep the live "banner"
       // (creatorNotice, shown to Admin/Staff) always in sync with the cloud,
@@ -3089,6 +3609,7 @@ export default function Home() {
     });
 
     return () => unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isMounted]);
 
   // Live clock now lives in isolated LiveTimeText/LiveDateText/LiveDayText
@@ -3153,24 +3674,39 @@ export default function Home() {
   // ============================================================
   const handleLogin = () => {
     setLoginError("");
-    const isAdmin = loginRole === "admin";
-    const valid = isAdmin
-      ? loginUsername === adminUsername && loginPassword === adminPassword
-      : loginUsername === staffUsername && loginPassword === staffPassword;
-
-    if (!valid) {
-      playSound('error');
-      setLoginError(t("Wrong username or password!", "ভুল ইউজারনেম বা পাসওয়ার্ড!"));
-      return;
-    }
-
-    playSound('login');
-    const role = isAdmin ? "ADMIN" : "STAFF";
-    setIsLoggedIn(true);
-    setCurrentUserRole(role);
-    localStorage.setItem('madina_v7_session', JSON.stringify({ date: new Date().toDateString(), role }));
-    setLoginUsername("");
-    setLoginPassword("");
+    setLoginLoading(true);
+    setTimeout(() => {
+      setLoginLoading(false);
+      if (loginRole === "admin") {
+        if (loginUsername === adminUsername && loginPassword === adminPassword) {
+          playSound('login');
+          setIsLoggedIn(true);
+          setCurrentUserRole("ADMIN");
+          const session = { date: new Date().toDateString(), role: "ADMIN" };
+          localStorage.setItem('madina_v7_session', JSON.stringify(session));
+          setLoginUsername(""); setLoginPassword("");
+        } else {
+          playSound('error');
+          setLoginShake(true);
+          setTimeout(() => setLoginShake(false), 600);
+          setLoginError(t("Wrong username or password!", "ভুল ইউজারনেম বা পাসওয়ার্ড!"));
+        }
+      } else {
+        if (loginUsername === staffUsername && loginPassword === staffPassword) {
+          playSound('login');
+          setIsLoggedIn(true);
+          setCurrentUserRole("STAFF");
+          const session = { date: new Date().toDateString(), role: "STAFF" };
+          localStorage.setItem('madina_v7_session', JSON.stringify(session));
+          setLoginUsername(""); setLoginPassword("");
+        } else {
+          playSound('error');
+          setLoginShake(true);
+          setTimeout(() => setLoginShake(false), 600);
+          setLoginError(t("Wrong username or password!", "ভুল ইউজারনেম বা পাসওয়ার্ড!"));
+        }
+      }
+    }, 600);
   };
 
   const handleLogout = () => {
@@ -3199,7 +3735,7 @@ export default function Home() {
     setForgotSending(true);
     try {
       const code = String(Math.floor(100000 + Math.random() * 900000)); // 6-digit
-      const expiresAt = currentTimestamp() + 5 * 60 * 1000; // 5 minutes
+      const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes
       const roleLabel = loginRole === "admin" ? "Admin" : "Staff";
       const text = `🔐 ${pharmacyName}\n${roleLabel} password reset code:\n${code}\n\nThis code expires in 5 minutes. If you didn't request this, ignore this message.`;
 
@@ -3226,7 +3762,8 @@ export default function Home() {
       // and can be verified even if the send + verify happen on the same or
       // different tabs.
       await cloudSet('madina_v7_reset_otp', JSON.stringify({ code, expiresAt, role: loginRole }));
-
+      setForgotOtpCode(code);
+      setForgotOtpExpiresAt(expiresAt);
       setForgotStep("verify");
     } catch {
       setForgotError(t(
@@ -3253,7 +3790,7 @@ export default function Home() {
       setForgotError(t("No active code found. Please send a new one.", "কোনো সক্রিয় কোড পাওয়া যায়নি। নতুন কোড পাঠান।"));
       return;
     }
-    if (currentTimestamp() > stored.expiresAt) {
+    if (Date.now() > stored.expiresAt) {
       setForgotError(t("This code has expired. Please send a new one.", "এই কোডের মেয়াদ শেষ। নতুন কোড পাঠান।"));
       return;
     }
@@ -3298,7 +3835,17 @@ export default function Home() {
     setForgotCodeInput("");
     setForgotNewUsername("");
     setForgotNewPass("");
+    setForgotOtpCode("");
+    setForgotOtpExpiresAt(0);
+  };
 
+  // ============================================================
+  // ROLE TOGGLE
+  // ============================================================
+  const handleRoleToggle = (role: "ADMIN" | "STAFF") => {
+    setCurrentUserRole(role);
+    const session = { date: new Date().toDateString(), role };
+    localStorage.setItem('madina_v7_session', JSON.stringify(session));
   };
 
   // ============================================================
@@ -3308,6 +3855,27 @@ export default function Home() {
     const updatedPerms = { ...staffVisibleModules, [moduleKey]: !staffVisibleModules[moduleKey] };
     setStaffVisibleModules(updatedPerms);
     cloudSet('madina_v7_staff_perms', JSON.stringify(updatedPerms));
+  };
+
+  const toggleAdminPermissionField = (moduleKey: string) => {
+    const updatedPerms = { ...adminVisibleModules, [moduleKey]: !adminVisibleModules[moduleKey] };
+    setAdminVisibleModules(updatedPerms);
+    cloudSet('madina_v7_admin_perms', JSON.stringify(updatedPerms));
+  };
+
+  // Bulk helpers used by the Creator panel's "Select All / Clear All" controls
+  const setStaffPermissionGroup = (keys: string[], value: boolean) => {
+    const updatedPerms = { ...staffVisibleModules };
+    keys.forEach(k => { updatedPerms[k] = value; });
+    setStaffVisibleModules(updatedPerms);
+    cloudSet('madina_v7_staff_perms', JSON.stringify(updatedPerms));
+  };
+
+  const setAdminPermissionGroup = (keys: string[], value: boolean) => {
+    const updatedPerms = { ...adminVisibleModules };
+    keys.forEach(k => { updatedPerms[k] = value; });
+    setAdminVisibleModules(updatedPerms);
+    cloudSet('madina_v7_admin_perms', JSON.stringify(updatedPerms));
   };
 
   const toggleSystemLock = async () => {
@@ -3436,7 +4004,7 @@ export default function Home() {
       medicineName: pMedicineName.trim(),
       genericName: pGenericName || "N/A",
       category: pCategory,
-      batchNo: pBatchNo || "B-" + currentTimestamp().toString().slice(-4),
+      batchNo: pBatchNo || "B-" + Date.now().toString().slice(-4),
       quantity: qty,
       expireDate: pExpireDate || "2027-12-01",
       totalCost,
@@ -3481,16 +4049,16 @@ export default function Home() {
     const formattedDate = today.toLocaleDateString([], { year: 'numeric', month: 'short', day: '2-digit' });
 
     // Phase 4: generate a transactionId for this purchase batch
-    const purchaseTransactionId = `TXN-PUR-${currentTimestamp()}-${genId()}`;
-    const purchaseVoucherId = `PUR-${currentTimestamp().toString().slice(-6)}`;
+    const purchaseTransactionId = `TXN-PUR-${Date.now()}-${genId()}`;
+    const purchaseVoucherId = `PUR-${Date.now().toString().slice(-6)}`;
 
     const totalVoucherCost = purchaseCart.reduce((sum, item) => sum + item.totalCost, 0);
     const paidAmt = pAmountPaid ? parseFloat(pAmountPaid) : totalVoucherCost;
     const dueAmt = Math.max(0, totalVoucherCost - paidAmt);
 
-    const newPurchaseLogs = [...purchaseList];
-    const currentCompanies = [...bdMedicineCompanies];
-    const currentMedNames = [...bdMedicineNamesList];
+    let newPurchaseLogs = [...purchaseList];
+    let currentCompanies = [...bdMedicineCompanies];
+    let currentMedNames = [...bdMedicineNamesList];
 
     const trimmedCompany = pCompanyName.trim();
     if (trimmedCompany && !currentCompanies.some(c => c.toLowerCase() === trimmedCompany.toLowerCase())) {
@@ -3513,7 +4081,7 @@ export default function Home() {
     // right before writing — instead of overwriting Firebase with this
     // device's local array, which could erase a sale/purchase made on
     // another device at nearly the same time.
-    const applyPurchaseToMeds = (medsArray: MedicineRecord[]): MedicineRecord[] => {
+    const applyPurchaseToMeds = (medsArray: any[]) => {
       const result = [...medsArray];
       purchaseCart.forEach(item => {
         const existingIdx = result.findIndex(m => m.name.toLowerCase() === item.medicineName.toLowerCase());
@@ -3524,7 +4092,7 @@ export default function Home() {
             buyPrice: item.unitPrice,
             price: item.retailPrice,
             supplier: trimmedCompany,
-            category: item.category || "Tablet",
+            category: item.category,
             generic: item.genericName !== "N/A" ? item.genericName : result[existingIdx].generic,
             rack: item.rackLocation !== "N/A" ? item.rackLocation : result[existingIdx].rack,
             expire: item.expireDate
@@ -3533,7 +4101,7 @@ export default function Home() {
           result.push({
             id: newMedIds[item.medicineName.trim().toLowerCase()],
             name: item.medicineName,
-            category: item.category || "Tablet",
+            category: item.category,
             buyPrice: item.unitPrice,
             price: item.retailPrice,
             stock: item.quantity,
@@ -3706,7 +4274,7 @@ export default function Home() {
     const sellP = parseFloat(npSalePrice) || 0;
 
     // Add to medicine names list if not already there
-    const currentMedNames = [...bdMedicineNamesList];
+    let currentMedNames = [...bdMedicineNamesList];
     let medNamesChanged = false;
     if (!currentMedNames.some(m => m.toLowerCase() === trimmedMed.toLowerCase())) {
       currentMedNames.push(trimmedMed);
@@ -3764,19 +4332,19 @@ export default function Home() {
   // ============================================================
   // INVENTORY FUNCTIONS
   // ============================================================
-  const startEditing = (med: MedicineRecord) => {
+  const startEditing = (med: any) => {
     setEditingId(med.id);
     setEditFormData({ ...med });
     openEdit(() => setEditingId(null));
   };
 
-  const handleEditFormChange = (field: string, value: string) => {
+  const handleEditFormChange = (field: string, value: any) => {
     setEditFormData({ ...editFormData, [field]: value });
   };
 
   const saveEditedMedicine = async (id: number) => {
     if (isEditingSave) return; // block double-tap on Save button
-    const updatedStock = parseInt(String(editFormData.stock), 10);
+    const updatedStock = parseInt(editFormData.stock);
     if (isNaN(updatedStock) || updatedStock < 0) { alert(t("Please enter valid stock!", "সঠিক স্টক সংখ্যা দিন!")); return; }
 
     setIsEditingSave(true);
@@ -3784,13 +4352,12 @@ export default function Home() {
     // can be re-applied to the freshest meds list fetched from Firebase,
     // instead of writing this device's whole local array (which could erase
     // a concurrent stock change to a DIFFERENT medicine made on another device).
-    const applyEdit = (medsArray: MedicineRecord[]): MedicineRecord[] => medsArray.map(m => m.id === id ? {
-      ...m,
+    const applyEdit = (medsArray: any[]) => medsArray.map(m => m.id === id ? {
       ...editFormData,
-      buyPrice: parseFloat(String(editFormData.buyPrice)) || 0,
-      price: parseFloat(String(editFormData.price)) || 0,
+      buyPrice: parseFloat(editFormData.buyPrice) || 0,
+      price: parseFloat(editFormData.price) || 0,
       stock: updatedStock,
-      lowStockAlert: parseInt(String(editFormData.lowStockAlert), 10) || 10
+      lowStockAlert: parseInt(editFormData.lowStockAlert) || 10
     } : m);
 
     // Phase 4: record ADJUSTMENT stock movement if stock quantity changed
@@ -3806,10 +4373,10 @@ export default function Home() {
       updateMedicinesOnCloud(applyEdit),
     ];
     if (originalMed && updatedStock !== originalStock) {
-      const adjTransactionId = `TXN-ADJ-${currentTimestamp()}-${genId()}`;
+      const adjTransactionId = `TXN-ADJ-${Date.now()}-${genId()}`;
       // We repurpose PURCHASE/SALE types for adjustments; store type=ADJUSTMENT via a wrapper
       const adjustmentEntry = {
-        movementId: `MOV-${currentTimestamp()}-${genId()}`,
+        movementId: `MOV-${Date.now()}-${genId()}`,
         transactionId: adjTransactionId,
         reference: `ADJ-${id}`,
         medicineId: id,
@@ -3849,7 +4416,7 @@ export default function Home() {
     isDeletingMedRef.current.add(id);
     // FIX (multi-device stock conflict): same as above — apply against the
     // freshest cloud copy instead of overwriting it with local state.
-    const applyDelete = (medsArray: MedicineRecord[]): MedicineRecord[] => medsArray.filter(m => m.id !== id);
+    const applyDelete = (medsArray: any[]) => medsArray.filter(m => m.id !== id);
     setMedicines(applyDelete(medicines)); // optimistic local removal
     const ok = await updateMedicinesOnCloud(applyDelete);
     isDeletingMedRef.current.delete(id);
@@ -3889,12 +4456,12 @@ export default function Home() {
   // the cart/form was open" down to a single fetch+write round trip.
   // ============================================================
   const updateMedicinesOnCloud = async (
-    applyChange: (latestMeds: MedicineRecord[]) => MedicineRecord[]
+    applyChange: (latestMeds: any[]) => any[]
   ): Promise<boolean> => {
-    let latestMeds: MedicineRecord[] = medicinesRef.current;
+    let latestMeds: any[] = medicinesRef.current;
     const fetched = await fbGet('madina_v7_meds');
     if (fetched) {
-      try { latestMeds = parseJsonArray<MedicineRecord>(fetched); } catch { /* keep local fallback if malformed */ }
+      try { latestMeds = JSON.parse(fetched); } catch { /* keep local fallback if malformed */ }
     }
     const merged = applyChange(latestMeds);
     setMedicines(merged);
@@ -3913,9 +4480,13 @@ export default function Home() {
   //   strict=true: throws if Firebase cannot be read.
   //     Required for financial/stock operations — never use stale data
   //     as authoritative source for invoice, payment, due, ledger writes.
-  const fetchLatestList = async <T,>(key: string, localFallback: T[], strict = false): Promise<T[]> => {
+  const fetchLatestList = async (key: string, localFallback: any[], strict = false): Promise<any[]> => {
     const fetched = await fbGet(key);
-    if (fetched) try { return parseJsonArray<T>(fetched); } catch { if (strict) throw new Error(`FETCH_MALFORMED:${key}`); }
+    if (fetched) {
+      try { return JSON.parse(fetched); } catch {
+        if (strict) throw new Error(`FETCH_MALFORMED:${key}`);
+      }
+    }
     if (strict) throw new Error(`FETCH_FAILED:${key}`);
     return localFallback;
   };
@@ -3942,11 +4513,11 @@ export default function Home() {
     transactionId: string,
     invoiceOrRef: string,
     qtyByMedId: Record<number, number>,
-    medsSnapshot: MedicineRecord[],   // the med array AS IT WAS just before this operation
+    medsSnapshot: any[],   // the med array AS IT WAS just before this operation
     timestamp: string,
     dateString: string,
-  ): LedgerRecord[] => {
-    const entries: LedgerRecord[] = [];
+  ): any[] => {
+    const entries: any[] = [];
     for (const [medIdStr, qty] of Object.entries(qtyByMedId)) {
       const medId = Number(medIdStr);
       const med = medsSnapshot.find(m => m.id === medId);
@@ -3960,7 +4531,7 @@ export default function Home() {
         ? prevStock - qty
         : prevStock + qty;
       entries.push({
-        movementId: `MOV-${currentTimestamp()}-${genId()}`,
+        movementId: `MOV-${Date.now()}-${genId()}`,
         transactionId,
         reference: invoiceOrRef,
         medicineId: medId,
@@ -3979,12 +4550,12 @@ export default function Home() {
   // Append new movement entries to the ledger (race-safe: always prepend to the
   // freshest copy fetched from Firebase rather than the local ref, so two devices
   // can both record movements in the same second without one overwriting the other).
-  const appendStockMovements = async (newEntries: LedgerRecord[]): Promise<void> => {
+  const appendStockMovements = async (newEntries: any[]): Promise<void> => {
     if (!newEntries.length) return;
     const fetched = await fbGet('madina_v7_stock_movements');
-    let latest: LedgerRecord[] = stockMovementsRef.current;
+    let latest: any[] = stockMovementsRef.current;
     if (fetched) {
-      try { latest = parseJsonArray<LedgerRecord>(fetched); } catch { /* keep local fallback */ }
+      try { latest = JSON.parse(fetched); } catch { /* keep local fallback */ }
     }
     const merged = [...newEntries, ...latest];
     setStockMovements(merged);
@@ -4003,20 +4574,20 @@ export default function Home() {
     action: string;
     transactionId?: string;
     affectedRecord?: string;
-    previousValue?: unknown;
-    newValue?: unknown;
+    previousValue?: any;
+    newValue?: any;
     note?: string;
   }) => {
     const record = {
-      auditId: `AUDIT-${currentTimestamp()}-${genId()}`,
+      auditId: `AUDIT-${Date.now()}-${genId()}`,
       ...entry,
       timestamp: new Date().toISOString(),
       userRole: currentUserRole,
       deviceHint: typeof window !== 'undefined' ? window.location.hostname : 'unknown',
     };
     const fetched = await fbGet('madina_v7_audit_log');
-    let latest: AuditRecord[] = auditLogRef.current;
-    if (fetched) { try { latest = parseJsonArray<AuditRecord>(fetched); } catch { /* keep local */ } }
+    let latest: any[] = auditLogRef.current;
+    if (fetched) { try { latest = JSON.parse(fetched); } catch { /* keep local */ } }
     const merged = [record, ...latest].slice(0, 500); // keep last 500 entries
     setAuditLog(merged);
     await cloudSet('madina_v7_audit_log', JSON.stringify(merged));
@@ -4043,114 +4614,115 @@ export default function Home() {
         fbGet('madina_v7_meds'),
       ]);
 
-      const invoicesList = parseJsonArray<InvoiceRecord>(rawInvoices);
-      const purchasesList = parseJsonArray<PurchaseRecord>(rawPurchases);
-      const dueListArr = parseJsonArray<DueRecord>(rawDueList);
-      const dueCLog = parseJsonArray<LedgerRecord>(rawDueCLog);
-      const paymentLedgerArr = parseJsonArray<LedgerRecord>(rawPaymentLedger);
-      const cashLedgerArr = parseJsonArray<LedgerRecord>(rawCashLedger);
-      const stockMovArr = parseJsonArray<LedgerRecord>(rawStockMovements);
-      const expenseArr = parseJsonArray<ExpenseRecord>(rawExpenses);
-      const medsArr = parseJsonArray<MedicineRecord>(rawMeds);
+      const invoicesList: any[] = rawInvoices ? JSON.parse(rawInvoices) : [];
+      const purchasesList: any[] = rawPurchases ? JSON.parse(rawPurchases) : [];
+      const dueListArr: any[] = rawDueList ? JSON.parse(rawDueList) : [];
+      const dueCLog: any[] = rawDueCLog ? JSON.parse(rawDueCLog) : [];
+      const paymentLedgerArr: any[] = rawPaymentLedger ? JSON.parse(rawPaymentLedger) : [];
+      const cashLedgerArr: any[] = rawCashLedger ? JSON.parse(rawCashLedger) : [];
+      const stockMovArr: any[] = rawStockMovements ? JSON.parse(rawStockMovements) : [];
+      const expenseArr: any[] = rawExpenses ? JSON.parse(rawExpenses) : [];
+      const medsArr: any[] = rawMeds ? JSON.parse(rawMeds) : [];
 
-      const issues: ReconciliationIssue[] = [];
-      const addIssue = (severity: 'ERROR' | 'WARNING' | 'INFO', category: string, description: string, detail?: unknown) => {
+      const issues: any[] = [];
+      const addIssue = (severity: 'ERROR' | 'WARNING' | 'INFO', category: string, description: string, detail?: any) => {
         issues.push({ severity, category, description, detail, ts: new Date().toISOString() });
       };
 
       // ── 1. DUPLICATE DETECTION ──────────────────────────────
-      const invoiceIds = invoicesList.map(i => i.invoiceId).filter(Boolean);
+      const invoiceIds = invoicesList.map((i: any) => i.invoiceId).filter(Boolean);
       const dupInvoiceIds = invoiceIds.filter((id: string, idx: number) => invoiceIds.indexOf(id) !== idx);
       if (dupInvoiceIds.length > 0)
         addIssue('ERROR', 'Sales', `Duplicate invoiceId(s) detected: ${[...new Set(dupInvoiceIds)].join(', ')}`, { ids: dupInvoiceIds });
 
-      const txnIds = invoicesList.map(i => i.transactionId).filter((id): id is string => typeof id === 'string' && Boolean(id));
+      const txnIds = invoicesList.map((i: any) => i.transactionId).filter(Boolean);
       const dupTxnIds = txnIds.filter((id: string, idx: number) => txnIds.indexOf(id) !== idx);
       if (dupTxnIds.length > 0)
         addIssue('ERROR', 'Sales', `Duplicate transactionId(s) in invoices: ${[...new Set(dupTxnIds)].join(', ')}`, { ids: dupTxnIds });
 
-      const payIds = paymentLedgerArr.map(p => p.paymentId).filter((id): id is string => typeof id === 'string' && Boolean(id));
+      const payIds = paymentLedgerArr.map((p: any) => p.paymentId).filter(Boolean);
       const dupPayIds = payIds.filter((id: string, idx: number) => payIds.indexOf(id) !== idx);
       if (dupPayIds.length > 0)
         addIssue('ERROR', 'Cash', `Duplicate paymentId(s) in payment ledger: ${[...new Set(dupPayIds)].join(', ')}`, { ids: dupPayIds });
 
-      const movIds = stockMovArr.map(m => m.movementId).filter((id): id is string => typeof id === 'string' && Boolean(id));
+      const movIds = stockMovArr.map((m: any) => m.movementId).filter(Boolean);
       const dupMovIds = movIds.filter((id: string, idx: number) => movIds.indexOf(id) !== idx);
       if (dupMovIds.length > 0)
         addIssue('ERROR', 'Stock', `Duplicate movementId(s) in stock movements: ${[...new Set(dupMovIds)].join(', ')}`, { ids: dupMovIds });
 
-      const expIds = expenseArr.map((e) => e.id);
-      const dupExpIds = expIds.filter((id, idx: number) => expIds.indexOf(id) !== idx);
+      const expIds = expenseArr.map((e: any) => e.id);
+      const dupExpIds = expIds.filter((id: any, idx: number) => expIds.indexOf(id) !== idx);
       if (dupExpIds.length > 0)
         addIssue('ERROR', 'Expense', `Duplicate expense id(s): ${[...new Set(dupExpIds)].join(', ')}`, { ids: dupExpIds });
 
       // ── 2. SALES RECONCILIATION ─────────────────────────────
-      const completedInvoices = invoicesList.filter((i) => !i.status || i.status === 'completed');
-      const salesRevenue = completedInvoices.reduce((s: number, i) => s + (i.finalBill || 0), 0);
-      const salesProfit = completedInvoices.reduce((s: number, i) => s + (i.profit || 0), 0);
+      const completedInvoices = invoicesList.filter((i: any) => !i.status || i.status === 'completed');
+      const salesRevenue = completedInvoices.reduce((s: number, i: any) => s + (i.finalBill || 0), 0);
+      const salesProfit = completedInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
 
       // Check invoices with no transactionId
-      const invNoTxn = invoicesList.filter((i) => !i.transactionId);
+      const invNoTxn = invoicesList.filter((i: any) => !i.transactionId);
       if (invNoTxn.length > 0)
-        addIssue('WARNING', 'Sales', `${invNoTxn.length} invoice(s) missing transactionId (pre-Phase 3 records)`, { invoiceIds: invNoTxn.map((i) => i.invoiceId) });
+        addIssue('WARNING', 'Sales', `${invNoTxn.length} invoice(s) missing transactionId (pre-Phase 3 records)`, { invoiceIds: invNoTxn.map((i: any) => i.invoiceId) });
 
       // Check invoices with no invoiceId
-      const invNoId = invoicesList.filter((i) => !i.invoiceId);
+      const invNoId = invoicesList.filter((i: any) => !i.invoiceId);
       if (invNoId.length > 0)
         addIssue('ERROR', 'Sales', `${invNoId.length} invoice(s) missing invoiceId`, { count: invNoId.length });
 
       // Check for negative finalBill (impossible)
-      const negBill = invoicesList.filter((i) => (i.finalBill || 0) < 0);
+      const negBill = invoicesList.filter((i: any) => (i.finalBill || 0) < 0);
       if (negBill.length > 0)
-        addIssue('ERROR', 'Sales', `${negBill.length} invoice(s) have negative finalBill`, { invoiceIds: negBill.map((i) => i.invoiceId) });
+        addIssue('ERROR', 'Sales', `${negBill.length} invoice(s) have negative finalBill`, { invoiceIds: negBill.map((i: any) => i.invoiceId) });
 
       // Returned invoices that still show positive finalBill (possible edge-case warning)
-      const returnedPositive = invoicesList.filter((i) => i.isReturned && (i.finalBill || 0) > 0 && !(i.returnDetails));
+      const returnedPositive = invoicesList.filter((i: any) => i.isReturned && (i.finalBill || 0) > 0 && !(i.returnDetails));
       if (returnedPositive.length > 0)
-        addIssue('WARNING', 'Return', `${returnedPositive.length} invoice(s) marked returned but still have positive finalBill without returnDetails`, { invoiceIds: returnedPositive.map((i) => i.invoiceId) });
+        addIssue('WARNING', 'Return', `${returnedPositive.length} invoice(s) marked returned but still have positive finalBill without returnDetails`, { invoiceIds: returnedPositive.map((i: any) => i.invoiceId) });
 
       // ── 3. PAYMENT LEDGER RECONCILIATION ───────────────────
       // Every completed invoice should have a SALE_PAYMENT entry
-      const payTxnSet = new Set(paymentLedgerArr.filter((p) => p.paymentType === 'SALE_PAYMENT').map((p) => p.transactionId));
-      const invNoPayment = completedInvoices.filter((i) => i.transactionId && !payTxnSet.has(i.transactionId));
+      const payTxnSet = new Set(paymentLedgerArr.filter((p: any) => p.paymentType === 'SALE_PAYMENT').map((p: any) => p.transactionId));
+      const invNoPayment = completedInvoices.filter((i: any) => i.transactionId && !payTxnSet.has(i.transactionId));
       if (invNoPayment.length > 0)
-        addIssue('WARNING', 'Sales', `${invNoPayment.length} completed invoice(s) have no matching SALE_PAYMENT entry in payment ledger`, { invoiceIds: invNoPayment.map((i) => i.invoiceId) });
+        addIssue('WARNING', 'Sales', `${invNoPayment.length} completed invoice(s) have no matching SALE_PAYMENT entry in payment ledger`, { invoiceIds: invNoPayment.map((i: any) => i.invoiceId) });
 
       // Payment entries with no matching invoice
-      const invoiceTxnSet = new Set(invoicesList.map((i) => i.transactionId).filter(Boolean));
-      const payNoInvoice = paymentLedgerArr.filter((p) => p.paymentType === 'SALE_PAYMENT' && p.transactionId && !invoiceTxnSet.has(p.transactionId));
+      const invoiceTxnSet = new Set(invoicesList.map((i: any) => i.transactionId).filter(Boolean));
+      const payNoInvoice = paymentLedgerArr.filter((p: any) => p.paymentType === 'SALE_PAYMENT' && p.transactionId && !invoiceTxnSet.has(p.transactionId));
       if (payNoInvoice.length > 0)
-        addIssue('ERROR', 'Cash', `${payNoInvoice.length} SALE_PAYMENT entry(ies) have no matching invoice (orphan payments)`, { paymentIds: payNoInvoice.map((p) => p.paymentId) });
+        addIssue('ERROR', 'Cash', `${payNoInvoice.length} SALE_PAYMENT entry(ies) have no matching invoice (orphan payments)`, { paymentIds: payNoInvoice.map((p: any) => p.paymentId) });
 
       // ── 4. CASH LEDGER RECONCILIATION ──────────────────────
-      const cashIn = cashLedgerArr.filter((c) => c.direction === 'IN').reduce((s: number, c) => s + (c.amount || 0), 0);
-      const cashOut = cashLedgerArr.filter((c) => c.direction === 'OUT').reduce((s: number, c) => s + (c.amount || 0), 0);
+      const cashIn = cashLedgerArr.filter((c: any) => c.direction === 'IN').reduce((s: number, c: any) => s + (c.amount || 0), 0);
+      const cashOut = cashLedgerArr.filter((c: any) => c.direction === 'OUT').reduce((s: number, c: any) => s + (c.amount || 0), 0);
       // Net cash from ledger: IN - OUT
       const ledgerNetCash = cashIn - cashOut;
 
       // Expected cash = cash from sales (cashReceived at sale) + due collections - refunds - expenses
-      const saleTimeCash = completedInvoices.reduce((s: number, i) =>
+      const saleTimeCash = completedInvoices.reduce((s: number, i: any) =>
         s + Math.min(i.cashReceived ?? i.finalBill ?? 0, (i.finalBill ?? 0) + (i.returnDetails?.refundedAmount || 0)), 0);
-      const dueCollected = dueCLog.reduce((s: number, d) => s + (d.amount || 0), 0);
-      const refunds = invoicesList.reduce((s: number, i) =>
+      const dueCollected = dueCLog.reduce((s: number, d: any) => s + (d.amount || 0), 0);
+      const refunds = invoicesList.reduce((s: number, i: any) =>
         s + (i.returnDetails?.action === 'CASH_REFUND' ? i.returnDetails.refundedAmount || 0 : 0), 0);
-      const expenseCash = expenseArr.reduce((s: number, e) => s + (e.amount || 0), 0);
+      const expenseCash = expenseArr.reduce((s: number, e: any) => s + (e.amount || 0), 0);
       const expectedNetCash = saleTimeCash + dueCollected - refunds - expenseCash;
 
       // Cash ledger entries without valid transactionId
-      const cashNoTxn = cashLedgerArr.filter((c) => !c.transactionId);
+      const cashNoTxn = cashLedgerArr.filter((c: any) => !c.transactionId);
       if (cashNoTxn.length > 0)
         addIssue('WARNING', 'Cash', `${cashNoTxn.length} cash ledger entry(ies) missing transactionId`, { count: cashNoTxn.length });
 
       // ── 5. DUE RECONCILIATION ───────────────────────────────
       // Total due created = sum of invoice.due for each invoice
-      const totalDueCreated = invoicesList.reduce((s: number, i) => s + Math.max(0, i.due || 0), 0);
-      const totalDueCollected = dueCLog.reduce((s: number, d) => s + (d.amount || 0), 0);
-      const dueListTotal = dueListArr.reduce((s: number, d) => s + (d.totalDue || 0), 0);
+      const totalDueCreated = invoicesList.reduce((s: number, i: any) => s + Math.max(0, i.due || 0), 0);
+      const totalDueCollected = dueCLog.reduce((s: number, d: any) => s + (d.amount || 0), 0);
+      const dueListTotal = dueListArr.reduce((s: number, d: any) => s + (d.totalDue || 0), 0);
       const expectedOutstandingDue = Math.max(0, totalDueCreated - totalDueCollected);
       const dueDiff = Math.abs(dueListTotal - expectedOutstandingDue);
 
       // Due collection entries without matching due list customer
+      const dueCustomers = new Set(dueListArr.map((d: any) => d.customerName?.toLowerCase()).filter(Boolean));
       // (we don't error on this because due may have been fully paid off)
 
       // Customer-level due check: sum of dueListArr should match sum from invoices (approximately)
@@ -4162,30 +4734,25 @@ export default function Home() {
         addIssue('INFO', 'Due', `Due balance reconciled. Outstanding: ${dueListTotal.toFixed(2)} ✓`, { dueListTotal });
 
       // Due collection log entries with excessive amounts
-      const excessiveDueCollections = dueCLog.filter(d => (d.amount || 0) < 0);
+      const excessiveDueCollections = dueCLog.filter((d: any) => d.amount < 0);
       if (excessiveDueCollections.length > 0)
-        addIssue('ERROR', 'Due', `${excessiveDueCollections.length} due collection entries have negative amount`, { ids: excessiveDueCollections.map((d) => d.id) });
+        addIssue('ERROR', 'Due', `${excessiveDueCollections.length} due collection entries have negative amount`, { ids: excessiveDueCollections.map((d: any) => d.id) });
 
       // ── 6. STOCK RECONCILIATION ─────────────────────────────
-      const stockIssues: StockIssue[] = [];
-      const movByMed = new Map<number, LedgerRecord[]>();
-      for (const m of stockMovArr) {
-        if (typeof m.medicineId !== 'number') continue;
-        const l = movByMed.get(m.medicineId);
-        if (l) l.push(m); else movByMed.set(m.medicineId, [m]);
-      }
+      const stockIssues: any[] = [];
+      const movByMed = new Map<number, any[]>();
+      for (const m of stockMovArr) { const l = movByMed.get(m.medicineId); if (l) l.push(m); else movByMed.set(m.medicineId, [m]); }
       for (const med of medsArr) {
         const medMovements = movByMed.get(med.id) ?? [];
         if (medMovements.length === 0) continue; // No movements recorded (pre-Phase 4 or untouched)
 
         // Sort by timestamp ascending
-        const sorted = [...medMovements].sort((a: LedgerRecord, b: LedgerRecord) => new Date(a.timestamp || "").getTime() - new Date(b.timestamp || "").getTime());
+        const sorted = [...medMovements].sort((a: any, b: any) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
         // Use the movement chain to compute expected current stock
         // The last resultingStock should equal current medicine.stock
         const lastMovement = sorted[sorted.length - 1];
         const expectedStock = lastMovement.resultingStock;
-        if (typeof expectedStock !== 'number') continue;
         const actualStock = med.stock;
         const stockDiff = Math.abs(expectedStock - actualStock);
 
@@ -4202,79 +4769,79 @@ export default function Home() {
 
       // Check for stock movements without valid transaction
       const allTxnIds = new Set([
-        ...invoicesList.map((i) => i.transactionId),
-        ...purchasesList.map((p) => p.transactionId),
-        ...dueCLog.map((d) => d.transactionId),
+        ...invoicesList.map((i: any) => i.transactionId),
+        ...purchasesList.map((p: any) => p.transactionId),
+        ...dueCLog.map((d: any) => d.transactionId),
       ].filter(Boolean));
-      const orphanMovements = stockMovArr.filter((m) =>
+      const orphanMovements = stockMovArr.filter((m: any) =>
         m.transactionId && !m.transactionId.startsWith('TXN-ADJ-') && !m.transactionId.startsWith('TXN-REFUND-') && !allTxnIds.has(m.transactionId));
       if (orphanMovements.length > 0)
         addIssue('WARNING', 'Stock', `${orphanMovements.length} stock movement(s) reference unknown transactionId (orphan movements)`, { records: orphanMovements });
 
       // ── 7. PROFIT RECONCILIATION ────────────────────────────
-      const profitFromInvoices = completedInvoices.reduce((s: number, i) => s + (i.profit || 0), 0);
-      const grossRevenue = completedInvoices.reduce((s: number, i) => s + (i.subTotal || i.finalBill || 0), 0);
-      const totalDiscount = completedInvoices.reduce((s: number, i) => s + (i.discount || 0), 0);
-      const totalVat = completedInvoices.reduce((s: number, i) => s + (i.vat || 0), 0);
+      const profitFromInvoices = completedInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
+      const grossRevenue = completedInvoices.reduce((s: number, i: any) => s + (i.subTotal || i.finalBill || 0), 0);
+      const totalDiscount = completedInvoices.reduce((s: number, i: any) => s + (i.discount || 0), 0);
+      const totalVat = completedInvoices.reduce((s: number, i: any) => s + (i.vat || 0), 0);
 
       // Check for invoices where profit > revenue (impossible)
-      const profitOverRevenue = completedInvoices.filter((i) => (i.profit || 0) > (i.finalBill || 0));
+      const profitOverRevenue = completedInvoices.filter((i: any) => (i.profit || 0) > (i.finalBill || 0));
       if (profitOverRevenue.length > 0)
-        addIssue('ERROR', 'Profit', `${profitOverRevenue.length} invoice(s) have profit > finalBill (impossible)`, { invoiceIds: profitOverRevenue.map((i) => i.invoiceId) });
+        addIssue('ERROR', 'Profit', `${profitOverRevenue.length} invoice(s) have profit > finalBill (impossible)`, { invoiceIds: profitOverRevenue.map((i: any) => i.invoiceId) });
 
       // Check for invoices with negative profit
-      const negProfit = completedInvoices.filter((i) => (i.profit || 0) < 0);
+      const negProfit = completedInvoices.filter((i: any) => (i.profit || 0) < 0);
       if (negProfit.length > 0)
-        addIssue('WARNING', 'Profit', `${negProfit.length} invoice(s) have negative profit (sold below cost)`, { invoiceIds: negProfit.map((i) => i.invoiceId) });
+        addIssue('WARNING', 'Profit', `${negProfit.length} invoice(s) have negative profit (sold below cost)`, { invoiceIds: negProfit.map((i: any) => i.invoiceId) });
 
       // ── 8. PURCHASE RECONCILIATION ──────────────────────────
       // Every purchase should have stock movement entries
-      const purchaseTxnSet = new Set(stockMovArr.filter((m) => m.type === 'PURCHASE').map((m) => m.transactionId));
-      const purchasesNoMovement = purchasesList.filter((p) => p.transactionId && !purchaseTxnSet.has(p.transactionId));
+      const purchaseTxnSet = new Set(stockMovArr.filter((m: any) => m.type === 'PURCHASE').map((m: any) => m.transactionId));
+      const purchasesNoMovement = purchasesList.filter((p: any) => p.transactionId && !purchaseTxnSet.has(p.transactionId));
       if (purchasesNoMovement.length > 0)
         addIssue('WARNING', 'Purchase', `${purchasesNoMovement.length} purchase(s) have no matching PURCHASE stock movement`, { count: purchasesNoMovement.length });
 
       // Purchase records with no transactionId (pre-Phase 4)
-      const purchaseNoTxn = purchasesList.filter((p) => !p.transactionId);
+      const purchaseNoTxn = purchasesList.filter((p: any) => !p.transactionId);
       if (purchaseNoTxn.length > 0)
         addIssue('INFO', 'Purchase', `${purchaseNoTxn.length} purchase record(s) missing transactionId (pre-Phase 4 records)`, { count: purchaseNoTxn.length });
 
       // ── 9. RETURN RECONCILIATION ────────────────────────────
-      const returnedInvoices = invoicesList.filter((i) => i.isReturned);
+      const returnedInvoices = invoicesList.filter((i: any) => i.isReturned);
       // Check returned invoices have returnDetails
-      const returnNoDetails = returnedInvoices.filter((i) => !i.returnDetails);
+      const returnNoDetails = returnedInvoices.filter((i: any) => !i.returnDetails);
       if (returnNoDetails.length > 0)
-        addIssue('WARNING', 'Return', `${returnNoDetails.length} returned invoice(s) missing returnDetails`, { invoiceIds: returnNoDetails.map((i) => i.invoiceId) });
+        addIssue('WARNING', 'Return', `${returnNoDetails.length} returned invoice(s) missing returnDetails`, { invoiceIds: returnNoDetails.map((i: any) => i.invoiceId) });
 
       // Check cash refunds have matching REFUND payment entry
-      const refundPayTxnSet = new Set(paymentLedgerArr.filter((p) => p.paymentType === 'REFUND').map((p) => p.originalInvoiceId));
-      const cashRefundsNoPayment = returnedInvoices.filter((i) =>
+      const refundPayTxnSet = new Set(paymentLedgerArr.filter((p: any) => p.paymentType === 'REFUND').map((p: any) => p.originalInvoiceId));
+      const cashRefundsNoPayment = returnedInvoices.filter((i: any) =>
         i.returnDetails?.action === 'CASH_REFUND' && !refundPayTxnSet.has(i.invoiceId));
       if (cashRefundsNoPayment.length > 0)
-        addIssue('WARNING', 'Return', `${cashRefundsNoPayment.length} cash-refund return(s) have no REFUND payment ledger entry`, { invoiceIds: cashRefundsNoPayment.map((i) => i.invoiceId) });
+        addIssue('WARNING', 'Return', `${cashRefundsNoPayment.length} cash-refund return(s) have no REFUND payment ledger entry`, { invoiceIds: cashRefundsNoPayment.map((i: any) => i.invoiceId) });
 
       // ── 10. EXPENSE RECONCILIATION ──────────────────────────
       // Every cash expense should have a cash ledger OUT entry
-      const expCashTxnSet = new Set(cashLedgerArr.filter((c) => c.type === 'EXPENSE').map((c) => c.transactionId));
-      const expNoLedger = expenseArr.filter((e) => e.transactionId && (e.paymentMethod === 'Cash' || !e.paymentMethod) && !expCashTxnSet.has(e.transactionId));
+      const expCashTxnSet = new Set(cashLedgerArr.filter((c: any) => c.type === 'EXPENSE').map((c: any) => c.transactionId));
+      const expNoLedger = expenseArr.filter((e: any) => e.transactionId && (e.paymentMethod === 'Cash' || !e.paymentMethod) && !expCashTxnSet.has(e.transactionId));
       if (expNoLedger.length > 0)
         addIssue('WARNING', 'Expense', `${expNoLedger.length} cash expense(s) have no matching cash ledger entry`, { count: expNoLedger.length });
 
       // Cash ledger EXPENSE entries with no expense record
-      const expTxnSet = new Set(expenseArr.map((e) => e.transactionId).filter(Boolean));
-      const cashExpNoRecord = cashLedgerArr.filter((c) => c.type === 'EXPENSE' && c.transactionId && !expTxnSet.has(c.transactionId));
+      const expTxnSet = new Set(expenseArr.map((e: any) => e.transactionId).filter(Boolean));
+      const cashExpNoRecord = cashLedgerArr.filter((c: any) => c.type === 'EXPENSE' && c.transactionId && !expTxnSet.has(c.transactionId));
       if (cashExpNoRecord.length > 0)
         addIssue('WARNING', 'Expense', `${cashExpNoRecord.length} EXPENSE cash ledger entry(ies) have no matching expense record (orphan cash expense)`, { count: cashExpNoRecord.length });
 
       // ── 11. TRANSACTION RELATIONSHIP COMPLETENESS ──────────
       // For each invoice transactionId, verify: Sale + Payment + CashLedger + StockMovement
-      const invTxnMap = new Map(invoicesList.filter((i): i is InvoiceRecord & { transactionId: string } => Boolean(i.transactionId)).map(i => [i.transactionId, i]));
-      const payTxnMap = new Map(paymentLedgerArr.filter((p): p is LedgerRecord & { transactionId: string } => Boolean(p.transactionId)).map(p => [p.transactionId, p]));
-      const cashTxnMap = new Map(cashLedgerArr.filter((c): c is LedgerRecord & { transactionId: string } => Boolean(c.transactionId)).map(c => [c.transactionId, c]));
-      const stockTxnSet = new Set(stockMovArr.filter(m => Boolean(m.transactionId)).map(m => m.transactionId));
+      const invTxnMap = new Map(invoicesList.filter((i: any) => i.transactionId).map((i: any) => [i.transactionId, i]));
+      const payTxnMap = new Map(paymentLedgerArr.filter((p: any) => p.transactionId).map((p: any) => [p.transactionId, p]));
+      const cashTxnMap = new Map(cashLedgerArr.filter((c: any) => c.transactionId).map((c: any) => [c.transactionId, c]));
+      const stockTxnSet = new Set(stockMovArr.filter((m: any) => m.transactionId).map((m: any) => m.transactionId));
 
       let incompleteChains = 0;
-      const incompleteDetails: { txnId: string; invoiceId: string; hasPayment: boolean; hasCash: boolean; hasStock: boolean }[] = [];
+      const incompleteDetails: any[] = [];
       for (const [txnId, inv] of invTxnMap.entries()) {
         if (txnId.startsWith('TXN-REFUND-')) continue;
         const hasPayment = payTxnMap.has(txnId);
@@ -4330,6 +4897,7 @@ export default function Home() {
         dueListArr, medsArr, stockMovArr, paymentLedgerArr,
       };
 
+      reconReportRef.current = report;
       setReconReport(report);
 
       // Log the reconciliation run to audit trail
@@ -4337,30 +4905,16 @@ export default function Home() {
         action: 'RECONCILIATION_RUN',
         note: `Found ${report.issueCount} errors, ${report.warningCount} warnings`,
       });
-      return report;
 
-    } catch (err: unknown) {
-      const failedReport: ReconciliationReport = {
-        error: String(err), runAt: new Date().toISOString(), issueCount: 0, warningCount: 0,
-        salesRevenue: 0, salesProfit: 0, ledgerNetCash: 0, dueListTotal: 0,
-        cashBalanceOk: false, dueBalanceOk: false, stockIssues: [], invoicesList: [],
-        purchasesList: [], expenseArr: [], stockMovArr: [], cashIn: 0, cashOut: 0,
-        cashDiff: 0, dueCollected: 0, dueDiff: 0, expectedNetCash: 0,
-        expectedOutstandingDue: 0, totalDueCollected: 0, totalDueCreated: 0,
-        totalInvoices: 0, totalPurchases: 0, totalExpenses: 0, totalVat: 0,
-        expenseCash: 0, grossRevenue: 0, saleTimeCash: 0, profitFromInvoices: 0,
-        refunds: 0, totalDiscount: 0, issues: [], dueCLog: [], cashLedgerArr: [],
-        dueListArr: [], medsArr: [], paymentLedgerArr: [],
-      };
-      setReconReport(failedReport);
-      return failedReport;
+    } catch (err: any) {
+      setReconReport({ error: String(err), runAt: new Date().toISOString(), issues: [] });
     } finally {
       setReconRunning(false);
     }
   };
 
   // ── EOD Calculation for a specific date ─────────────────────
-  const computeEOD = (date: string, report: ReconciliationReport) => {
+  const computeEOD = (date: string, report: any) => {
     if (!report || !report.invoicesList) return null;
     const isSameDay = (ts: string) => {
       try {
@@ -4368,16 +4922,16 @@ export default function Home() {
         const parts = new Intl.DateTimeFormat('en-CA', {
           timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit'
         }).formatToParts(d);
-        const iso = `${parts.find(p => p.type === 'year')!.value}-${parts.find(p => p.type === 'month')!.value}-${parts.find(p => p.type === 'day')!.value}`;
+        const iso = `${parts.find((p: any) => p.type === 'year')!.value}-${parts.find((p: any) => p.type === 'month')!.value}-${parts.find((p: any) => p.type === 'day')!.value}`;
         return iso === date;
       } catch { return false; }
     };
 
-    const dayInvoices = report.invoicesList.filter(i => isSameDay(i.timestamp || i.date || ''));
-    const dayPurchases = report.purchasesList.filter(p => isSameDay(p.timestamp || String(p.dateString || '').split('|')[0].trim()));
-    const dayDueCLog = report.dueCLog.filter(d => isSameDay(d.date || ''));
-    const dayExpenses = report.expenseArr.filter(e => isSameDay(e.timestamp || e.date || e.dateString || ''));
-    const dayCashLedger = report.cashLedgerArr.filter(c => isSameDay(c.timestamp || ''));
+    const dayInvoices = (report.invoicesList as any[]).filter((i: any) => isSameDay(i.timestamp || i.date || ''));
+    const dayPurchases = (report.purchasesList as any[]).filter((p: any) => isSameDay(p.timestamp || String(p.dateString || '').split('|')[0].trim()));
+    const dayDueCLog = (report.dueCLog as any[]).filter((d: any) => isSameDay(d.date || ''));
+    const dayExpenses = (report.expenseArr as any[]).filter((e: any) => isSameDay(e.timestamp || e.date || e.dateString || ''));
+    const dayCashLedger = (report.cashLedgerArr as any[]).filter((c: any) => isSameDay(c.timestamp || ''));
 
     // FIX #7: grossSales uses finalBill which is ALREADY reduced at return time
     // (the return handler subtracts calculatedRefundAmount from inv.finalBill).
@@ -4390,28 +4944,28 @@ export default function Home() {
     //     (i.e. finalBill IS the net amount for returned invoices).
     // We choose the latter — netSales = sum of finalBill (already net) — which is
     // the simplest and matches computeSalesAndProfit's accounting rule.
-    const netSales = dayInvoices.reduce((s, i) => s + (i.finalBill || 0), 0);
+    const netSales = dayInvoices.reduce((s: number, i: any) => s + (i.finalBill || 0), 0);
     // grossSales shows the pre-return total for display context
-    const grossSales = dayInvoices.reduce((s, i) => {
+    const grossSales = dayInvoices.reduce((s: number, i: any) => {
       const base = i.finalBill || 0;
       const refund = i.isReturned ? (i.returnDetails?.refundedAmount || 0) : 0;
       return s + base + refund;
     }, 0);
-    const cashSales = dayInvoices.reduce((s, i) => s + Math.min(i.cashReceived ?? i.finalBill ?? 0, (i.finalBill ?? 0) + (i.returnDetails?.refundedAmount || 0)), 0);
-    const creditSales = dayInvoices.reduce((s, i) => s + Math.max(0, i.due || 0), 0);
+    const cashSales = dayInvoices.reduce((s: number, i: any) => s + Math.min(i.cashReceived ?? i.finalBill ?? 0, (i.finalBill ?? 0) + (i.returnDetails?.refundedAmount || 0)), 0);
+    const creditSales = dayInvoices.reduce((s: number, i: any) => s + Math.max(0, i.due || 0), 0);
     const totalDueCreatedDay = creditSales;
-    const totalDueCollectedDay = dayDueCLog.reduce((s, d) => s + (d.amount || 0), 0);
+    const totalDueCollectedDay = dayDueCLog.reduce((s: number, d: any) => s + (d.amount || 0), 0);
     // refund je din deya hoyeche sei din-er hisabe
-    const refundsDay = dayCashLedger.filter(c => c.type === 'REFUND').reduce((s, c) => s + (c.amount || 0), 0);
-    const expensesDay = dayExpenses.reduce((s, e) => s + (e.amount || 0), 0);
-    const purchasesDay = dayPurchases.reduce((s, p) => s + (p.totalCost || 0), 0);
-    const profitDay = dayInvoices.reduce((s, i) => s + (i.profit || 0), 0);
+    const refundsDay = dayCashLedger.filter((c: any) => c.type === 'REFUND').reduce((s: number, c: any) => s + (c.amount || 0), 0);
+    const expensesDay = dayExpenses.reduce((s: number, e: any) => s + (e.amount || 0), 0);
+    const purchasesDay = dayPurchases.reduce((s: number, p: any) => s + (p.totalCost || 0), 0);
+    const profitDay = dayInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
     const numSales = dayInvoices.length;
-    const numReturns = dayInvoices.filter(i => i.isReturned).length;
+    const numReturns = dayInvoices.filter((i: any) => i.isReturned).length;
 
     // Cash equation (ledger-based)
-    const cashInDay = dayCashLedger.filter(c => c.direction === 'IN').reduce((s, c) => s + (c.amount || 0), 0);
-    const cashOutDay = dayCashLedger.filter(c => c.direction === 'OUT').reduce((s, c) => s + (c.amount || 0), 0);
+    const cashInDay = dayCashLedger.filter((c: any) => c.direction === 'IN').reduce((s: number, c: any) => s + (c.amount || 0), 0);
+    const cashOutDay = dayCashLedger.filter((c: any) => c.direction === 'OUT').reduce((s: number, c: any) => s + (c.amount || 0), 0);
     const ledgerNetDay = cashInDay - cashOutDay;
 
     // Expected cash: cashSales + dueCollected - refunds - expenses
@@ -4435,16 +4989,12 @@ export default function Home() {
     if (cartRef.current.length > 0) { autoFixReasonRef.current = 'CART_NOT_EMPTY'; return; }
     autoBusyRef.current = true;
     try {
-      const [inv, pay, cash, mov] = await Promise.all([
-        fetchLatestList('madina_v7_invoices', invoicesRef.current, true),
-        fetchLatestList('madina_v7_payment_ledger', paymentLedgerRef.current, true),
-        fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current, true),
-        fetchLatestList('madina_v7_stock_movements', stockMovementsRef.current, true),
-      ]);
+      const keys = ['madina_v7_invoices', 'madina_v7_payment_ledger', 'madina_v7_cash_ledger', 'madina_v7_stock_movements'];
+      const [inv, pay, cash, mov] = await Promise.all(keys.map(k => fetchLatestList(k, [], true)));
       const done: string[] = [];
 
       // ১. হুবহু একই এন্ট্রি দুইবার থাকলে একটি রাখা হয়
-      const unique = <T,>(list: T[]): T[] => {
+      const unique = (list: any[]) => {
         const seen = new Set<string>();
         return list.filter(x => { const k = JSON.stringify(x); if (seen.has(k)) return false; seen.add(k); return true; });
       };
@@ -4455,21 +5005,21 @@ export default function Home() {
 
       // ২. পুরনো বাকি ক্যাশ খাতায় দুইবার ওঠা (আগের checkout বাগ)
       let doubled = 0;
-      newCash = newCash.map((c) => {
+      newCash = newCash.map((c: any) => {
         if (c.type !== 'CASH_SALE') return c;
-        const bill = inv.find((i) => i.transactionId === c.transactionId);
-        const due = newCash.filter((d) => d.type === 'DUE_COLLECTION' && d.transactionId === c.transactionId)
-          .reduce((a: number, d) => a + (d.amount || 0), 0);
-        if (!bill || !due || Math.abs((c.amount || 0) - due - bill.cashReceived) > 0.01) return c;
+        const bill = inv.find((i: any) => i.transactionId === c.transactionId);
+        const due = newCash.filter((d: any) => d.type === 'DUE_COLLECTION' && d.transactionId === c.transactionId)
+          .reduce((a: number, d: any) => a + d.amount, 0);
+        if (!bill || !due || Math.abs(c.amount - due - bill.cashReceived) > 0.01) return c;
         doubled++;
         return { ...c, amount: bill.cashReceived };
       });
       if (doubled) done.push(t(`Fixed ${doubled} double-counted cash entries`, `${doubled} টি দুইবার ধরা ক্যাশ ঠিক হয়েছে`));
 
       // ৩. রশিদ আছে কিন্তু পেমেন্ট রেকর্ড নেই
-      const paid = new Set(newPay.map((p) => p.transactionId));
-      const missing = inv.filter((i) => i.transactionId && !i.isReturned && !paid.has(i.transactionId));
-      missing.forEach((i) => newPay.push({
+      const paid = new Set(newPay.map((p: any) => p.transactionId));
+      const missing = inv.filter((i: any) => i.transactionId && !i.isReturned && !paid.has(i.transactionId));
+      missing.forEach((i: any) => newPay.push({
         paymentId: `PAY-FIX-${i.transactionId}`, transactionId: i.transactionId, invoiceId: i.invoiceId,
         customer: i.customer, phone: i.phone, amount: i.finalBill, cashReceived: i.cashReceived || 0,
         dueCreated: i.due || 0, paymentMethod: i.paymentMethod, paymentType: 'SALE_PAYMENT',
@@ -4478,14 +5028,14 @@ export default function Home() {
       if (missing.length) done.push(t(`Rebuilt ${missing.length} payment records`, `${missing.length} টি পেমেন্ট রেকর্ড তৈরি হয়েছে`));
 
       // ৪. মোট বিক্রয় ও লাভ রশিদ থেকে নতুন করে হিসাব
-      const totals = computeSalesAndProfit(inv);
+      const totals = computeSalesAndProfit(inv, []);
       const [oldSales, oldProfit] = await Promise.all([fbGet('madina_v7_sales'), fbGet('madina_v7_profit')]);
       if (Math.abs(Number(oldSales) - totals.sales) > 0.01 || Math.abs(Number(oldProfit) - totals.profit) > 0.01)
         done.push(t('Corrected total sales and profit', 'মোট বিক্রয় ও লাভ ঠিক করা হয়েছে'));
 
       if (done.length) {
         // আগে ব্যাকআপ; ব্যাকআপ না হলে কিছুই বদলানো হবে না
-        const backup = await fetchWithTimeout(`${FIREBASE_CONFIG.databaseURL}/madina_backups/autofix_${DATA_ROOT}_${currentTimestamp()}.json`, {
+        const backup = await fetchWithTimeout(`${FIREBASE_CONFIG.databaseURL}/madina_backups/autofix_${DATA_ROOT}_${Date.now()}.json`, {
           method: 'PUT', body: JSON.stringify({ pay, cash, mov, oldSales, oldProfit }),
         }, 15000);
         if (!backup.ok) throw new Error('BACKUP_FAILED');
@@ -4498,14 +5048,15 @@ export default function Home() {
         });
         if (result !== 'ok') throw new Error('SAVE_FAILED');
         setPaymentLedger(newPay); setCashLedger(newCash); setStockMovements(newMov);
+        setTotalSales(totals.sales); setTotalProfit(totals.profit);
         await appendAuditEntry({ action: 'AUTO_FIX', note: done.join(', ') });
       }
       setAutoFixed(done);
       await runReconciliation();
       localStorage.setItem('madina_v7_last_autofix', new Date().toDateString());
       return done;
-    } catch (e: unknown) {
-      autoFixReasonRef.current = e instanceof Error ? e.message : 'ERROR';
+    } catch (e: any) {
+      autoFixReasonRef.current = String(e?.message || 'ERROR');
       addToast(t('Auto check could not finish. Check internet.', 'অটো চেক শেষ হয়নি। ইন্টারনেট দেখুন।'), 'error');
     } finally {
       autoBusyRef.current = false;
@@ -4517,55 +5068,48 @@ export default function Home() {
     if (!confirm(t('Fix duplicate invoice numbers? Different sales get a new number ending in -2.', 'ডুপ্লিকেট রশিদ নম্বর ঠিক করব? আলাদা বিক্রয় হলে নতুন নম্বর পাবে (শেষে -2)। হুবহু কপি হলে মুছে যাবে।'))) return;
     autoBusyRef.current = true;
     try {
-      const [inv, pay, cash] = await Promise.all([
-        fetchLatestList('madina_v7_invoices', invoicesRef.current, true),
-        fetchLatestList('madina_v7_payment_ledger', paymentLedgerRef.current, true),
-        fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current, true),
-      ]);
-      const backup = await fetchWithTimeout(`${FIREBASE_CONFIG.databaseURL}/madina_backups/dupfix_${DATA_ROOT}_${currentTimestamp()}.json`, { method: 'PUT', body: JSON.stringify({ inv, pay, cash }) }, 15000);
+      const [inv, pay, cash] = await Promise.all(['madina_v7_invoices', 'madina_v7_payment_ledger', 'madina_v7_cash_ledger'].map(k => fetchLatestList(k, [], true)));
+      const backup = await fetchWithTimeout(`${FIREBASE_CONFIG.databaseURL}/madina_backups/dupfix_${DATA_ROOT}_${Date.now()}.json`, { method: 'PUT', body: JSON.stringify({ inv, pay, cash }) }, 15000);
       if (!backup.ok) throw new Error('BACKUP_FAILED');
-      const copies = new Set<string>(), used = new Set<string>(inv.map((x) => x.invoiceId)), seen = new Set<string>();
+      const copies = new Set<string>(), used = new Set<string>(inv.map((x: any) => x.invoiceId)), seen = new Set<string>();
       const renamed: Record<string, string> = {};
       // পুরনো রশিদ (তালিকার শেষে) আগের নম্বরই রাখে
-      const fixed = [...inv].reverse().filter((x) => { const k = JSON.stringify(x); if (copies.has(k)) return false; copies.add(k); return true; })
-        .map((x) => {
+      const fixed = [...inv].reverse().filter((x: any) => { const k = JSON.stringify(x); if (copies.has(k)) return false; copies.add(k); return true; })
+        .map((x: any) => {
           if (!seen.has(x.invoiceId)) { seen.add(x.invoiceId); return x; }
           let n = 2; while (used.has(`${x.invoiceId}-${n}`)) n++;
           const id = `${x.invoiceId}-${n}`; used.add(id);
           if (x.transactionId) renamed[x.transactionId] = id;
           return { ...x, invoiceId: id };
         }).reverse();
-      const relink = (list: LedgerRecord[]) => list.map(r => renamed[r.transactionId || ''] && r.invoiceId ? { ...r, invoiceId: renamed[r.transactionId || ''] } : r);
-      const totals = computeSalesAndProfit(fixed);
+      const relink = (list: any[]) => list.map((r: any) => renamed[r.transactionId] && r.invoiceId ? { ...r, invoiceId: renamed[r.transactionId] } : r);
+      const totals = computeSalesAndProfit(fixed, []);
       const newPay = relink(pay), newCash = relink(cash);
       const result = await cloudMultiSet({
         madina_v7_invoices: JSON.stringify(fixed), madina_v7_payment_ledger: JSON.stringify(newPay), madina_v7_cash_ledger: JSON.stringify(newCash),
         madina_v7_sales: String(totals.sales), madina_v7_profit: String(totals.profit),
       });
       if (result !== 'ok') throw new Error('SAVE_FAILED');
-      setInvoices(fixed); setPaymentLedger(newPay); setCashLedger(newCash);
+      setInvoices(fixed); setPaymentLedger(newPay); setCashLedger(newCash); setTotalSales(totals.sales); setTotalProfit(totals.profit);
       addToast(t('Invoice numbers fixed', 'রশিদ নম্বর ঠিক হয়েছে'), 'success');
       await runReconciliation();
     } catch {
       addToast(t('Could not fix. Check internet.', 'ঠিক করা যায়নি। ইন্টারনেট দেখুন।'), 'error');
     } finally { autoBusyRef.current = false; }
   };
-  const runAutoFixFromEffect = useEffectEvent(autoFixAndCheck);
 
   // Admin রিকন্সিলিয়েশন খুললে, এবং দিনে একবার নিজে নিজে চলবে
   useEffect(() => {
     if (!isMounted || !isLoggedIn || currentUserRole !== 'ADMIN') return;
-    if ((activeTab === 'reconciliation' && (!reconReport || currentTimestamp() - new Date(reconReport.runAt).getTime() > 300000)) || localStorage.getItem('madina_v7_last_autofix') !== new Date().toDateString()) {
-      // This effect is the scheduled reconciliation trigger; it starts an async task.
-      // This effect schedules the existing repair flow; the event reads the latest callback.
-      void runAutoFixFromEffect();
+    if ((activeTab === 'reconciliation' && (!reconReport || Date.now() - new Date(reconReport.runAt).getTime() > 300000)) || localStorage.getItem('madina_v7_last_autofix') !== new Date().toDateString()) {
+      void autoFixAndCheck();
     }
-  }, [isMounted, isLoggedIn, currentUserRole, activeTab, reconReport]);
+  }, [isMounted, isLoggedIn, currentUserRole, activeTab]);
 
   // ============================================================
   // POS / CART
   // ============================================================
-  const addToCart = useCallback((med: MedicineRecord) => {
+  const addToCart = useCallback((med: any) => {
     // FIX (stale-closure cart bug): read from refs (always the latest
     // committed value) instead of the closed-over `medicines` state, and
     // write via functional setState. Previously, two clicks fired in quick
@@ -4581,17 +5125,17 @@ export default function Home() {
     setCart(prevCart => {
       const existing = prevCart.find(item => item.id === med.id);
       if (existing) {
-        return prevCart.map(item => item.id === med.id ? { ...item, qty: (parseInt(String(item.qty), 10) || 0) + 1 } : item);
+        return prevCart.map(item => item.id === med.id ? { ...item, qty: (parseInt(item.qty) || 0) + 1 } : item);
       }
       return [...prevCart, { ...med, qty: 1 }];
     });
     setMedicines(prevMeds => prevMeds.map(item => item.id === med.id ? { ...item, stock: item.stock - 1 } : item));
     // Adding to cart invalidates any pending sale context (different cart = new sale).
     pendingSaleTxRef.current = null;
-  }, [playSound, t]);
+  }, []);
 
-  const removeFromCart = useCallback((itemToRemove: CartItemRecord) => {
-    const currentCartQty = parseInt(String(itemToRemove.qty), 10) || 0;
+  const removeFromCart = useCallback((itemToRemove: any) => {
+    const currentCartQty = parseInt(itemToRemove.qty) || 0;
     setCart(prevCart => prevCart.filter(item => item.id !== itemToRemove.id));
     setMedicines(prevMeds => prevMeds.map(item => item.id === itemToRemove.id ? { ...item, stock: item.stock + currentCartQty } : item));
     // Cart changed — the pending sale context no longer applies.
@@ -4606,7 +5150,7 @@ export default function Home() {
     if (!existingCartItem || !originalMed) return;
 
     if (newQtyValue === "") {
-      const currentCartQty = parseInt(String(existingCartItem.qty), 10) || 0;
+      const currentCartQty = parseInt(existingCartItem.qty) || 0;
       setMedicines(prevMeds => prevMeds.map(m => m.id === itemId ? { ...m, stock: m.stock + currentCartQty } : m));
       setCart(prevCart => prevCart.map(item => item.id === itemId ? { ...item, qty: "" } : item));
       return;
@@ -4614,7 +5158,7 @@ export default function Home() {
 
     const parsedQty = parseInt(newQtyValue);
     if (isNaN(parsedQty) || parsedQty < 0) return;
-    const currentCartQty = parseInt(String(existingCartItem.qty), 10) || 0;
+    const currentCartQty = parseInt(existingCartItem.qty) || 0;
     const currentTotalAvailable = originalMed.stock + currentCartQty;
 
     if (parsedQty > currentTotalAvailable) { alert(t(`⚠️ Max available: ${currentTotalAvailable} pcs`, `⚠️ সর্বোচ্চ ${currentTotalAvailable} টি পাওয়া যাবে`)); return; }
@@ -4624,7 +5168,7 @@ export default function Home() {
     setCart(prevCart => prevCart.map(item => item.id === itemId ? { ...item, qty: parsedQty } : item));
     // Cart quantity changed — invalidate any pending sale context.
     pendingSaleTxRef.current = null;
-  }, [t]);
+  }, []);
 
 
   const handleCheckoutIntent = () => {
@@ -4645,12 +5189,13 @@ export default function Home() {
     openEdit(() => setShowConfirmModal(false));
   };
 
-  const currentSubTotal = useMemo(() => cart.reduce((sum, item) => sum + (item.price * (parseInt(String(item.qty), 10) || 0)), 0), [cart]);
+  const currentSubTotal = useMemo(() => cart.reduce((sum, item) => sum + (item.price * (parseInt(item.qty) || 0)), 0), [cart]);
   const calculatedVatAmount = (currentSubTotal * (parseFloat(vatPercentage) || 0)) / 100;
   const activeDiscountAmount = discountType === "PERCENT"
     ? (currentSubTotal * (parseFloat(discountValue) || 0)) / 100
     : (parseFloat(discountValue) || 0);
   const currentFinalBill = Math.max(0, currentSubTotal + calculatedVatAmount - activeDiscountAmount);
+  const liveRefundAmount = (parseFloat(calculatorInput) || 0) - currentFinalBill;
 
   const executeFinalCheckout = async () => {
     // ── GUARD 1: Double-click / double-tap protection ─────────
@@ -4671,8 +5216,8 @@ export default function Home() {
     // the invoice idempotency check (transactionId lookup) prevents duplicates.
     if (!pendingSaleTxRef.current) {
       pendingSaleTxRef.current = {
-        transactionId: `TXN-${currentTimestamp()}-${genId()}`,
-        invoiceId: `M-${currentTimestamp()}-${genId()}`,
+        transactionId: `TXN-${Date.now()}-${genId()}`,
+        invoiceId: `M-${Date.now()}-${genId()}`,
       };
     }
     const { transactionId, invoiceId } = pendingSaleTxRef.current;
@@ -4685,7 +5230,7 @@ export default function Home() {
       // ── STEP 1: Build sold-qty map from current cart ─────────
       const soldQtyByMedId: Record<number, number> = {};
       cart.forEach(item => {
-        soldQtyByMedId[item.id] = (soldQtyByMedId[item.id] || 0) + (parseInt(String(item.qty), 10) || 0);
+        soldQtyByMedId[item.id] = (soldQtyByMedId[item.id] || 0) + (parseInt(item.qty) || 0);
       });
 
       addToast(t("⏳ Validating stock...", "⏳ স্টক যাচাই হচ্ছে..."), 'info');
@@ -4696,9 +5241,9 @@ export default function Home() {
       const liveInvoicesRaw = await fbGet('madina_v7_invoices');
       if (liveInvoicesRaw) {
         try {
-          const liveInvoices = parseJsonArray<InvoiceRecord>(liveInvoicesRaw);
+          const liveInvoices: any[] = JSON.parse(liveInvoicesRaw);
           const alreadyCommitted = liveInvoices.find(
-            (inv) => inv.transactionId === transactionId
+            (inv: any) => inv.transactionId === transactionId
           );
           if (alreadyCommitted) {
             setInvoices(liveInvoices);
@@ -4731,8 +5276,8 @@ export default function Home() {
       //   Round-trip A: validate stock + fetch financial lists (parallel)
       //   Round-trip B: ONE atomic PATCH with ALL changes
       let stockValidation: Awaited<ReturnType<typeof validateAndPrepareStock>>;
-      let invoices: InvoiceRecord[], dueList: DueRecord[], dueCollectionLog: LedgerRecord[],
-        preFetchPaymentLedger: LedgerRecord[], preFetchCashLedger: LedgerRecord[], preFetchStockMovements: LedgerRecord[];
+      let invoices: any[], dueList: any[], dueCollectionLog: any[],
+        preFetchPaymentLedger: any[], preFetchCashLedger: any[], preFetchStockMovements: any[];
 
       try {
         [stockValidation,
@@ -4745,7 +5290,7 @@ export default function Home() {
             fetchLatestList('madina_v7_payment_ledger', paymentLedgerRef.current, true),
             fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current, true),
             fetchLatestList('madina_v7_stock_movements', stockMovementsRef.current, true),
-          ]);
+          ]) as any;
       } catch {
         playSound('error');
         alert(t(
@@ -4789,10 +5334,10 @@ export default function Home() {
       );
 
       // ── STEP 2c: Compute all derived sale values ──────────────
-      const totalCost = cart.reduce((sum, item) => sum + (item.buyPrice * (parseInt(String(item.qty), 10) || 0)), 0);
+      const totalCost = cart.reduce((sum, item) => sum + (item.buyPrice * (parseInt(item.qty) || 0)), 0);
 
       const freshExistingDue = selectedExistingDue
-        ? dueList.find((d) => d.id === selectedExistingDue.id)
+        ? dueList.find((d: any) => d.id === selectedExistingDue.id)
         : null;
       const prevDueAmt = freshExistingDue ? freshExistingDue.totalDue : 0;
       const grandTotal = currentFinalBill + prevDueAmt;
@@ -4869,7 +5414,7 @@ export default function Home() {
             ...updatedDueList[existingDueIdx],
             totalDue: updatedDueList[existingDueIdx].totalDue + newBillDue,
             invoices: [
-              ...(updatedDueList[existingDueIdx].invoices || []),
+              ...updatedDueList[existingDueIdx].invoices,
               { invoiceId: newInvoice.invoiceId, amount: newBillDue, date: formattedDate }
             ]
           };
@@ -4885,18 +5430,18 @@ export default function Home() {
       }
 
       const { sales: finalTotalSales, profit: finalTotalProfit } =
-        computeSalesAndProfit(updatedInvoices);
+        computeSalesAndProfit(updatedInvoices, updatedDueCollectionLog);
 
       // Build payment + cash ledger entries
       const freshPaymentLedger = preFetchPaymentLedger;
       const freshCashLedger = preFetchCashLedger;
-      const txnAlreadyInPaymentLedger = freshPaymentLedger.some((p) => p.transactionId === transactionId);
+      const txnAlreadyInPaymentLedger = freshPaymentLedger.some((p: any) => p.transactionId === transactionId);
       let updatedPaymentLedger = freshPaymentLedger;
       let updatedCashLedger = freshCashLedger;
 
       if (!txnAlreadyInPaymentLedger) {
-        const paymentId = `PAY-${currentTimestamp()}-${genId()}`;
-        const cashId = `CASH-${currentTimestamp()}-${genId()}`;
+        const paymentId = `PAY-${Date.now()}-${genId()}`;
+        const cashId = `CASH-${Date.now()}-${genId()}`;
         const effectiveCash = cashReceived !== "" ? (parseFloat(cashReceived) || 0) : currentFinalBill;
         const actualCashIn = Math.min(paidCash, currentFinalBill); // purono baki alada DUE_COLLECTION entry-te jay
 
@@ -4936,7 +5481,7 @@ export default function Home() {
           const prevDuePaidChk = Math.min(prevDueAmt, cashForPrevDueChk);
           if (prevDuePaidChk > 0) {
             updatedCashLedger = [{
-              ledgerId: `CASH-DUE-${currentTimestamp()}-${genId()}`,
+              ledgerId: `CASH-DUE-${Date.now()}-${genId()}`,
               transactionId,
               invoiceId: newInvoice.invoiceId,
               customer: freshExistingDue.customerName,
@@ -4995,8 +5540,8 @@ export default function Home() {
         const verifyRaw = await fbGet('madina_v7_invoices');
         if (verifyRaw) {
           try {
-            const verifyInvoices = parseJsonArray<InvoiceRecord>(verifyRaw);
-            const found = verifyInvoices.find((inv) => inv.transactionId === transactionId);
+            const verifyInvoices: any[] = JSON.parse(verifyRaw);
+            const found = verifyInvoices.find((inv: any) => inv.transactionId === transactionId);
             resolvedResult = found ? 'ok' : 'failed';
           } catch { resolvedResult = 'unknown'; }
         } else {
@@ -5043,6 +5588,8 @@ export default function Home() {
       setMedicines(updatedMeds);
       setDueList(updatedDueList);
       setDueCollectionLog(updatedDueCollectionLog);
+      setTotalSales(finalTotalSales);
+      setTotalProfit(finalTotalProfit);
       setPaymentLedger(updatedPaymentLedger);
       setCashLedger(updatedCashLedger);
       setStockMovements(updatedStockMovements);
@@ -5064,10 +5611,10 @@ export default function Home() {
   // ============================================================
   // RETURN SYSTEM
   // ============================================================
-  const openReturnInterface = (invoice: InvoiceRecord) => {
+  const openReturnInterface = (invoice: any) => {
     setSelectedInvoiceForReturn(invoice);
     const initialQtyState: { [key: number]: number } = {};
-    invoice.items.forEach((item) => { initialQtyState[item.id] = 0; });
+    invoice.items.forEach((item: any) => { initialQtyState[item.id] = 0; });
     setReturnItemsQuantities(initialQtyState);
     setReturnReason("");
     setReturnActionType("CASH_REFUND");
@@ -5096,7 +5643,7 @@ export default function Home() {
   const submittedReturnIds = useRef<Set<string>>(new Set());
   // ── Pending return transaction ID — generated ONCE per invoice selection ──
   // ROOT CAUSE FIX (mirrors pendingSaleTxRef): previously refundTransactionId
-  // was generated with currentTimestamp() at the top of EVERY call, so retries always
+  // was generated with Date.now() at the top of EVERY call, so retries always
   // got a brand-new ID and submittedReturnIds.has() never fired — allowing
   // duplicate returns on slow networks with fast double-taps.
   // The fix: generate the ID once when the return modal opens and reuse it for
@@ -5119,7 +5666,7 @@ export default function Home() {
     // press if pendingReturnTxRef is still null) and REUSED on retries so
     // the session idempotency check actually fires on duplicate calls.
     if (!pendingReturnTxRef.current) {
-      pendingReturnTxRef.current = `TXN-REFUND-${currentTimestamp()}-${genId()}`;
+      pendingReturnTxRef.current = `TXN-REFUND-${Date.now()}-${genId()}`;
     }
     const refundTransactionId = pendingReturnTxRef.current;
     if (submittedReturnIds.current.has(refundTransactionId)) return;
@@ -5130,10 +5677,10 @@ export default function Home() {
       // ── STEP 1: Build return quantities and amounts ───────────
       let calculatedRefundAmount = 0;
       let calculatedCostSavingsToSubtract = 0;
-      const returnedItemsSummaryList: ReturnedItemSummary[] = [];
+      const returnedItemsSummaryList: any[] = [];
       const returnQtyByMedId: Record<number, number> = {};
 
-      selectedInvoiceForReturn.items.forEach((item) => {
+      selectedInvoiceForReturn.items.forEach((item: any) => {
         const returnQty = returnItemsQuantities[item.id] || 0;
         if (returnQty > 0) {
           calculatedRefundAmount += (item.price * returnQty);
@@ -5160,11 +5707,12 @@ export default function Home() {
       const refundDate = today.toLocaleDateString([], { year: 'numeric', month: 'short', day: '2-digit' });
 
       const [
-        invoices, dueList,
+        invoices, dueList, freshDueLog,
         freshPaymentLedger, freshCashLedger, freshReturnMovements,
       ] = await Promise.all([
         fetchLatestList('madina_v7_invoices', invoicesRef.current),
         fetchLatestList('madina_v7_due_list', dueListRef.current),
+        fetchLatestList('madina_v7_due_collection_log', dueCollectionLogRef.current),
         fetchLatestList('madina_v7_payment_ledger', paymentLedgerRef.current),
         fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current),
         fetchLatestList('madina_v7_stock_movements', stockMovementsRef.current),
@@ -5174,16 +5722,16 @@ export default function Home() {
       // We do NOT write stock yet — stock write comes last, AFTER the
       // invoice/ledger PATCH succeeds.
       const fetchedMedsRaw = await fbGet('madina_v7_meds');
-      let priorMedsForReturn: MedicineRecord[] = medicinesRef.current;
+      let priorMedsForReturn: any[] = medicinesRef.current;
       if (fetchedMedsRaw) {
-        try { priorMedsForReturn = parseJsonArray<MedicineRecord>(fetchedMedsRaw); } catch { }
+        try { priorMedsForReturn = JSON.parse(fetchedMedsRaw); } catch { }
       }
 
       // ── STEP 3: Idempotency — verify this invoice isn't already returned ─
       // BUGFIX #1/#2: If the invoice is already marked returned in the live
       // data (another device processed it, or the user retried after a
       // partial failure), refuse instead of double-processing.
-      const liveInvoice = invoices.find((inv) => inv.invoiceId === selectedInvoiceForReturn.invoiceId);
+      const liveInvoice = invoices.find((inv: any) => inv.invoiceId === selectedInvoiceForReturn.invoiceId);
       if (liveInvoice?.isReturned) {
         alert(t(
           "⚠️ This invoice has already been marked as returned. No changes were made.",
@@ -5196,7 +5744,7 @@ export default function Home() {
       }
 
       // ── STEP 4: Compute updated invoices + due list ───────────
-      const updatedInvoices = invoices.map((inv) => {
+      const updatedInvoices = invoices.map((inv: any) => {
         if (inv.invoiceId === selectedInvoiceForReturn.invoiceId) {
           return {
             ...inv,
@@ -5218,25 +5766,25 @@ export default function Home() {
 
       let updatedDueList = dueList;
       if ((selectedInvoiceForReturn.due || 0) > 0) {
-        const dueListIdx = dueList.findIndex((d) =>
+        const dueListIdx = dueList.findIndex((d: any) =>
           d.customerName.toLowerCase() === selectedInvoiceForReturn.customer.toLowerCase() &&
           d.phone === selectedInvoiceForReturn.phone
         );
         if (dueListIdx !== -1) {
           const entry = dueList[dueListIdx];
-          const invRecord = entry.invoices?.find((i) => i.invoiceId === selectedInvoiceForReturn.invoiceId);
+          const invRecord = entry.invoices?.find((i: any) => i.invoiceId === selectedInvoiceForReturn.invoiceId);
           const invoiceDueAmount = invRecord ? invRecord.amount : 0;
           const reduceBy = Math.min(calculatedRefundAmount, invoiceDueAmount, entry.totalDue);
           if (reduceBy > 0) {
             const newTotalDue = Math.max(0, entry.totalDue - reduceBy);
             const newInvoicesArr = (entry.invoices || [])
-              .map((i) => i.invoiceId === selectedInvoiceForReturn.invoiceId
+              .map((i: any) => i.invoiceId === selectedInvoiceForReturn.invoiceId
                 ? { ...i, amount: Math.max(0, i.amount - reduceBy) }
                 : i)
-              .filter((i) => i.amount > 0);
+              .filter((i: any) => i.amount > 0);
             updatedDueList = newTotalDue <= 0
-              ? dueList.filter((d) => d.id !== entry.id)
-              : dueList.map((d) => d.id === entry.id ? { ...d, totalDue: newTotalDue, invoices: newInvoicesArr } : d);
+              ? dueList.filter((d: any) => d.id !== entry.id)
+              : dueList.map((d: any) => d.id === entry.id ? { ...d, totalDue: newTotalDue, invoices: newInvoicesArr } : d);
           }
         }
       }
@@ -5247,7 +5795,7 @@ export default function Home() {
 
       if (returnActionType === "CASH_REFUND" && calculatedRefundAmount > 0) {
         const refundPayEntry = {
-          paymentId: `PAY-REFUND-${currentTimestamp()}-${genId()}`,
+          paymentId: `PAY-REFUND-${Date.now()}-${genId()}`,
           transactionId: refundTransactionId,
           originalInvoiceId: selectedInvoiceForReturn.invoiceId,
           customer: selectedInvoiceForReturn.customer,
@@ -5260,7 +5808,7 @@ export default function Home() {
         updatedReturnPaymentLedger = [refundPayEntry, ...freshPaymentLedger];
 
         const refundCashEntry = {
-          ledgerId: `CASH-REFUND-${currentTimestamp()}-${genId()}`,
+          ledgerId: `CASH-REFUND-${Date.now()}-${genId()}`,
           transactionId: refundTransactionId,
           originalInvoiceId: selectedInvoiceForReturn.invoiceId,
           customer: selectedInvoiceForReturn.customer,
@@ -5289,7 +5837,10 @@ export default function Home() {
       const updatedReturnMovements = [...returnMovementEntries, ...freshReturnMovements];
 
       // ── STEP 7: Derive sales + profit totals ──────────────────
-      const { sales: returnedSales, profit: returnedProfit } = computeSalesAndProfit(updatedInvoices);
+      // BUGFIX #6: use freshDueLog (freshly fetched) not the stale closed-over
+      // dueCollectionLog state variable — ensures any concurrent due collection
+      // from another device is included in the recomputed total.
+      const { sales: returnedSales, profit: returnedProfit } = computeSalesAndProfit(updatedInvoices, freshDueLog);
 
       // ── STEP 8: Atomic PATCH — invoice + due + ledgers + movements ──
       // BUGFIX #1/#2 (core fix): ALL financial records are written in ONE
@@ -5320,8 +5871,8 @@ export default function Home() {
         const verifyRaw = await fbGet('madina_v7_invoices');
         if (verifyRaw) {
           try {
-            const verifyInvoices = parseJsonArray<InvoiceRecord>(verifyRaw);
-            const found = verifyInvoices.find((inv) => inv.invoiceId === selectedInvoiceForReturn.invoiceId && inv.isReturned);
+            const verifyInvoices: any[] = JSON.parse(verifyRaw);
+            const found = verifyInvoices.find((inv: any) => inv.invoiceId === selectedInvoiceForReturn.invoiceId && inv.isReturned);
             returnWriteResult = found ? 'ok' : 'failed';
           } catch { returnWriteResult = 'unknown'; }
         } else {
@@ -5377,6 +5928,8 @@ export default function Home() {
       // ── STEP 11: Update local React state ONLY after confirmed write ──
       setInvoices(updatedInvoices);
       setDueList(updatedDueList);
+      setTotalSales(returnedSales);
+      setTotalProfit(returnedProfit);
       setPaymentLedger(updatedReturnPaymentLedger);
       setCashLedger(updatedReturnCashLedger);
       setStockMovements(updatedReturnMovements);
@@ -5434,7 +5987,7 @@ export default function Home() {
         fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current),
       ]);
 
-      const freshDueEntry = dueList.find((d) => d.id === duePaymentModal.id);
+      const freshDueEntry = dueList.find((d: any) => d.id === duePaymentModal.id);
       const freshTotalDue = freshDueEntry ? freshDueEntry.totalDue : duePaymentModal.totalDue;
 
       // ── IDEMPOTENCY: if this customer's due is already 0, refuse ─
@@ -5458,7 +6011,7 @@ export default function Home() {
       }
 
       // ── Generate transactionId ONCE per payment ───────────────
-      const dueTransactionId = `TXN-DUE-${currentTimestamp()}-${genId()}`;
+      const dueTransactionId = `TXN-DUE-${Date.now()}-${genId()}`;
 
       // ── SESSION IDEMPOTENCY: reject already-committed IDs ──────
       // Catches React StrictMode double-invocation and fast double-taps
@@ -5467,8 +6020,8 @@ export default function Home() {
 
       const newTotalDue = freshTotalDue - payAmt;
       const updatedDueList = newTotalDue <= 0
-        ? dueList.filter((d) => d.id !== duePaymentModal.id)
-        : dueList.map((d) => d.id === duePaymentModal.id ? { ...d, totalDue: newTotalDue } : d);
+        ? dueList.filter((d: any) => d.id !== duePaymentModal.id)
+        : dueList.map((d: any) => d.id === duePaymentModal.id ? { ...d, totalDue: newTotalDue } : d);
 
       // Log this collection with date for dashboard due collection stats
       const today = new Date();
@@ -5488,14 +6041,14 @@ export default function Home() {
       // FIX: idempotency — skip if this transactionId was already written
       // (e.g. the PATCH succeeded but we crashed before setting local state).
       const txAlreadyInPaymentLedger = freshPaymentLedger.some(
-        (p) => p.transactionId === dueTransactionId
+        (p: any) => p.transactionId === dueTransactionId
       );
       let updatedPaymentLedger = freshPaymentLedger;
       let updatedCashLedger = freshCashLedger;
 
       if (!txAlreadyInPaymentLedger) {
         const duePayEntry = {
-          paymentId: `PAY-DUE-${currentTimestamp()}-${genId()}`,
+          paymentId: `PAY-DUE-${Date.now()}-${genId()}`,
           transactionId: dueTransactionId,
           customer: duePaymentModal.customerName,
           phone: duePaymentModal.phone || "N/A",
@@ -5509,7 +6062,7 @@ export default function Home() {
 
         // Phase 3: Cash ledger entry — cash IN for the collected amount
         const dueCashEntry = {
-          ledgerId: `CASH-DUE-${currentTimestamp()}-${genId()}`,
+          ledgerId: `CASH-DUE-${Date.now()}-${genId()}`,
           transactionId: dueTransactionId,
           customer: duePaymentModal.customerName,
           amount: payAmt,
@@ -5524,7 +6077,7 @@ export default function Home() {
 
       // Sales revenue is NOT increased by due collection (corrected accounting rule).
       // Sales was already booked in full at the original sale's finalBill.
-      const { sales: newTotalSales, profit: newTotalProfit } = computeSalesAndProfit(invoices);
+      const { sales: newTotalSales, profit: newTotalProfit } = computeSalesAndProfit(invoices, updatedLog);
 
       // Single atomic PATCH — all keys land together or none do.
       // BUGFIX #4: madina_v7_profit was previously missing from this PATCH,
@@ -5549,8 +6102,8 @@ export default function Home() {
         const verifyRaw = await fbGet('madina_v7_due_collection_log');
         if (verifyRaw) {
           try {
-            const verifyLog = parseJsonArray<LedgerRecord>(verifyRaw);
-            const found = verifyLog.find((e) => e.transactionId === dueTransactionId);
+            const verifyLog: any[] = JSON.parse(verifyRaw);
+            const found = verifyLog.find((e: any) => e.transactionId === dueTransactionId);
             dueWriteResult = found ? 'ok' : 'failed';
           } catch { dueWriteResult = 'unknown'; }
         } else {
@@ -5581,6 +6134,8 @@ export default function Home() {
 
       // Update local state only after confirmed write (BUGFIX #4: profit is now included)
       setDueCollectionLog(updatedLog);
+      setTotalSales(newTotalSales);
+      setTotalProfit(newTotalProfit);
       setDueList(updatedDueList);
       setPaymentLedger(updatedPaymentLedger);
       setCashLedger(updatedCashLedger);
@@ -5622,7 +6177,7 @@ export default function Home() {
     const currentList = await fetchLatestList('madina_v7_expenses', expenseListRef.current);
 
     if (editingExpenseId !== null) {
-      const updated = currentList.map((e) =>
+      const updated = currentList.map((e: any) =>
         e.id === editingExpenseId ? { ...e, category: finalCategory, amount: amt, note: expenseNote, paymentMethod: expensePaymentMethod } : e
       );
       setExpenseList(updated);
@@ -5633,7 +6188,7 @@ export default function Home() {
       alert(t("✅ Expense updated!", "✅ খরচ আপডেট হয়েছে!"));
     } else {
       const today = new Date();
-      const expenseTransactionId = `TXN-EXP-${currentTimestamp()}-${genId()}`;
+      const expenseTransactionId = `TXN-EXP-${Date.now()}-${genId()}`;
       const newEntry = {
         id: genId(),
         transactionId: expenseTransactionId, // Phase 4: trace every expense in cash ledger
@@ -5652,7 +6207,7 @@ export default function Home() {
       // Closing Cash = Opening Cash + Cash IN - Cash OUT (expenses are Cash OUT).
       const freshCashLedger = await fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current);
       const expenseCashEntry = {
-        ledgerId: `CASH-EXP-${currentTimestamp()}-${genId()}`,
+        ledgerId: `CASH-EXP-${Date.now()}-${genId()}`,
         transactionId: expenseTransactionId,
         category: finalCategory,
         note: expenseNote || '',
@@ -5684,7 +6239,7 @@ export default function Home() {
     resetExpenseForm();
   };
 
-  const startEditExpense = (entry: ExpenseRecord) => {
+  const startEditExpense = (entry: any) => {
     if (currentUserRole === "STAFF" && !staffVisibleModules["expense_edit"]) {
       playSound('error');
       alert(t("You don't have permission to edit expenses.", "খরচ সম্পাদনার অনুমতি আপনার নেই।"));
@@ -5707,8 +6262,8 @@ export default function Home() {
     }
     if (!confirm(t("Delete this expense entry?", "এই খরচের এন্ট্রি মুছে ফেলবেন?"))) return;
     const currentList = await fetchLatestList('madina_v7_expenses', expenseListRef.current);
-    const expenseEntry = currentList.find((e) => e.id === expenseId);
-    const updated = currentList.filter((e) => e.id !== expenseId);
+    const expenseEntry = currentList.find((e: any) => e.id === expenseId);
+    const updated = currentList.filter((e: any) => e.id !== expenseId);
     setExpenseList(updated);
 
     // Phase 4: remove the matching cash ledger entry so cash reconciliation stays correct.
@@ -5716,7 +6271,7 @@ export default function Home() {
     // for entries created before Phase 4.
     const freshCashLedger = await fetchLatestList('madina_v7_cash_ledger', cashLedgerRef.current);
     const updatedCashAfterExpenseDel = expenseEntry?.transactionId
-      ? freshCashLedger.filter((c) => c.transactionId !== expenseEntry.transactionId)
+      ? freshCashLedger.filter((c: any) => c.transactionId !== expenseEntry.transactionId)
       : freshCashLedger; // For old entries without transactionId, leave cash ledger alone
     setCashLedger(updatedCashAfterExpenseDel);
 
@@ -5726,6 +6281,41 @@ export default function Home() {
     });
     playSound('delete');
     if (editingExpenseId === expenseId) resetExpenseForm();
+  };
+
+  const deleteDueEntry = async (dueId: number) => {
+    const dueList = await fetchLatestList('madina_v7_due_list', dueListRef.current);
+    const entry = dueList.find((d: any) => d.id === dueId);
+    if (!entry) return;
+
+    const input = prompt(
+      t(
+        `This customer's current total due shows ${entry.totalDue.toFixed(1)} ${currencySymbol}. Enter what the CORRECT total due should actually be (not an amount to subtract — the final correct number).`,
+        `এই গ্রাহকের বর্তমান মোট বাকি দেখাচ্ছে ${entry.totalDue.toFixed(1)} ${currencySymbol}। সঠিক মোট বাকি আসলে কত হওয়া উচিত সেটা লিখুন (বাদ দেওয়ার পরিমাণ না — একেবারে সঠিক শেষ সংখ্যাটা লিখুন)।`
+      ),
+      entry.totalDue.toFixed(1)
+    );
+    if (input === null) return;
+    const correctTotal = parseFloat(input);
+    if (isNaN(correctTotal) || correctTotal < 0) { alert(t("Please enter a valid amount!", "সঠিক পরিমাণ দিন!")); return; }
+    if (!confirm(t(`Set this customer's total due to ${correctTotal.toFixed(1)} ${currencySymbol}? This does NOT affect sales/profit totals.`, `এই গ্রাহকের মোট বাকি ${correctTotal.toFixed(1)} ${currencySymbol} সেট করবেন? এটি sales/profit-কে প্রভাবিত করবে না।`))) return;
+
+    const updatedDueList = correctTotal <= 0
+      ? dueList.filter((d: any) => d.id !== dueId)
+      : dueList.map((d: any) => d.id === dueId ? { ...d, totalDue: correctTotal } : d);
+
+    // FIX: was unawaited cloudSet + immediate success — now awaited and result
+    // is checked so the user is not told "corrected" when the write failed.
+    const dueCorrectOk = await cloudSet('madina_v7_due_list', JSON.stringify(updatedDueList));
+    if (!dueCorrectOk) {
+      alert(t(
+        "⚠️ Due correction may not have saved — check your connection and try again.",
+        "⚠️ বাকি সংশোধন সংরক্ষিত নাও হতে পারে — সংযোগ পরীক্ষা করুন এবং আবার চেষ্টা করুন।"
+      ));
+      return;
+    }
+    setDueList(updatedDueList);
+    alert(t("✅ Due amount corrected!", "✅ বাকির পরিমাণ ঠিক করা হয়েছে!"));
   };
 
   // ============================================================
@@ -5766,6 +6356,48 @@ export default function Home() {
       setCredentialsUnlockError(msg);
       alert(msg);
       setCurrentPassCheck("");
+    }
+  };
+
+  // Split into three role-scoped save handlers — previously a single shared
+  // handler saved Admin + Staff + Creator credentials together on every tab,
+  // so saving on (say) the Staff tab would silently re-write Admin/Creator
+  // credentials too (harmless if the draft fields were still fresh, but a
+  // landmine if a stale value was sitting in an unrelated draft field).
+  // Each tab's form now only touches the one role it's actually editing.
+  const handleSaveAdminCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (currentUserRole !== "ADMIN") return;
+    if (!newUsernameInput.trim() || !newPasswordInput.trim()) { alert(t("⚠️ Fields cannot be empty!", "⚠️ ফিল্ড খালি রাখা যাবে না!")); return; }
+    setAdminUsername(newUsernameInput);
+    setAdminPassword(newPasswordInput);
+    const results = await Promise.all([
+      cloudSet('madina_v7_admin_user', newUsernameInput),
+      cloudSet('madina_v7_admin_pass', newPasswordInput),
+    ]);
+    if (results.every(ok => ok)) {
+      setIsCredentialsFormUnlocked(false);
+      alert(t("✅ Admin credentials updated!", "✅ অ্যাডমিন লগইন তথ্য আপডেট হয়েছে!"));
+    } else {
+      alert(t("❌ Could not save — check your internet connection and try again. Your old credentials are still active.", "❌ সংরক্ষণ করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন। আপনার পুরাতন লগইন তথ্যই সক্রিয় আছে।"));
+    }
+  };
+
+  const handleSaveStaffCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (currentUserRole !== "ADMIN") return;
+    if (!newStaffUsernameInput.trim() || !newStaffPasswordInput.trim()) { alert(t("⚠️ Fields cannot be empty!", "⚠️ ফিল্ড খালি রাখা যাবে না!")); return; }
+    setStaffUsername(newStaffUsernameInput);
+    setStaffPassword(newStaffPasswordInput);
+    const results = await Promise.all([
+      cloudSet('madina_v7_staff_user', newStaffUsernameInput),
+      cloudSet('madina_v7_staff_pass', newStaffPasswordInput),
+    ]);
+    if (results.every(ok => ok)) {
+      setIsCredentialsFormUnlocked(false);
+      alert(t("✅ Staff credentials updated!", "✅ স্টাফ লগইন তথ্য আপডেট হয়েছে!"));
+    } else {
+      alert(t("❌ Could not save — check your internet connection and try again. Your old credentials are still active.", "❌ সংরক্ষণ করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন। আপনার পুরাতন লগইন তথ্যই সক্রিয় আছে।"));
     }
   };
 
@@ -5833,6 +6465,13 @@ export default function Home() {
     localStorage.setItem('madina_v7_theme', theme);
   };
 
+  const toggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    localStorage.setItem('madina_v7_sound', JSON.stringify(next));
+    if (next) setTimeout(() => createSound('notify'), 100);
+  };
+
   const handleUpdateAdvancedConfig = (currency: string, vat: string, threshold: string, footer: string) => {
     setCurrencySymbol(currency);
     setVatPercentage(vat);
@@ -5870,6 +6509,7 @@ export default function Home() {
       setBdMedicineCompanies(initialMedicineCompanies);  // keep — needed for autocomplete
       setBdMedicineNamesList(initialMedicineNamesList);  // keep — needed for autocomplete
       setBdMedNameMetadata([]);
+      setTotalSales(0); setTotalProfit(0);
       setInvoices([]); setCart([]); setPurchaseList([]); setDueList([]); setDueCollectionLog([]);
       setPaymentLedger([]); setCashLedger([]);
       setPharmacyName("Madina Medicine Corner");
@@ -5921,6 +6561,170 @@ export default function Home() {
   };
 
   // ============================================================
+  // ONE-TIME FIX: OLD INVOICE "due" FIELD CORRECTION
+  // ------------------------------------------------------------
+  // Older invoices (created before the due-duplication bugfix) could
+  // have their "due" field saved as the COMBINED total (this bill's
+  // own due + the customer's previous outstanding due), instead of
+  // just this bill's own due. That made dashboard daily/monthly/yearly
+  // due cards double-count the old due every time that customer bought
+  // again with an unpaid balance.
+  //
+  // The correct per-invoice due can always be re-derived directly from
+  // that invoice's own stored fields, independent of due-list history:
+  //   correctDue = max(0, finalBill - cashReceived)
+  // (cash always pays off THIS bill first before any old due, per the
+  // checkout logic — so if cashReceived >= finalBill, this bill's own
+  // due is 0 even if extra cash also paid off an old due.)
+  //
+  // This only touches the "due" field on non-returned invoices. It does
+  // NOT touch the Due List (customer running totals) or due-collection
+  // log — those were already correct. A Firebase backup is taken first,
+  // and nothing is written until the admin reviews & confirms the count.
+  // ============================================================
+  const [isFixingDue, setIsFixingDue] = useState(false);
+  const [isRestoringDueBackup, setIsRestoringDueBackup] = useState(false);
+
+  // Restore invoices from the automatic backup taken by fixOldDueData,
+  // in case a previous run of the fix produced wrong results.
+  const restoreDueFixBackup = async () => {
+    if (isRestoringDueBackup) return;
+    setIsRestoringDueBackup(true);
+    try {
+      const listRes = await fetch(`${FIREBASE_CONFIG.databaseURL}/madina_backups.json?shallow=true`);
+      const keysObj = await listRes.json();
+      const backupKeys = keysObj ? Object.keys(keysObj).filter(k => k.startsWith('pre_due_fix_backup_')) : [];
+      if (backupKeys.length === 0) {
+        alert(t("No due-fix backup found.", "কোনো due-fix ব্যাকআপ পাওয়া যায়নি।"));
+        return;
+      }
+      // Pick the most recent backup (highest timestamp suffix)
+      const latestKey = backupKeys.sort().reverse()[0];
+      if (!confirm(t(
+        `Restore invoices from backup "${latestKey}"? This will undo the last due-fix run.`,
+        `"${latestKey}" ব্যাকআপ থেকে invoice ফেরত আনবেন? এটা শেষবারের due-fix বাতিল করে দেবে।`
+      ))) return;
+
+      const dataRes = await fetch(`${FIREBASE_CONFIG.databaseURL}/madina_backups/${latestKey}.json`);
+      const raw = await dataRes.json(); // this is a JSON string (matches cloudSet's double-encoding)
+      const restoredInvoices = JSON.parse(raw);
+
+      setInvoices(restoredInvoices);
+      await cloudSet('madina_v7_invoices', JSON.stringify(restoredInvoices));
+      alert(t("✅ Restored! Please refresh the page.", "✅ ফেরত আনা হয়েছে! পেজ রিফ্রেশ করুন।"));
+    } catch (err) {
+      console.error(err);
+      alert(t("❌ Restore failed.", "❌ ফেরত আনতে ব্যর্থ।"));
+    } finally {
+      setIsRestoringDueBackup(false);
+    }
+  };
+
+  const fixOldDueData = async () => {
+    if (isFixingDue) return;
+    setIsFixingDue(true);
+    try {
+      const latestInvoices = await fetchLatestList('madina_v7_invoices', invoicesRef.current);
+
+      if (!latestInvoices || latestInvoices.length === 0) {
+        alert(t("No invoices found.", "কোনো ইনভয়েস পাওয়া যায়নি।"));
+        return;
+      }
+
+      // IMPORTANT: this does NOT use inv.cashReceived, because older
+      // invoices where the customer paid ৳0 cash had that field
+      // incorrectly saved as the full bill amount (a separate bug,
+      // now fixed for new invoices). Using cashReceived here would
+      // wrongly zero out real due amounts.
+      //
+      // Instead: for each customer, their due-creating invoices are
+      // sorted by date. The old (buggy) "due" field on each invoice
+      // actually mirrors that customer's running due-list total at
+      // the moment that invoice was created (old due + new due
+      // combined). So this invoice's own new due = that invoice's old
+      // due value MINUS the previous due-creating invoice's old due
+      // value for the same customer. The very first due invoice for a
+      // customer needs no adjustment (there was nothing before it to
+      // combine with).
+      const customerKey = (inv: any) => `${(inv.customer || '').trim().toLowerCase()}|${inv.phone || ''}`;
+      const groups: Record<string, number[]> = {};
+      latestInvoices.forEach((inv: any, idx: number) => {
+        if (inv.isReturned) return;
+        if (!((inv.due || 0) > 0)) return;
+        const key = customerKey(inv);
+        if (!groups[key]) groups[key] = [];
+        groups[key].push(idx);
+      });
+
+      const correctedInvoices = [...latestInvoices];
+      let changedCount = 0;
+      let totalRemoved = 0;
+      const preview: any[] = [];
+
+      Object.values(groups).forEach((idxArr) => {
+        const sorted = [...idxArr].sort(
+          (a, b) => parseCustomDateString(latestInvoices[a].dateString).getTime() - parseCustomDateString(latestInvoices[b].dateString).getTime()
+        );
+        let prevOldDue = 0;
+        sorted.forEach((idx, pos) => {
+          const inv = latestInvoices[idx];
+          const oldDue = inv.due || 0;
+          const newDue = pos === 0 ? oldDue : Math.max(0, oldDue - prevOldDue);
+          if (Math.abs(newDue - oldDue) > 1) {
+            changedCount++;
+            totalRemoved += (oldDue - newDue);
+            preview.push({ invoiceId: inv.invoiceId, customer: inv.customer, oldDue, newDue });
+            correctedInvoices[idx] = { ...inv, due: newDue };
+          }
+          prevOldDue = oldDue; // running snapshot uses the OLD (pre-fix) values, matching how they were originally chained
+        });
+      });
+
+      if (changedCount === 0) {
+        alert(t("✅ No incorrect due data found. Everything is already correct!", "✅ কোনো ভুল due ডাটা পাওয়া যায়নি। সব আগে থেকেই ঠিক আছে!"));
+        return;
+      }
+
+      console.table(preview);
+      const confirmMsg = t(
+        `Found ${changedCount} invoice(s) with incorrect due amounts.\nTotal ৳${totalRemoved.toFixed(2)} of double-counted due will be removed from dashboard totals.\nThe Due List (customer balances) will NOT be changed — it was already correct.\nA backup of the current invoices will be saved to Firebase first.\n\nProceed with the fix?`,
+        `${changedCount} টা ইনভয়েসে ভুল due পরিমাণ পাওয়া গেছে।\nমোট ৳${totalRemoved.toFixed(2)} ডাবল-কাউন্ট বাদ যাবে dashboard থেকে।\nDue List (কাস্টমারের ব্যালেন্স) বদলাবে না — ওটা আগে থেকেই ঠিক আছে।\nআগে বর্তমান invoice ডাটার একটা ব্যাকআপ Firebase-এ সেভ হবে।\n\nফিক্স করতে এগিয়ে যাবেন?`
+      );
+      if (!confirm(confirmMsg)) return;
+
+      const backupKey = `pre_due_fix_backup_${Date.now()}`;
+      await fetch(`${FIREBASE_CONFIG.databaseURL}/madina_backups/${backupKey}.json`, {
+        method: 'PUT',
+        body: JSON.stringify(JSON.stringify(latestInvoices)),
+      });
+
+      // BUGFIX #9: await the write and surface failures to the admin.
+      // Without await, a network drop here silently loses the correction
+      // while the success alert still fires.
+      const fixWriteOk = await cloudSet('madina_v7_invoices', JSON.stringify(correctedInvoices));
+      if (!fixWriteOk) {
+        alert(t(
+          `❌ Could not save corrections — check your internet and try again.\nYour backup is safe at: ${backupKey}`,
+          `❌ সংশোধন সংরক্ষণ হয়নি — ইন্টারনেট পরীক্ষা করে আবার চেষ্টা করুন।\nব্যাকআপ নিরাপদ আছে: ${backupKey}`
+        ));
+        return;
+      }
+      setInvoices(correctedInvoices);
+
+      alert(t(
+        `✅ Fixed ${changedCount} invoice(s)! Dashboard and invoice due amounts are now correct.\nBackup saved as: ${backupKey}`,
+        `✅ ${changedCount} টা ইনভয়েস ঠিক হয়ে গেছে! Dashboard আর invoice-এর due এখন সঠিক।\nব্যাকআপ সেভ হয়েছে: ${backupKey}`
+      ));
+    } catch (err) {
+      console.error(err);
+      alert(t("❌ Something went wrong. No data was changed.", "❌ কিছু একটা ভুল হয়েছে। কোনো ডাটা পরিবর্তন হয়নি।"));
+    } finally {
+      setIsFixingDue(false);
+    }
+  };
+
+  // ============================================================
+  // ============================================================
   // BACKUP & RESTORE FUNCTIONS — Phase 5 hardened
   // ============================================================
 
@@ -5937,10 +6741,10 @@ export default function Home() {
   // ── Build a PURE READ snapshot — never touches live data ─────
   // Reads CLOUD_SYNC_KEYS from Firebase, returns the raw snapshot.
   // This function ONLY reads. It NEVER writes to /madina_data.
-  const buildBackupSnapshot = async (): Promise<Record<string, string> | null> => {
+  const buildBackupSnapshot = async (): Promise<Record<string, any> | null> => {
     const cloudData = await fbGetAll();
     if (!cloudData) return null;
-    const snapshot: Record<string, string> = {};
+    const snapshot: Record<string, any> = {};
     for (const key of CLOUD_SYNC_KEYS) {
       if (Object.prototype.hasOwnProperty.call(cloudData, key)) {
         snapshot[key] = cloudData[key];
@@ -5951,7 +6755,7 @@ export default function Home() {
 
   // ── Assemble the full backup envelope ────────────────────────
   // backupId uses timestamp + UUID so same-day backups never collide.
-  const assembleBackupEnvelope = (snapshot: Record<string, string>, pharmacyName: string): Record<string, unknown> => {
+  const assembleBackupEnvelope = (snapshot: Record<string, any>, pharmacyName: string): Record<string, any> => {
     const now = new Date();
     const backupId = `backup_${now.getTime()}_${generateUUID()}`;
     return {
@@ -5969,18 +6773,15 @@ export default function Home() {
 
   // ── Validate a parsed backup object ──────────────────────────
   // Returns null on pass, or a human-readable error string on failure.
-  const validateBackupEnvelope = (parsed: unknown): string | null => {
+  const validateBackupEnvelope = (parsed: any): string | null => {
     if (!parsed || typeof parsed !== 'object') return 'Not a valid JSON object.';
-    const envelope = parsed as Record<string, unknown>;
-    const data = envelope.data;
     // Accept both old format (backupVersion only) and new format (schemaVersion present)
-    if (!envelope.backupVersion && !envelope._madina_backup_version) return 'Missing backupVersion — not a Madina POS backup file.';
-    if (!data || typeof data !== 'object') return 'Missing data payload.';
-    const dataRecord = data as Record<string, unknown>;
+    if (!parsed.backupVersion && !parsed._madina_backup_version) return 'Missing backupVersion — not a Madina POS backup file.';
+    if (!parsed.data || typeof parsed.data !== 'object') return 'Missing data payload.';
 
     // schemaVersion check only for new-format backups
-    if (envelope.schemaVersion !== undefined) {
-      const sv = Number(envelope.schemaVersion);
+    if (parsed.schemaVersion !== undefined) {
+      const sv = Number(parsed.schemaVersion);
       if (isNaN(sv) || sv < MIN_RESTORE_SCHEMA_VERSION) {
         return `Backup schema version ${sv} is too old (minimum: ${MIN_RESTORE_SCHEMA_VERSION}). Cannot restore.`;
       }
@@ -5988,13 +6789,13 @@ export default function Home() {
 
     // At least one critical financial key must be present
     const criticalKeys = ['madina_v7_invoices', 'madina_v7_meds', 'madina_v7_sales'];
-    const hasAnyCritical = criticalKeys.some(k => Object.prototype.hasOwnProperty.call(dataRecord, k));
+    const hasAnyCritical = criticalKeys.some(k => Object.prototype.hasOwnProperty.call(parsed.data, k));
     if (!hasAnyCritical) return 'Backup appears empty — none of the required financial keys are present.';
 
     // Spot-check that data values that exist are strings (our serialization format)
     for (const key of CLOUD_SYNC_KEYS) {
-      if (Object.prototype.hasOwnProperty.call(dataRecord, key)) {
-        const val = dataRecord[key];
+      if (Object.prototype.hasOwnProperty.call(parsed.data, key)) {
+        const val = parsed.data[key];
         if (val !== null && val !== undefined && typeof val !== 'string') {
           return `Key "${key}" has unexpected type "${typeof val}". Backup may be corrupted.`;
         }
@@ -6046,7 +6847,7 @@ export default function Home() {
       const snapshot = await buildBackupSnapshot();
       if (!snapshot) return null;
       const envelope = assembleBackupEnvelope(snapshot, pharmacyName);
-      const emergencyKey = `emergency_pre_restore_${currentTimestamp()}_${generateUUID()}`;
+      const emergencyKey = `emergency_pre_restore_${Date.now()}_${generateUUID()}`;
       const url = `${FIREBASE_CONFIG.databaseURL}/madina_backups/${emergencyKey}.json`;
       const res = await fetchWithTimeout(url, {
         method: 'PUT',
@@ -6069,7 +6870,7 @@ export default function Home() {
   // Keys present in backup → set to backup value.
   // Keys in CLOUD_SYNC_KEYS but absent from backup → set to JSON null
   //   (Firebase deletes a key when its value is null via PATCH).
-  const atomicRestoreToFirebase = async (backupData: Record<string, unknown>): Promise<boolean> => {
+  const atomicRestoreToFirebase = async (backupData: Record<string, any>): Promise<boolean> => {
     if (!isFirebaseConfigured()) return false;
 
     // Build the PATCH body: every key in CLOUD_SYNC_KEYS must appear
@@ -6086,7 +6887,7 @@ export default function Home() {
     }
 
     // Bump revision stamps for every restored key so all devices re-sync.
-    fbAttachRevs(patchBody, [...CLOUD_SYNC_KEYS]);
+    fbAttachRevs(patchBody as Record<string, any>, [...CLOUD_SYNC_KEYS]);
     try {
       const res = await fetchWithTimeout(
         `${FIREBASE_CONFIG.databaseURL}/${DATA_ROOT}.json`,
@@ -6215,7 +7016,7 @@ export default function Home() {
     reader.onload = async (ev) => {
       try {
         // STEP 1 — Parse + validate
-        let parsed: unknown;
+        let parsed: any;
         try {
           parsed = JSON.parse(ev.target?.result as string);
         } catch {
@@ -6233,14 +7034,11 @@ export default function Home() {
           return;
         }
 
-        const backupEnvelope = parsed as Record<string, unknown>;
-        const backupData = backupEnvelope.data as Record<string, unknown>;
-
         // STEP 2 — Inform user of backup metadata + require explicit confirmation
-        const backupDate = backupEnvelope.createdAt || backupEnvelope._backup_date || 'unknown';
-        const backupPharmacy = backupEnvelope.pharmacyName || backupEnvelope._pharmacy_name || 'unknown';
-        const backupSchema = backupEnvelope.schemaVersion ?? '(legacy)';
-        const dataKeyCount = Object.keys(backupData).length;
+        const backupDate = parsed.createdAt || parsed._backup_date || 'unknown';
+        const backupPharmacy = parsed.pharmacyName || parsed._pharmacy_name || 'unknown';
+        const backupSchema = parsed.schemaVersion ?? '(legacy)';
+        const dataKeyCount = Object.keys(parsed.data).length;
 
         const confirmed = window.confirm(
           t(
@@ -6278,7 +7076,7 @@ export default function Home() {
 
         // STEP 4 — Atomic PATCH restore (one request — all keys or nothing)
         addToast(t("⏳ Restoring data atomically...", "⏳ ডেটা পুনরুদ্ধার করা হচ্ছে..."), 'info');
-        const restoreOk = await atomicRestoreToFirebase(backupData);
+        const restoreOk = await atomicRestoreToFirebase(parsed.data);
         if (!restoreOk) {
           // The PATCH request failed — Firebase never wrote anything.
           // Live data is exactly as it was. Emergency backup is still valid.
@@ -6314,7 +7112,7 @@ export default function Home() {
         addToast(t("✅ Data restored successfully! Reloading...", "✅ ডেটা সফলভাবে পুনরুদ্ধার হয়েছে! রিলোড হচ্ছে..."), 'success');
         setTimeout(() => window.location.reload(), 2000);
 
-      } catch {
+      } catch (err) {
         // Unexpected error — we don't know whether the PATCH landed.
         // Warn the user to check the emergency backup.
         addToast(
@@ -6338,7 +7136,7 @@ export default function Home() {
       if (!last) return;
       try {
         const lastDate = new Date(last);
-        const diffHours = (currentTimestamp() - lastDate.getTime()) / (1000 * 60 * 60);
+        const diffHours = (Date.now() - lastDate.getTime()) / (1000 * 60 * 60);
         if (diffHours >= 24) {
           addToast(
             t("💾 Reminder: Last backup was over 24 hours ago! Please backup now.",
@@ -6352,7 +7150,7 @@ export default function Home() {
       const timer = setTimeout(checkDailyBackupReminder, 3000);
       return () => clearTimeout(timer);
     }
-  }, [isLoggedIn, addToast, t]);
+  }, [isLoggedIn]);
 
   // ============================================================
   // EXPIRY ALERT — 1 month before expiry
@@ -6397,7 +7195,7 @@ export default function Home() {
   const grandTotalPurchaseDue = useMemo(() => purchaseList.reduce((sum, item) => sum + (item.due || 0), 0), [purchaseList]);
   const companyPurchaseSummary = useMemo(() => {
     const map: { [key: string]: { company: string; totalQty: number; totalCost: number; purchaseCount: number } } = {};
-    purchaseList.forEach((log) => {
+    purchaseList.forEach((log: any) => {
       const key = (log.companyName || "").trim() || t("Unknown", "অজানা");
       if (!map[key]) map[key] = { company: key, totalQty: 0, totalCost: 0, purchaseCount: 0 };
       map[key].totalQty += log.quantity || 0;
@@ -6405,7 +7203,7 @@ export default function Home() {
       map[key].purchaseCount += 1;
     });
     return Object.values(map).sort((a, b) => b.totalCost - a.totalCost);
-  }, [purchaseList, t]);
+  }, [purchaseList, language]);
   const bulkCartTotalCost = useMemo(() => purchaseCart.reduce((sum, item) => sum + item.totalCost, 0), [purchaseCart]);
   const bulkCartCalculatedDue = useMemo(() => Math.max(0, bulkCartTotalCost - (parseFloat(pAmountPaid) || 0)), [bulkCartTotalCost, pAmountPaid]);
 
@@ -6438,13 +7236,13 @@ export default function Home() {
     if (!(showCustomerSuggestions && customerName.trim().length >= 1)) return [];
     const query = customerName.toLowerCase();
     const pastMap: Record<string, { name: string; phone: string }> = {};
-    invoices.forEach((inv) => {
+    invoices.forEach((inv: any) => {
       const key = inv.customer?.toLowerCase();
       if (key && key !== t("regular customer", "সাধারণ গ্রাহক").toLowerCase() && !pastMap[key]) {
         pastMap[key] = { name: inv.customer, phone: inv.phone !== "N/A" ? inv.phone : "" };
       }
     });
-    dueList.forEach((d) => {
+    dueList.forEach((d: any) => {
       const key = d.customerName?.toLowerCase();
       if (key) pastMap[key] = { name: d.customerName, phone: d.phone !== "N/A" ? d.phone : pastMap[key]?.phone || "" };
     });
@@ -6452,20 +7250,20 @@ export default function Home() {
     return Object.values(pastMap).filter(c =>
       c.name.toLowerCase().includes(query) || (c.phone && c.phone.includes(rawInput))
     ).slice(0, 8);
-  }, [showCustomerSuggestions, customerName, invoices, dueList, t]);
+  }, [showCustomerSuggestions, customerName, invoices, dueList, language]);
 
   // Phone → past customer suggestions (POS). Same fix as above.
   const customerPhoneSuggestions = useMemo(() => {
     if (!(showPhoneSuggestions && customerPhone.trim().length >= 2)) return [];
     const phoneQuery = customerPhone.trim();
     const pastMap: Record<string, { name: string; phone: string }> = {};
-    invoices.forEach((inv) => {
+    invoices.forEach((inv: any) => {
       if (inv.phone && inv.phone !== "N/A") {
         const key = inv.phone;
         if (!pastMap[key]) pastMap[key] = { name: inv.customer, phone: inv.phone };
       }
     });
-    dueList.forEach((d) => {
+    dueList.forEach((d: any) => {
       if (d.phone && d.phone !== "N/A") {
         pastMap[d.phone] = { name: d.customerName, phone: d.phone };
       }
@@ -6480,8 +7278,6 @@ export default function Home() {
 
   // Reset to page 1 whenever the underlying filter changes — otherwise
   // you can land on an empty page 4 after a search narrows the results.
-  // Reset pagination when a filter changes so filtered results never open on an empty page.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setInvPage(1); }, [searchTerm, selectedCategory]);
   const invTotalPages = Math.max(1, Math.ceil(filteredMedicines.length / INV_PAGE_SIZE));
   const pagedMedicines = useMemo(
@@ -6491,8 +7287,6 @@ export default function Home() {
 
   const [invoicePage, setInvoicePage] = useState(1);
   const INVOICE_PAGE_SIZE = 50;
-  // Reset pagination when the invoice search changes.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { setInvoicePage(1); }, [searchInvoiceQuery]);
   const invoiceTotalPages = Math.max(1, Math.ceil(filteredInvoices.length / INVOICE_PAGE_SIZE));
   const pagedInvoices = useMemo(
@@ -6583,15 +7377,15 @@ export default function Home() {
   `;
 
   // POS print for a single sales invoice / receipt (used by checkout receipt + invoices list)
-  const posPrintInvoice = (inv: InvoiceRecord) => {
-    const itemsHtml = (inv.items || []).map((item) => `
+  const posPrintInvoice = (inv: any) => {
+    const itemsHtml = (inv.items || []).map((item: any) => `
       <tr>
         <td colspan="3" class="bold">${item.name}</td>
       </tr>
       <tr>
         <td class="sm">${(item.qty)} x ${Number(item.price).toFixed(1)}</td>
         <td></td>
-        <td class="right bold">${((parseInt(String(item.qty), 10) || 0) * item.price).toFixed(1)}</td>
+        <td class="right bold">${((parseInt(item.qty) || 0) * item.price).toFixed(1)}</td>
       </tr>
     `).join('');
     const body = `
@@ -6621,8 +7415,8 @@ export default function Home() {
   };
 
   // POS print for a purchase voucher
-  const posPrintPurchaseVoucher = (v: PurchaseVoucherRecord) => {
-    const itemsHtml = (v.items || []).map((item) => `
+  const posPrintPurchaseVoucher = (v: any) => {
+    const itemsHtml = (v.items || []).map((item: any) => `
       <tr><td colspan="2" class="bold">${item.medicineName}</td></tr>
       <tr>
         <td class="sm">${item.quantity} x ${item.unitPrice?.toFixed(2) || '-'}</td>
@@ -6670,7 +7464,7 @@ export default function Home() {
     posPrint(subtitleEmojiTitle, body);
   };
 
-  const viewInvoiceLog = (invoice: InvoiceRecord) => { setLastInvoice(invoice); setShowReceipt(true); openEdit(() => setShowReceipt(false)); };
+  const viewInvoiceLog = (invoice: any) => { setLastInvoice(invoice); setShowReceipt(true); openEdit(() => setShowReceipt(false)); };
 
   const deleteInvoice = async (invoiceId: string) => {
     if (!confirm(t("Delete this invoice permanently? Stock will be restored.", "এই রশিদটি স্থায়ীভাবে মুছে ফেলবেন? স্টক ফেরত যোগ হবে।"))) return;
@@ -6689,14 +7483,13 @@ export default function Home() {
       );
       if (dueListIdx !== -1) {
         const entry = dueList[dueListIdx];
-        const dueInvoices = entry.invoices || [];
-        const invRecord = dueInvoices.find(i => i.invoiceId === invoiceId);
+        const invRecord = entry.invoices.find((i: any) => i.invoiceId === invoiceId);
         const invoiceDueAmount = invRecord ? invRecord.amount : inv.due;
         const reduceBy = Math.min(invoiceDueAmount, entry.totalDue);
 
         if (reduceBy > 0) {
           const newTotalDue = Math.max(0, entry.totalDue - reduceBy);
-          const newInvoicesArr = dueInvoices.filter(i => i.invoiceId !== invoiceId);
+          const newInvoicesArr = entry.invoices.filter((i: any) => i.invoiceId !== invoiceId);
 
           updatedDueList = newTotalDue <= 0
             ? dueList.filter(d => d.id !== entry.id)
@@ -6706,7 +7499,7 @@ export default function Home() {
     }
 
     // Derive from remaining invoices + due collections for cross-device consistency
-    const { sales: newSales, profit: newProfit } = computeSalesAndProfit(updatedInvoices);
+    const { sales: newSales, profit: newProfit } = computeSalesAndProfit(updatedInvoices, dueCollectionLog);
 
     // FIX: was 4 separate unawaited cloudSet calls — replaced with a single
     // atomic cloudMultiSet so all four keys land together or none do, and the
@@ -6729,12 +7522,14 @@ export default function Home() {
     // Update local state only after confirmed cloud write
     setInvoices(updatedInvoices);
     setDueList(updatedDueList);
+    setTotalSales(newSales);
+    setTotalProfit(newProfit);
 
     // Restore stock for this invoice's items.
     if (Array.isArray(inv.items) && inv.items.length > 0) {
       const restoreQtyById: Record<number, number> = {};
       for (const item of inv.items) {
-        const soldQty = parseInt(String(item.qty), 10) || 0;
+        const soldQty = parseInt(item.qty) || 0;
         if (soldQty > 0) {
           restoreQtyById[item.id] = (restoreQtyById[item.id] || 0) + soldQty;
         }
@@ -6750,12 +7545,12 @@ export default function Home() {
         // Phase 4: record ADJUSTMENT stock movements for the restored quantities
         // FIX: was unawaited (fire-and-forget) — now awaited so movement lands
         // before success is shown; failures are tolerated (non-financial record).
-        const delAdjTransactionId = `TXN-DEL-${currentTimestamp()}-${genId()}`;
+        const delAdjTransactionId = `TXN-DEL-${Date.now()}-${genId()}`;
         const delAdjEntries = Object.entries(restoreQtyById).map(([medIdStr, qty]) => {
           const medId = Number(medIdStr);
           const med = preMedsForDel.find(m => m.id === medId);
           return {
-            movementId: `MOV-${currentTimestamp()}-${genId()}`,
+            movementId: `MOV-${Date.now()}-${genId()}`,
             transactionId: delAdjTransactionId,
             reference: invoiceId,
             originalTransactionId: inv.transactionId || null,
@@ -6779,80 +7574,102 @@ export default function Home() {
   };
 
   // ============================================================
-  // ANALYTICS — calculate only the values used by reports and dashboard.
+  // ANALYTICS — useMemo ensures recalculation only when data/date changes
   // ============================================================
   const analyticsData = useMemo(() => {
-    const currentDate = new Date(todayKey);
-    const currentDay = currentDate.getDate();
-    const currentMonth = currentDate.getMonth();
-    const currentYear = currentDate.getFullYear();
+    const currentEngineDate = new Date(todayKey);
+    const currentEngineDayNum = currentEngineDate.getDate();
+    const currentEngineMonthNum = currentEngineDate.getMonth();
+    const currentEngineYearNum = currentEngineDate.getFullYear();
 
     let computedDailyPurchaseAmount = 0;
-    purchaseList.forEach(purchase => {
-      const date = parseCustomDateString(purchase.dateString || "");
-      if (date.getFullYear() === currentYear && date.getMonth() === currentMonth && date.getDate() === currentDay) {
-        computedDailyPurchaseAmount += purchase.totalCost || 0;
+    let computedMonthlyPurchaseAmount = 0;
+    let computedYearlyPurchaseAmount = 0;
+    purchaseList.forEach(pLog => {
+      const pLogDate = parseCustomDateString(pLog.dateString);
+      if (pLogDate.getFullYear() === currentEngineYearNum) {
+        computedYearlyPurchaseAmount += (pLog.totalCost || 0);
+        if (pLogDate.getMonth() === currentEngineMonthNum) {
+          computedMonthlyPurchaseAmount += (pLog.totalCost || 0);
+          if (pLogDate.getDate() === currentEngineDayNum) computedDailyPurchaseAmount += (pLog.totalCost || 0);
+        }
       }
     });
 
     let computedDailySalesAmount = 0;
     let computedMonthlySalesAmount = 0;
+    let computedYearlySalesAmount = 0;
     let computedDailyProfitAmount = 0;
     let computedMonthlyProfitAmount = 0;
+    let computedYearlyProfitAmount = 0;
     let computedDailyDue = 0;
     let computedMonthlyDue = 0;
+    let computedYearlyDue = 0;
     let computedDailyBkash = 0;
+    let computedMonthlyBkash = 0;
+    let computedDailyDueCollection = 0;
+    let computedMonthlyDueCollection = 0;
     let computedDailyDiscount = 0;
+    let computedMonthlyDiscount = 0;
+    let computedYearlyDiscount = 0;
 
-    invoices.forEach(invoice => {
-      const date = parseCustomDateString(invoice.dateString);
-      if (date.getFullYear() !== currentYear || date.getMonth() !== currentMonth) return;
-
-      const bill = invoice.finalBill || 0;
-      const due = invoice.due || 0;
-      computedMonthlySalesAmount += bill;
-      computedMonthlyProfitAmount += invoice.profit || 0;
-      computedMonthlyDue += due;
-
-      if (date.getDate() === currentDay) {
-        computedDailySalesAmount += bill;
-        computedDailyProfitAmount += invoice.profit || 0;
-        computedDailyDue += due;
-        computedDailyDiscount += invoice.discount || 0;
-        if (invoice.paymentMethod === "bKash/Nagad") {
-          computedDailyBkash += bill - due;
+    invoices.forEach(invLog => {
+      const invLogDate = parseCustomDateString(invLog.dateString);
+      if (invLogDate.getFullYear() === currentEngineYearNum) {
+        const fullBill = invLog.finalBill;
+        const paidAmt = fullBill - (invLog.due || 0);
+        computedYearlySalesAmount += fullBill;
+        computedYearlyProfitAmount += (invLog.profit || 0);
+        computedYearlyDue += (invLog.due || 0);
+        computedYearlyDiscount += (invLog.discount || 0);
+        if (invLogDate.getMonth() === currentEngineMonthNum) {
+          computedMonthlySalesAmount += fullBill;
+          computedMonthlyProfitAmount += (invLog.profit || 0);
+          computedMonthlyDue += (invLog.due || 0);
+          computedMonthlyDiscount += (invLog.discount || 0);
+          if (invLog.paymentMethod === "bKash/Nagad") computedMonthlyBkash += paidAmt;
+          if (invLogDate.getDate() === currentEngineDayNum) {
+            computedDailySalesAmount += fullBill;
+            computedDailyProfitAmount += (invLog.profit || 0);
+            computedDailyDue += (invLog.due || 0);
+            computedDailyDiscount += (invLog.discount || 0);
+            if (invLog.paymentMethod === "bKash/Nagad") computedDailyBkash += paidAmt;
+          }
         }
       }
     });
 
-    let computedDailyDueCollection = 0;
-    dueCollectionLog.forEach(collection => {
-      const date = new Date(collection.date || "");
-      if (date.getFullYear() === currentYear && date.getMonth() === currentMonth && date.getDate() === currentDay) {
-        computedDailyDueCollection += collection.amount || 0;
+    dueCollectionLog.forEach(cLog => {
+      const cDate = new Date(cLog.date);
+      if (cDate.getFullYear() === currentEngineYearNum && cDate.getMonth() === currentEngineMonthNum) {
+        computedMonthlyDueCollection += (cLog.amount || 0);
+        if (cDate.getDate() === currentEngineDayNum) {
+          computedDailyDueCollection += (cLog.amount || 0);
+        }
       }
     });
 
     let computedDailyExpense = 0;
-    expenseList.forEach(expense => {
-      const date = new Date(expense.date || expense.dateString || "");
-      if (date.getFullYear() === currentYear && date.getMonth() === currentMonth && date.getDate() === currentDay) {
-        computedDailyExpense += expense.amount || 0;
+    let computedMonthlyExpense = 0;
+    expenseList.forEach(eLog => {
+      const eDate = new Date(eLog.date || eLog.dateString);
+      if (eDate.getFullYear() === currentEngineYearNum && eDate.getMonth() === currentEngineMonthNum) {
+        computedMonthlyExpense += (eLog.amount || 0);
+        if (eDate.getDate() === currentEngineDayNum) {
+          computedDailyExpense += (eLog.amount || 0);
+        }
       }
     });
 
     return {
-      computedDailyPurchaseAmount,
-      computedDailySalesAmount,
-      computedMonthlySalesAmount,
-      computedDailyProfitAmount,
-      computedMonthlyProfitAmount,
-      computedDailyDue,
-      computedMonthlyDue,
-      computedDailyBkash,
-      computedDailyDueCollection,
-      computedDailyDiscount,
-      computedDailyExpense,
+      computedDailyPurchaseAmount, computedMonthlyPurchaseAmount, computedYearlyPurchaseAmount,
+      computedDailySalesAmount, computedMonthlySalesAmount, computedYearlySalesAmount,
+      computedDailyProfitAmount, computedMonthlyProfitAmount, computedYearlyProfitAmount,
+      computedDailyDue, computedMonthlyDue, computedYearlyDue,
+      computedDailyBkash, computedMonthlyBkash,
+      computedDailyDueCollection, computedMonthlyDueCollection,
+      computedDailyDiscount, computedMonthlyDiscount, computedYearlyDiscount,
+      computedDailyExpense, computedMonthlyExpense,
     };
   }, [todayKey, invoices, purchaseList, dueCollectionLog, expenseList]);
 
@@ -6882,500 +7699,203 @@ export default function Home() {
   }, [todayKey, invoices]);
 
   const {
-  } = analyticsData;
-
-  const {
-    computedDailyPurchaseAmount,
-    computedDailySalesAmount,
-    computedMonthlySalesAmount,
-    computedDailyProfitAmount,
-    computedMonthlyProfitAmount,
-    computedDailyDue,
-    computedMonthlyDue,
-    computedDailyBkash,
-    computedDailyDueCollection,
-    computedDailyDiscount,
-    computedDailyExpense,
+    computedDailyPurchaseAmount, computedMonthlyPurchaseAmount, computedYearlyPurchaseAmount,
+    computedDailySalesAmount, computedMonthlySalesAmount, computedYearlySalesAmount,
+    computedDailyProfitAmount, computedMonthlyProfitAmount, computedYearlyProfitAmount,
+    computedDailyDue, computedMonthlyDue, computedYearlyDue,
+    computedDailyBkash, computedMonthlyBkash,
+    computedDailyDueCollection, computedMonthlyDueCollection,
+    computedDailyDiscount, computedMonthlyDiscount, computedYearlyDiscount,
+    computedDailyExpense, computedMonthlyExpense,
   } = analyticsData;
 
   // ============================================================
-  // AI ASSISTANT — tools the assistant can use on the shop's data.
-  // READ tools: honour the signed-in user's permissions. Never expose
-  //   passwords, logins, Telegram settings or customer phone numbers.
-  // WRITE tools (admin only): never run until the user taps Apply on a
-  //   card showing the exact change. They save through the same
-  //   race-safe cloud helpers the rest of the app uses, record stock
-  //   adjustments in the stock ledger, and add an audit-log entry.
-  // ============================================================
-  function buildAiTools() {
-    const isAdmin = currentUserRole === "ADMIN";
-    const can = (k: string) => checkShouldRenderTabOption(k);
-    const canSales = can("invoices") || can("daily_sale_view") || can("analytics");
-    const canProfit = can("daily_profit_view") || can("monthly_profit_view");
-    const canDue = can("due_list_view") || can("daily_due_view");
-    const canExpense = can("expense_tracker") || can("expense_view_history");
-    const canPurchase = can("purchase_history") || can("daily_purchases_view");
-    const denied = (what: string) => ({ ok: false, error: `This user is not allowed to view ${what}.` });
-    const adminOnly = () => ({ ok: false, error: "This needs an admin account." });
-
-    const sym = currencySymbol;
-    const thr = parseInt(lowStockThreshold) || 10;
-    const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
-    const lim = (v: unknown, def: number, max: number) => Math.min(Math.max(parseInt(String(v)) || def, 1), max);
-    const dayOfInvoice = (inv: InvoiceRecord) => (inv?.timestamp ? toLocalISODate(new Date(inv.timestamp)) : "");
-    const looseDay = (s: unknown): string => {
-      const d = new Date(String(s || "").split("|")[0].trim());
-      return isNaN(d.getTime()) ? "" : toLocalISODate(d);
-    };
-    const isDay = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
-    const inRange = (day: string, from?: string, to?: string) => !day || ((!from || day >= from) && (!to || day <= to));
-    const daysAgoISO = (n: number) => toLocalISODate(new Date(currentTimestamp() - n * 86400000));
-    const todayISO = toLocalISODate(new Date());
-
-    const expiredM = (m: MedicineRecord) => !!m.expire && new Date(m.expire) < new Date();
-    const expSoonM = (m: MedicineRecord) => !!m.expire && new Date(m.expire) >= new Date() && new Date(m.expire) <= new Date(currentTimestamp() + 90 * 86400000);
-    const lowM = (m: MedicineRecord) => m.stock > 0 && m.stock <= (parseInt(String(m.lowStockAlert)) || thr);
-
-    const medView = (m: MedicineRecord) => ({
-      ref: aiRefFor(m.id), name: m.name, generic: m.generic, category: m.category, stock: m.stock,
-      price: m.price, ...(canProfit ? { buyPrice: m.buyPrice } : {}),
-      expire: m.expire, supplier: m.supplier, rack: m.rack, lowStockAlert: m.lowStockAlert,
-    });
-
-    const salesIn = (from: string, to: string) => {
-      const list = invoices.filter((i) => inRange(dayOfInvoice(i), from, to));
-      const total = list.reduce((s: number, i) => s + (Number(i.finalBill) || 0), 0);
-      const profit = list.reduce((s: number, i) => s + (Number(i.profit) || 0), 0);
-      return { list, summary: { sales: r2(total), invoices: list.length, ...(canProfit ? { profit: r2(profit) } : {}) } };
-    };
-
-    // ---------- inventory data checks (used by run_health_check) ----------
-    const inventoryChecks = () => {
-      // AI tools call this after a user action; read the live data snapshot then.
-      const meds = medicinesRef.current;
-      type Grp = { type: string; severity: string; description: string; items: unknown[]; fixes?: unknown[] };
-      const groups: Record<string, Grp> = {};
-      const add = (type: string, severity: string, description: string, item: unknown, fix?: unknown) => {
-        const g = (groups[type] = groups[type] || { type, severity, description, items: [], fixes: [] });
-        g.items.push(item);
-        if (fix) g.fixes!.push(fix);
-      };
-      const byName = new Map<string, MedicineRecord[]>();
-      meds.forEach((m) => {
-        const ref = aiRefFor(m.id);
-        const nm = String(m.name ?? "");
-        const key = nm.trim().toLowerCase().replace(/\s+/g, " ");
-        byName.set(key, [...(byName.get(key) || []), m]);
-        if (!Number.isFinite(Number(m.stock)) || Number(m.stock) < 0) add("invalid_stock", "ERROR", "Stock is negative or not a number", { ref, name: nm, stock: m.stock });
-        if (!(Number(m.price) > 0)) add("missing_sell_price", "ERROR", "Selling price is missing or zero", { ref, name: nm, price: m.price });
-        else if (Number(m.buyPrice) > Number(m.price)) add("selling_below_cost", "WARNING", "Selling price is lower than buy price", { ref, name: nm, buyPrice: m.buyPrice, price: m.price });
-        if (!m.expire || isNaN(new Date(m.expire).getTime())) add("bad_expiry_date", "WARNING", "Expiry date is missing or invalid", { ref, name: nm, expire: m.expire });
-        else if (m.stock > 0 && expiredM(m)) add("expired_in_stock", "WARNING", "Expired medicine still has stock (needs a physical check)", { ref, name: nm, stock: m.stock, expire: m.expire });
-        if (nm !== nm.trim() || /\s{2,}/.test(nm)) add("name_spacing", "INFO", "Name has extra spaces", { ref, name: nm }, { ref, name: nm.trim().replace(/\s+/g, " ") });
-        if (!(parseInt(String(m.lowStockAlert), 10) > 0)) add("missing_low_stock_alert", "INFO", "Low-stock alert level is missing", { ref, name: nm }, { ref, lowStockAlert: thr });
-        if (!m.category) add("missing_category", "INFO", "Category is missing", { ref, name: nm });
-      });
-      byName.forEach((list, key) => {
-        if (key && list.length > 1) add("duplicate_name", "WARNING", "Same medicine name appears more than once", { name: list[0].name, refs: list.map((m) => aiRefFor(m.id)) });
-      });
-      return Object.values(groups).map(g => ({
-        type: g.type, severity: g.severity, description: g.description, count: g.items.length,
-        examples: g.items.slice(0, 8),
-        ...(g.fixes && g.fixes.length ? { safeFixes: g.fixes.slice(0, 40) } : {}),
-      }));
-    };
-
-    // ---------- READ tools ----------
-    const read = async (name: string, a: AiArgs): Promise<unknown> => {
-      a = a || {};
-      switch (name) {
-        case "get_overview": {
-          const meds = medicinesRef.current;
-          const out: Record<string, unknown> = {
-            ok: true, shop: pharmacyName, today: todayISO, currency: sym, userRole: currentUserRole,
-            database: DATA_ROOT === "madina_data" ? "LIVE shop data" : "TEST data (localhost) - not the live shop",
-            inventory: {
-              medicines: meds.length,
-              outOfStock: meds.filter((m) => m.stock === 0).length,
-              lowStock: meds.filter(lowM).length,
-              expiredInStock: meds.filter((m) => m.stock > 0 && expiredM(m)).length,
-              expiringIn90Days: meds.filter((m) => m.stock > 0 && expSoonM(m)).length,
-              stockValueAtRetail: r2(meds.reduce((s: number, m) => s + (Number(m.price) || 0) * (Number(m.stock) || 0), 0)),
-              ...(canProfit ? { stockValueAtCost: r2(meds.reduce((s: number, m) => s + (Number(m.buyPrice) || 0) * (Number(m.stock) || 0), 0)) } : {}),
-            },
-          };
-          if (canSales) out.sales = { today: salesIn(todayISO, todayISO).summary, last7Days: salesIn(daysAgoISO(6), todayISO).summary, thisMonth: salesIn(todayISO.slice(0, 8) + "01", todayISO).summary };
-          if (canDue) out.dues = { totalOutstanding: r2(dueList.reduce((s: number, d) => s + (Number(d.totalDue) || 0), 0)), customersWithDue: dueList.filter((d) => (Number(d.totalDue) || 0) > 0).length };
-          if (canExpense) out.expensesThisMonth = r2(expenseList.filter((e) => looseDay(e.date || e.dateString) >= todayISO.slice(0, 8) + "01").reduce((s: number, e) => s + (Number(e.amount) || 0), 0));
-          return out;
-        }
-
-        case "search_medicines": {
-          if (!can("inventory")) return denied("the inventory");
-          const q = String(a.query || "").trim().toLowerCase();
-          const filter = String(a.filter || "all");
-          let list = medicinesRef.current.filter((m) => {
-            if (q && ![m.name, m.generic, m.category, m.supplier].some((x) => String(x || "").toLowerCase().includes(q))) return false;
-            if (filter === "low_stock") return lowM(m);
-            if (filter === "out_of_stock") return m.stock === 0;
-            if (filter === "expired") return expiredM(m);
-            if (filter === "expiring_soon") return expSoonM(m);
-            return true;
-          });
-          if (filter === "low_stock") list = [...list].sort((x, y) => x.stock - y.stock);
-          else if (filter === "expiring_soon" || filter === "expired") list = [...list].sort((x, y) => String(x.expire).localeCompare(String(y.expire)));
-          else list = [...list].sort((x, y) => String(x.name).localeCompare(String(y.name)));
-          const n = lim(a.limit, 25, 60);
-          return { ok: true, total: list.length, shown: Math.min(n, list.length), items: list.slice(0, n).map(medView) };
-        }
-
-        case "get_sales": {
-          if (!canSales) return denied("sales");
-          const from = isDay(a.from) ? a.from : daysAgoISO(6);
-          const to = isDay(a.to) ? a.to : todayISO;
-          const { list, summary } = salesIn(from, to);
-          const byDay: Record<string, { sales: number; invoices: number }> = {};
-          const items: Record<string, { qty: number; revenue: number }> = {};
-          const methods: Record<string, number> = {};
-          let discount = 0, returned = 0;
-          list.forEach((inv) => {
-            const d = dayOfInvoice(inv);
-            byDay[d] = byDay[d] || { sales: 0, invoices: 0 };
-            byDay[d].sales += Number(inv.finalBill) || 0; byDay[d].invoices += 1;
-            methods[inv.paymentMethod || "Unknown"] = (methods[inv.paymentMethod || "Unknown"] || 0) + (Number(inv.finalBill) || 0);
-            discount += Number(inv.discount) || 0;
-            if (inv.isReturned) returned++;
-            (inv.items || []).forEach((it) => {
-              const q = parseInt(String(it.qty), 10) || 0;
-              const row = (items[it.name] = items[it.name] || { qty: 0, revenue: 0 });
-              row.qty += q; row.revenue += q * (Number(it.price) || 0);
-            });
-          });
-          const out: Record<string, unknown> = {
-            ok: true, from, to, currency: sym, ...summary, discountGiven: r2(discount), returnedInvoices: returned,
-            byDay: Object.entries(byDay).sort(([x], [y]) => x.localeCompare(y)).map(([date, v]) => ({ date, sales: r2(v.sales), invoices: v.invoices })),
-            bestSellers: Object.entries(items).sort(([, x], [, y]) => y.qty - x.qty).slice(0, 10).map(([name, v]) => ({ name, qty: v.qty, revenue: r2(v.revenue) })),
-            byPaymentMethod: Object.fromEntries(Object.entries(methods).map(([k, v]) => [k, r2(v)])),
-          };
-          if (a.include_invoices) {
-            out.invoices = [...list].sort((x, y) => String(y.timestamp).localeCompare(String(x.timestamp))).slice(0, lim(a.limit, 20, 50)).map((inv) => ({
-              invoiceId: inv.invoiceId, date: dayOfInvoice(inv), customer: inv.customer, total: r2(inv.finalBill), paid: r2(inv.cashReceived), due: r2(inv.due),
-              payment: inv.paymentMethod, returned: !!inv.isReturned, ...(canProfit ? { profit: r2(inv.profit) } : {}),
-              items: (inv.items || []).slice(0, 12).map((it) => ({ name: it.name, qty: it.qty, price: it.price })),
-            }));
-          }
-          return out;
-        }
-
-        case "get_dues": {
-          if (!canDue) return denied("customer dues");
-          const q = String(a.query || "").trim().toLowerCase();
-          const list = dueList.filter((d) => (Number(d.totalDue) || 0) > 0 && (!q || String(d.customerName || "").toLowerCase().includes(q)))
-            .sort((x, y) => (Number(y.totalDue) || 0) - (Number(x.totalDue) || 0));
-          return {
-            ok: true, currency: sym, customers: list.length, totalOutstanding: r2(list.reduce((s: number, d) => s + (Number(d.totalDue) || 0), 0)),
-            list: list.slice(0, lim(a.limit, 25, 60)).map((d) => ({ customer: d.customerName, due: r2(d.totalDue), openInvoices: (d.invoices || []).length })),
-          };
-        }
-
-        case "get_expenses": {
-          if (!canExpense) return denied("expenses");
-          const from = isDay(a.from) ? a.from : todayISO.slice(0, 8) + "01";
-          const to = isDay(a.to) ? a.to : todayISO;
-          const list = expenseList.filter((e) => inRange(looseDay(e.date || e.dateString), from, to));
-          const byCat: Record<string, number> = {};
-          list.forEach((e) => { byCat[e.category || "Other"] = (byCat[e.category || "Other"] || 0) + (Number(e.amount) || 0); });
-          return {
-            ok: true, from, to, currency: sym, count: list.length, total: r2(list.reduce((s: number, e) => s + (Number(e.amount) || 0), 0)),
-            byCategory: Object.fromEntries(Object.entries(byCat).map(([k, v]) => [k, r2(v)])),
-            recent: list.slice(0, lim(a.limit, 25, 60)).map((e) => ({ date: looseDay(e.date || e.dateString), category: e.category, amount: r2(e.amount), note: e.note, method: e.paymentMethod })),
-          };
-        }
-
-        case "get_purchases": {
-          if (!canPurchase) return denied("purchases");
-          const from = isDay(a.from) ? a.from : daysAgoISO(29);
-          const to = isDay(a.to) ? a.to : todayISO;
-          const co = String(a.company || "").trim().toLowerCase();
-          const list = purchaseList.filter((p) => inRange(looseDay(p.dateString), from, to) && (!co || String(p.companyName || "").toLowerCase().includes(co)));
-          return {
-            ok: true, from, to, currency: sym, rows: list.length,
-            totalCost: r2(list.reduce((s: number, p) => s + (Number(p.totalCost) || 0), 0)),
-            paid: r2(list.reduce((s: number, p) => s + (Number(p.paid) || 0), 0)),
-            due: r2(list.reduce((s: number, p) => s + (Number(p.due) || 0), 0)),
-            items: list.slice(0, lim(a.limit, 25, 60)).map((p) => ({ date: looseDay(p.dateString), company: p.companyName, medicine: p.medicineName, qty: p.quantity, totalCost: r2(p.totalCost), unitPrice: r2(p.unitPrice), expire: p.expireDate })),
-          };
-        }
-
-        case "get_stock_movements": {
-          if (!isAdmin) return adminOnly();
-          const q = String(a.medicine || "").trim().toLowerCase();
-          const list = stockMovements.filter((m) => !q || String(m.medicineName || "").toLowerCase().includes(q));
-          return {
-            ok: true, total: list.length,
-            movements: list.slice(0, lim(a.limit, 25, 60)).map((m) => ({ when: String(m.timestamp || "").slice(0, 16).replace("T", " "), medicine: m.medicineName, type: m.type, direction: m.direction, qty: m.quantity, from: m.previousStock, to: m.resultingStock })),
-          };
-        }
-
-        case "get_audit_log": {
-          if (!isAdmin) return adminOnly();
-          return {
-            ok: true, total: auditLog.length,
-            entries: auditLog.slice(0, lim(a.limit, 20, 50)).map((e) => ({ when: String(e.timestamp || "").slice(0, 16).replace("T", " "), action: e.action, record: e.affectedRecord, note: e.note, by: e.userRole })),
-          };
-        }
-
-        case "run_health_check": {
-          if (!isAdmin) return adminOnly();
-          const out: Record<string, unknown> = { ok: true, inventoryIssues: inventoryChecks() };
-          let rep = null;
-          try { rep = await runReconciliation(); } catch { /* reported below */ }
-          if (rep && !('error' in rep)) {
-            out.accounting = {
-              errors: rep.issueCount, warnings: rep.warningCount, cashBalanceOk: rep.cashBalanceOk, dueBalanceOk: rep.dueBalanceOk,
-              issues: (rep.issues || []).slice(0, 25).map((i) => ({ severity: i.severity, category: i.category, description: String(i.description || "").slice(0, 220) })),
-              note: "Accounting issues cannot be fixed by editing medicines. run_auto_fix repairs duplicate ledger entries, missing payment records and total sales/profit.",
-            };
-          } else {
-            out.accounting = { unavailable: true, note: "The accounting check could not run (check the internet connection)." };
-          }
-          return out;
-        }
-      }
-      return { ok: false, error: `Unknown tool: ${name}` };
-    };
-
-    // ---------- WRITE tools ----------
-    const EDITABLE = ["name", "generic", "category", "stock", "buyPrice", "price", "expire", "supplier", "rack", "lowStockAlert"];
-    const INT_FIELDS = ["stock", "lowStockAlert"];
-    const NUM_FIELDS = ["buyPrice", "price"];
-
-    const planUpdate = (args: AiArgs): { ok: false; error: string } | { ok: true; plan: AiPlannedMedicine[] } => {
-      const list = Array.isArray(args.changes) ? args.changes.filter(isRecord) : [];
-      if (!list.length) return { ok: false, error: "No changes were given." };
-      if (list.length > 40) return { ok: false, error: "At most 40 medicines can be changed in one action." };
-      const meds = medicinesRef.current;
-      const seen = new Set<number>();
-      const plan: AiPlannedMedicine[] = [];
-      for (const ch of list) {
-        const target = ch.ref ?? ch.id;
-        const med = aiResolveMed(target, meds);
-        if (!med) return { ok: false, error: `Unknown medicine "${target}". Use search_medicines first and pass the ref it returns.` };
-        if (seen.has(med.id)) return { ok: false, error: `${med.name} appears twice in the same action.` };
-        seen.add(med.id);
-        const fields: Record<string, string | number> = {};
-        const diffs: AiPlanDiff[] = [];
-        for (const f of EDITABLE) {
-          if (ch[f] === undefined || ch[f] === null) continue;
-          let v: string | number = String(ch[f]);
-          if (INT_FIELDS.includes(f) || NUM_FIELDS.includes(f)) {
-            v = Number(v);
-            if (!Number.isFinite(v) || v < 0) return { ok: false, error: `Invalid ${f} for ${med.name}.` };
-            v = INT_FIELDS.includes(f) ? Math.round(v) : r2(v);
-          } else {
-            v = String(v).trim().slice(0, 120);
-            if (f === "name" && !v) return { ok: false, error: `Name cannot be empty (${med.name}).` };
-            if (f === "expire" && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(new Date(v).getTime()))) return { ok: false, error: `expire must be a real date like 2027-08-31 (${med.name}).` };
-          }
-          if (v !== med[f]) { fields[f] = v; diffs.push({ field: f, from: med[f], to: v }); }
-        }
-        if (diffs.length) plan.push({ id: med.id, name: med.name, fields, diffs });
-      }
-      if (!plan.length) return { ok: false, error: "Nothing would change - the values are already the same." };
-      return { ok: true, plan };
-    };
-
-    const FIELD_LABEL: Record<string, [string, string]> = {
-      name: ["Name", "নাম"], generic: ["Generic", "জেনেরিক"], category: ["Category", "ক্যাটাগরি"], stock: ["Stock", "স্টক"],
-      buyPrice: ["Buy price", "ক্রয় মূল্য"], price: ["Price", "বিক্রয় মূল্য"], expire: ["Expiry", "মেয়াদ"], supplier: ["Supplier", "সাপ্লায়ার"],
-      rack: ["Rack", "র‍্যাক"], lowStockAlert: ["Low-stock alert", "লো-স্টক সীমা"],
-    };
-    const show = (v: unknown) => (v === undefined || v === null || v === "" ? "—" : String(v));
-
-    const preview = (name: string, args: AiArgs) => {
-      if (name === "update_medicines") {
-        const p = planUpdate(args);
-        if (!p.ok) return { ok: false, error: p.error };
-        const rows = p.plan.slice(0, 40).map(x => ({
-          label: x.name,
-          lines: x.diffs.map(d => `${t(FIELD_LABEL[d.field][0], FIELD_LABEL[d.field][1])}: ${show(d.from)} → ${show(d.to)}`),
-        }));
-        return { ok: true, title: t(`Update ${p.plan.length} medicine${p.plan.length > 1 ? "s" : ""}`, `${p.plan.length}টি ওষুধ আপডেট`), rows };
-      }
-      if (name === "run_auto_fix") {
-        return {
-          ok: true,
-          title: t("Run the built-in data repair", "অ্যাপের ডেটা রিপেয়ার চালান"),
-          rows: [{
-            label: t("What it does", "কী করে"),
-            lines: [
-              t("Removes duplicate ledger entries", "ডুপ্লিকেট লেজার এন্ট্রি সরায়"),
-              t("Rebuilds missing payment records", "বাদ পড়া পেমেন্ট রেকর্ড তৈরি করে"),
-              t("Fixes double-counted cash and recomputes total sales/profit", "দুইবার ধরা ক্যাশ ঠিক করে, মোট বিক্রয়/লাভ নতুন করে হিসাব করে"),
-              t("A backup is saved first", "আগে ব্যাকআপ সেভ হয়"),
-            ],
-          }],
-        };
-      }
-      return { ok: false, error: `Unknown action: ${name}` };
-    };
-
-    const apply = async (name: string, args: AiArgs): Promise<unknown> => {
-      if (!isAdmin) return adminOnly();
-
-      if (name === "update_medicines") {
-        const p = planUpdate(args);
-        if (!p.ok) return { ok: false, error: p.error };
-        const plan = p.plan;
-        const byId = new Map<number, AiPlannedMedicine>(plan.map(x => [x.id, x]));
-        const prevStock: Record<string, number> = {};
-        const before: Record<string, unknown>[] = [];
-        const after: Record<string, unknown>[] = [];
-        // This callback runs only after the user applies the AI change card.
-        const saved = await updateMedicinesOnCloud((latest: MedicineRecord[]) => latest.map((m) => {
-          const x = byId.get(m.id);
-          if (!x) return m;
-          prevStock[String(m.id)] = Number(m.stock) || 0;
-          const keys = Object.keys(x.fields);
-          before.push({ id: m.id, name: m.name, ...Object.fromEntries(keys.map(k => [k, m[k]])) });
-          after.push({ id: m.id, name: x.fields.name || m.name, ...x.fields });
-          return { ...m, ...x.fields };
-        }));
-        if (!saved) return { ok: false, error: "Could not save to the cloud. Nothing was changed - check the connection and try again." };
-
-        const now = new Date();
-        const entries = plan
-          .filter(x => "stock" in x.fields && prevStock[String(x.id)] !== undefined && prevStock[String(x.id)] !== Number(x.fields.stock))
-          .map(x => {
-            const prev = prevStock[String(x.id)];
-            const nextStock = Number(x.fields.stock);
-            return {
-              movementId: `MOV-${currentTimestamp()}-${genId()}`, transactionId: `TXN-ADJ-${currentTimestamp()}-${genId()}`, reference: `ADJ-${x.id}`,
-              medicineId: x.id, medicineName: x.name, type: "ADJUSTMENT" as const,
-              quantity: Math.abs(nextStock - prev), previousStock: prev, resultingStock: nextStock,
-              direction: nextStock >= prev ? "IN" : "OUT", timestamp: now.toISOString(),
-              dateString: now.toLocaleDateString([], { year: "numeric", month: "short", day: "2-digit" }),
-            };
-          });
-        // Ledger helpers read current refs when the user applies the approved change.
-        try { if (entries.length) await appendStockMovements(entries); } catch { /* ledger write is best-effort here */ }
-        try {
-          await appendAuditEntry({
-            action: "AI_UPDATE_MEDICINES",
-            affectedRecord: plan.map(x => x.name).join(", ").slice(0, 300),
-            previousValue: before, newValue: after,
-            note: String(args?.reason || "Changed via AI assistant").slice(0, 200),
-          });
-        } catch { /* audit write is best-effort */ }
-        return { ok: true, updated: plan.length, stockAdjustmentsRecorded: entries.length, details: plan.map(x => ({ name: x.name, changes: x.diffs })) };
-      }
-
-      if (name === "run_auto_fix") {
-        autoFixReasonRef.current = "";
-        // The tool is run from the user's Apply action, not during render.
-        const done = await autoFixAndCheck();
-        if (!done) {
-          const why = String(autoFixReasonRef.current || "");
-          let msg = t("The repair could not run. Nothing was changed.", "রিপেয়ার চালানো যায়নি। কিছুই বদলায়নি।");
-          if (why === "CART_NOT_EMPTY") msg = t("The POS cart has items. Finish or clear the sale, then try again. Nothing was changed.", "POS কার্টে পণ্য আছে। বিক্রি শেষ করুন বা কার্ট খালি করুন, তারপর আবার চেষ্টা করুন। কিছুই বদলায়নি।");
-          else if (why === "ANOTHER_REPAIR_RUNNING") msg = t("Another check/repair is already running. Wait a minute and try again. Nothing was changed.", "আরেকটা চেক/রিপেয়ার চলছে। এক মিনিট পরে আবার চেষ্টা করুন। কিছুই বদলায়নি।");
-          else if (why.startsWith("FETCH_FAILED:")) msg = t(`The repair needs data that is missing or could not be read (${why.slice(13).replace("madina_v7_", "")}). On a new or test database this is normal. Nothing was changed.`, `রিপেয়ারের জন্য দরকারি ডেটা নেই বা পড়া যায়নি (${why.slice(13).replace("madina_v7_", "")})। নতুন বা টেস্ট ডেটাবেসে এটা স্বাভাবিক। কিছুই বদলায়নি।`);
-          else if (why.startsWith("FETCH_MALFORMED:")) msg = t(`Some stored data (${why.slice(16).replace("madina_v7_", "")}) is unreadable, so the repair stopped. Nothing was changed.`, `সংরক্ষিত কিছু ডেটা (${why.slice(16).replace("madina_v7_", "")}) পড়া যাচ্ছে না, তাই রিপেয়ার থেমেছে। কিছুই বদলায়নি।`);
-          else if (why === "BACKUP_FAILED") msg = t("The safety backup could not be saved, so the repair stopped. Nothing was changed.", "সেফটি ব্যাকআপ সেভ হয়নি, তাই রিপেয়ার থেমেছে। কিছুই বদলায়নি।");
-          else if (why === "SAVE_FAILED") msg = t("Saving the repaired data did not complete. Run the health check again to see the current state.", "ঠিক করা ডেটা সেভ সম্পূর্ণ হয়নি। এখনকার অবস্থা দেখতে আবার হেলথ চেক চালান।");
-          return { ok: false, error: msg, reason: why || undefined };
-        }
-        return { ok: true, fixed: done, note: done.length ? "Repairs applied and a backup was saved." : "Nothing needed fixing." };
-      }
-      return { ok: false, error: `Unknown action: ${name}` };
-    };
-
-    const LABELS: Record<string, [string, string]> = {
-      get_overview: ["Checking the shop overview", "দোকানের সারাংশ দেখছি"],
-      search_medicines: ["Looking through the inventory", "ইনভেন্টরি দেখছি"],
-      get_sales: ["Reading sales", "বিক্রয় দেখছি"],
-      get_dues: ["Reading customer dues", "বাকির তালিকা দেখছি"],
-      get_expenses: ["Reading expenses", "খরচ দেখছি"],
-      get_purchases: ["Reading purchases", "ক্রয় দেখছি"],
-      get_stock_movements: ["Reading the stock ledger", "স্টক লেজার দেখছি"],
-      get_audit_log: ["Reading the audit log", "অডিট লগ দেখছি"],
-      run_health_check: ["Checking your data for problems", "ডেটায় সমস্যা খুঁজছি"],
-    };
-
-    return {
-      canWrite: isAdmin,
-      isWrite: (name: string) => name === "update_medicines" || name === "run_auto_fix",
-      label: (name: string, _args) => { void _args; const l = LABELS[name]; return l ? t(l[0], l[1]) : name; },
-      read, preview, apply,
-    } as AiToolbox;
-  }
-
   // HYDRATION GUARD
   // ============================================================
-  useEffect(() => {
-    if (!isMounted || !isLoggedIn || (currentUserRole !== "ADMIN" && systemLocked)) return;
-    aiToolsRef.current = buildAiTools();
-  });
-
   if (!isMounted) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-700">
-        <p className="font-semibold">Loading...</p>
-      </main>
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 flex flex-col items-center justify-center gap-4">
+        <style>{CSS_SPIN}</style>
+        <div className="relative">
+          <div style={{ animation: 'spin-slow 2s linear infinite' }} className="w-16 h-16 rounded-full border-4 border-indigo-500/20 border-t-indigo-400"></div>
+          <div className="absolute inset-0 flex items-center justify-center">
+            <span className="text-2xl">💊</span>
+          </div>
+        </div>
+        <p style={{ animation: 'fadein 0.5s ease' }} className="text-indigo-400 font-bold text-sm tracking-widest uppercase">Loading...</p>
+      </div>
     );
   }
 
   // Theme wrapper style
   const activeThemeStyle = themeStyles[themeMode] || {};
-  const themeToken = (name: `--theme-${string}`) =>
-    (activeThemeStyle as unknown as Record<`--theme-${string}`, string | undefined>)[name];
   const isCustomTheme = !['light', 'dark'].includes(themeMode);
+  const customBg = isCustomTheme ? { backgroundColor: (activeThemeStyle as any)['--theme-bg'] } : {};
+  const customCard = isCustomTheme ? {
+    backgroundColor: (activeThemeStyle as any)['--theme-card'],
+    borderColor: (activeThemeStyle as any)['--theme-border'],
+    color: (activeThemeStyle as any)['--theme-text'],
+  } : {};
+  const customAccent = isCustomTheme ? (activeThemeStyle as any)['--theme-accent'] : (isDarkMode ? '#14b8a6' : '#14b8a6');
+  const themeCardClass = (base: string) => isCustomTheme ? base : (isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200 shadow-sm');
+  const themeBgClass = isCustomTheme ? '' : (isDarkMode ? 'bg-slate-900 text-white' : 'bg-gradient-to-br from-slate-50 to-slate-100');
+  const themeTextMuted = isCustomTheme ? { color: (activeThemeStyle as any)['--theme-text'], opacity: 0.6 } : {};
 
   // ============================================================
   // LOGIN SCREEN
   // ============================================================
   if (!isLoggedIn) {
     const dk = isDarkMode;
-    const ct = isCustomTheme ? activeThemeStyle : null;
+    const ct = isCustomTheme ? (activeThemeStyle as any) : null;
     const labelCls = `block text-[11.5px] font-medium mb-1 ${dk ? 'text-slate-400' : 'text-slate-600'}`;
-    const inputCls = `w-full h-10 pl-9 pr-3 rounded-lg border text-[13.5px] outline-none   placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15 ${dk ? 'bg-slate-900 border-slate-800 text-slate-100 focus:bg-slate-900' : 'bg-slate-50 border-slate-200 text-slate-900 hover:border-slate-300 focus:bg-white'}`;
-    const iconCls = `absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 pointer-events-none   group-focus-within:text-indigo-500 ${dk ? 'text-slate-500' : 'text-slate-400'}`;
-    const primaryBtnCls = `w-full h-10 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-[13px] font-semibold text-white flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed`;
+    const inputCls = `lg-input w-full h-10 pl-9 pr-3 rounded-lg border text-[13.5px] outline-none transition-all duration-200 placeholder:text-slate-400 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/15 ${dk ? 'bg-slate-900 border-slate-800 text-slate-100 focus:bg-slate-900' : 'bg-slate-50 border-slate-200 text-slate-900 hover:border-slate-300 focus:bg-white'}`;
+    const iconCls = `absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 pointer-events-none transition-colors duration-200 group-focus-within:text-indigo-500 ${dk ? 'text-slate-500' : 'text-slate-400'}`;
+    const primaryBtnCls = `lg-btn group/btn w-full h-10 rounded-lg text-[13px] font-semibold text-white flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed`;
     const mutedCls = dk ? 'text-slate-400' : 'text-slate-500';
     const stepIdx = forgotStep === "send" ? 0 : forgotStep === "verify" ? 1 : 2;
+    const brandGradient = 'linear-gradient(135deg,#4338ca 0%,#6d28d9 48%,#0891b2 100%)';
     const logoNode = (size: string) => (
       <div
-        className={`${size} rounded-2xl flex items-center justify-center overflow-hidden select-none font-bold bg-indigo-800 text-white`}
+        onClick={handleLogoSecretTap}
+        className={`${size} rounded-2xl flex items-center justify-center overflow-hidden cursor-pointer select-none font-bold bg-white/15 backdrop-blur-md ring-1 ring-white/30 text-white transition-transform duration-200 ${logoTapCount > 0 ? 'scale-90' : ''}`}
       >
         {pharmacyLogo && pharmacyLogo.startsWith('data:image')
-          ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover pointer-events-none" />
+          ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover pointer-events-none" />
           : pharmacyLogo}
       </div>
     );
+    const features = [
+      { icon: <LgZap className="w-3.5 h-3.5" />, title: t("Fast billing", "দ্রুত বিলিং") },
+      { icon: <LgPackage className="w-3.5 h-3.5" />, title: t("Stock alerts", "স্টক অ্যালার্ট") },
+      { icon: <LgCloud className="w-3.5 h-3.5" />, title: t("Cloud sync", "ক্লাউড সিঙ্ক") },
+    ];
+    const bars = [38, 56, 44, 72, 52, 84, 64, 92, 76];
+
     return (
       <div
-        className={` min-h-screen grid lg:grid-cols-[1.1fr_1fr] font-sans antialiased ${dk ? 'bg-slate-950' : 'bg-white'}`}
-        style={ct ? { backgroundColor: themeToken('--theme-bg') } : {}}
+        className={`lg-root min-h-screen grid lg:grid-cols-[1.1fr_1fr] font-sans antialiased ${dk ? 'bg-slate-950' : 'bg-white'}`}
+        style={ct ? { backgroundColor: ct['--theme-bg'] } : {}}
       >
+        <style>{`
+          @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+          .lg-root { --lg-ease: cubic-bezier(.22,1,.36,1); font-family: 'Plus Jakarta Sans', ui-sans-serif, system-ui, 'Noto Sans Bengali', 'Hind Siliguri', sans-serif; }
+          @keyframes lg-grow { from { transform: scaleY(0) } to { transform: scaleY(1) } }
+          @keyframes lg-glow { 0%,100% { opacity: .55 } 50% { opacity: 1 } }
+          .lg-bar { transform-origin: bottom; animation: lg-grow .9s var(--lg-ease) both }
+          .lg-glow { animation: lg-glow 3s ease-in-out infinite }
+          @keyframes lg-rise { from { opacity: 0; transform: translateY(18px) } to { opacity: 1; transform: none } }
+          @keyframes lg-fade { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+          @keyframes lg-shake { 0%,100% { transform: translateX(0) } 20% { transform: translateX(-7px) } 40% { transform: translateX(6px) } 60% { transform: translateX(-4px) } 80% { transform: translateX(3px) } }
+          @keyframes lg-spin { to { transform: rotate(360deg) } }
+          @keyframes lg-float { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-10px) } }
+          @keyframes lg-orb { 0%,100% { transform: translate3d(0,0,0) scale(1) } 50% { transform: translate3d(30px,-24px,0) scale(1.08) } }
+          @keyframes lg-rotate { to { transform: rotate(360deg) } }
+          @keyframes lg-pill { 0%,100% { transform: rotate(-18deg) translateY(0) } 50% { transform: rotate(-8deg) translateY(-14px) } }
+          .lg-rise { animation: lg-rise .8s var(--lg-ease) both }
+          .lg-d1 { animation-delay: .08s } .lg-d2 { animation-delay: .16s } .lg-d3 { animation-delay: .24s } .lg-d4 { animation-delay: .32s }
+          .lg-fade { animation: lg-fade .35s var(--lg-ease) both }
+          .lg-shake { animation: lg-shake .45s ease both }
+          .lg-spin { animation: lg-spin .7s linear infinite }
+          .lg-float { animation: lg-float 6s ease-in-out infinite }
+          .lg-orb { animation: lg-orb 14s ease-in-out infinite }
+          .lg-ring { animation: lg-rotate 40s linear infinite }
+          .lg-bigpill { animation: lg-pill 9s ease-in-out infinite }
+          .lg-slide { transition: transform .38s var(--lg-ease) }
+          .lg-btn { position: relative; overflow: hidden; background: linear-gradient(135deg,#4f46e5,#7c3aed); box-shadow: 0 1px 0 rgba(255,255,255,.25) inset, 0 12px 28px -10px rgba(79,70,229,.7); transition: transform .2s var(--lg-ease), box-shadow .2s, filter .2s }
+          .lg-btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 1px 0 rgba(255,255,255,.25) inset, 0 16px 34px -10px rgba(79,70,229,.8) }
+          .lg-btn:active:not(:disabled) { transform: translateY(0) scale(.985) }
+          .lg-btn::after { content: ''; position: absolute; top: 0; bottom: 0; left: -60%; width: 40%; background: linear-gradient(100deg, transparent, rgba(255,255,255,.35), transparent); transform: skewX(-20deg); transition: left .7s var(--lg-ease) }
+          .lg-btn:hover:not(:disabled)::after { left: 130% }
+          .lg-input:-webkit-autofill { -webkit-box-shadow: 0 0 0 40px ${dk ? '#0f172a' : '#ffffff'} inset; -webkit-text-fill-color: ${dk ? '#f1f5f9' : '#0f172a'}; }
+          @media (prefers-reduced-motion: reduce) { .lg-bar, .lg-glow, .lg-rise, .lg-fade, .lg-shake, .lg-float, .lg-orb, .lg-ring, .lg-bigpill { animation: none !important } .lg-slide, .lg-btn, .lg-btn::after { transition: none } }
+        `}</style>
 
+        {/* ───────── LEFT — brand panel (desktop) ───────── */}
+        <aside className="relative hidden lg:flex flex-col justify-between p-12 xl:p-16 overflow-hidden text-white" style={{ background: brandGradient }}>
+          <div className="absolute inset-0 pointer-events-none" style={{ backgroundImage: 'radial-gradient(60% 50% at 12% 8%, rgba(255,255,255,.25), transparent 60%), radial-gradient(55% 50% at 95% 92%, rgba(52,211,153,.4), transparent 60%)' }} />
+          <div
+            className="absolute inset-0 pointer-events-none opacity-[.14]"
+            style={{
+              backgroundImage: 'linear-gradient(rgba(255,255,255,.7) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.7) 1px, transparent 1px)',
+              backgroundSize: '48px 48px',
+              maskImage: 'radial-gradient(ellipse at 40% 45%, black 10%, transparent 72%)',
+              WebkitMaskImage: 'radial-gradient(ellipse at 40% 45%, black 10%, transparent 72%)',
+            }}
+          />
+          <div className="lg-orb absolute -top-24 -right-16 w-80 h-80 rounded-full bg-white/10 blur-3xl pointer-events-none" />
+          <div className="lg-orb absolute bottom-10 -left-20 w-72 h-72 rounded-full bg-cyan-300/20 blur-3xl pointer-events-none" style={{ animationDelay: '-7s' }} />
+          <div className="lg-ring absolute -right-40 top-1/3 w-[520px] h-[520px] rounded-full border border-white/15 pointer-events-none">
+            <div className="absolute -top-1.5 left-1/2 w-3 h-3 rounded-full bg-white/70" />
+          </div>
+          <div className="absolute -right-60 top-[22%] w-[760px] h-[760px] rounded-full border border-white/10 pointer-events-none" />
+          <LgPill className="lg-bigpill absolute right-14 top-24 w-28 h-28 text-white/25 pointer-events-none" strokeWidth={1.2} />
 
-        {/* Pharmacy information */}
-        <aside className="hidden lg:flex flex-col justify-between p-12 xl:p-16 bg-indigo-700 text-white">
-          <div className="flex items-center gap-3">
+          <div className="lg-rise relative flex items-center gap-3">
             {logoNode("w-11 h-11 text-base")}
-            <span className="text-base font-semibold">{pharmacyName}</span>
+            <span className="text-[15px] font-semibold tracking-tight">{pharmacyName}</span>
           </div>
-          <div className="max-w-md">
-            <h2 className="text-4xl font-semibold leading-tight">{t("Pharmacy management", "ফার্মেসি ব্যবস্থাপনা")}</h2>
-            <p className="mt-3 text-sm">{pharmacySlogan}</p>
+
+          <div className="relative">
+            <h2 className="lg-rise lg-d1 text-[40px] xl:text-[48px] font-semibold tracking-tight leading-[1.08]">
+              {t("Run your pharmacy,", "আপনার ফার্মেসি,")}<br />
+              <span className="text-white/70">{t("beautifully simple.", "আরও সহজ ও স্মার্ট।")}</span>
+            </h2>
+            <p className="lg-rise lg-d2 mt-3 text-[14px] text-white/75 max-w-sm leading-relaxed">{pharmacySlogan}</p>
+
+            {/* Floating dashboard preview */}
+            <div className="lg-rise lg-d3 mt-9 max-w-[340px]">
+              <div className="lg-float rounded-2xl bg-white/12 backdrop-blur-xl border border-white/25 p-4 shadow-[0_24px_60px_-20px_rgba(15,23,42,0.55)]" style={{ background: 'rgba(255,255,255,0.12)' }}>
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-7 h-7 rounded-lg bg-white/20 flex items-center justify-center"><LgPill className="w-3.5 h-3.5" /></div>
+                    <div className="leading-tight">
+                      <div className="text-[12px] font-semibold">{t("Sales overview", "বিক্রয় এক নজরে")}</div>
+                      <div className="text-[10.5px] text-white/60">{t("This week", "এই সপ্তাহ")}</div>
+                    </div>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium rounded-full bg-emerald-400/20 text-emerald-100 border border-emerald-300/30 px-2 py-0.5">
+                    <span className="relative flex w-1.5 h-1.5"><span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75" /><span className="relative inline-flex rounded-full w-1.5 h-1.5 bg-emerald-300" /></span>
+                    {t("Live", "লাইভ")}
+                  </span>
+                </div>
+                <div className="flex items-end gap-1.5 h-20">
+                  {bars.map((h, i) => (
+                    <div
+                      key={i}
+                      className={`lg-bar flex-1 rounded-md ${i === 7 ? 'lg-glow' : ''}`}
+                      style={{
+                        height: `${h}%`,
+                        animationDelay: `${0.5 + i * 0.07}s`,
+                        background: i === 7 ? 'linear-gradient(180deg,#a7f3d0,#34d399)' : 'linear-gradient(180deg,rgba(255,255,255,.75),rgba(255,255,255,.25))',
+                      }}
+                    />
+                  ))}
+                </div>
+                <div className="mt-3 flex items-center gap-2">
+                  <div className="h-1.5 w-16 rounded-full bg-white/30" />
+                  <div className="h-1.5 w-10 rounded-full bg-white/15" />
+                </div>
+              </div>
+            </div>
+
+            <div className="lg-rise lg-d4 mt-5 flex flex-wrap gap-2 max-w-[360px]">
+              {features.map((f, i) => (
+                <span key={i} className="inline-flex items-center gap-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/20 px-3 py-1.5 text-[12px] font-medium">
+                  {f.icon}{f.title}
+                </span>
+              ))}
+            </div>
           </div>
-          <p className="text-sm">{pharmacyAddress}</p>
+
+          <p className="lg-rise lg-d4 relative text-[12px] text-white/60">{pharmacyAddress}</p>
         </aside>
 
         {/* ───────── RIGHT — form ───────── */}
         <main className="relative flex flex-col min-h-screen overflow-hidden">
           {/* Mobile brand banner */}
-          <div className="lg:hidden relative overflow-hidden px-6 pt-10 pb-16 text-white bg-indigo-700">
+          <div className="lg:hidden relative overflow-hidden px-6 pt-10 pb-16 text-white" style={{ background: brandGradient }}>
+            <div className="absolute inset-0 pointer-events-none" style={{ backgroundImage: 'radial-gradient(60% 80% at 10% 0%, rgba(255,255,255,.25), transparent 60%), radial-gradient(50% 70% at 100% 100%, rgba(52,211,153,.4), transparent 60%)' }} />
+            <LgPill className="lg-bigpill absolute right-4 top-4 w-24 h-24 text-white/20 pointer-events-none" strokeWidth={1.2} />
             <div className="relative flex items-center gap-3">
               {logoNode("w-12 h-12 text-lg")}
               <div className="leading-tight">
@@ -7387,12 +7907,12 @@ export default function Home() {
 
           <div
             className={`relative flex-1 flex flex-col justify-center px-6 sm:px-12 py-10 -mt-6 lg:mt-0 rounded-t-3xl lg:rounded-none ${dk ? 'bg-slate-950' : 'bg-white'}`}
-            style={ct ? { backgroundColor: themeToken('--theme-card'), color: themeToken('--theme-text') } : {}}
+            style={ct ? { backgroundColor: ct['--theme-card'], color: ct['--theme-text'] } : {}}
           >
-            {!dk && <div className="absolute top-0 right-0 w-72 h-72 rounded-full bg-indigo-100 blur-3xl pointer-events-none" />}
+            {!dk && <div className="absolute top-0 right-0 w-72 h-72 rounded-full bg-indigo-100/60 blur-3xl pointer-events-none" />}
 
             <div className="relative w-full max-w-[330px] mx-auto">
-              <div className=" mb-6">
+              <div className="lg-rise mb-6">
                 <h1 className={`text-[24px] font-semibold tracking-tight leading-tight ${dk ? 'text-white' : 'text-slate-900'}`}>
                   {showForgotPass ? t("Reset password", "পাসওয়ার্ড রিসেট") : t("Welcome back", "স্বাগতম")}
                 </h1>
@@ -7401,33 +7921,33 @@ export default function Home() {
                 </p>
               </div>
 
-              <div className=" ">
+              <div className="lg-rise lg-d1">
                 {!showForgotPass ? (
-                  <div key="signin" className="">
+                  <div key="signin" className="lg-fade">
 
                     {/* Role switch — sliding pill */}
-                    <div className={`relative grid grid-cols-2 p-[3px] rounded-lg mb-4 ${dk ? 'bg-slate-950 ring-1 ring-slate-800' : 'bg-slate-100'}`}>
+                    <div className={`relative grid grid-cols-2 p-[3px] rounded-lg mb-4 ${dk ? 'bg-slate-950/70 ring-1 ring-slate-800' : 'bg-slate-100'}`}>
                       <div
-                        className={` absolute top-[3px] bottom-[3px] left-[3px] rounded-md ${dk ? 'bg-slate-700' : 'bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12)]'}`}
+                        className={`lg-slide absolute top-[3px] bottom-[3px] left-[3px] rounded-md ${dk ? 'bg-slate-700' : 'bg-white shadow-[0_1px_3px_rgba(15,23,42,0.12)]'}`}
                         style={{ width: 'calc(50% - 3px)', transform: loginRole === "admin" ? 'translateX(0)' : 'translateX(100%)' }}
                       />
                       <button
                         type="button"
                         onClick={() => setLoginRole("admin")}
-                        className={`relative z-10 h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5   ${loginRole === "admin" ? (dk ? 'text-white' : 'text-slate-900') : (dk ? 'text-slate-500 hover:text-slate-300' : 'text-slate-500 hover:text-slate-700')}`}
+                        className={`relative z-10 h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-300 ${loginRole === "admin" ? (dk ? 'text-white' : 'text-slate-900') : (dk ? 'text-slate-500 hover:text-slate-300' : 'text-slate-500 hover:text-slate-700')}`}
                       >
                         <LgShield className="w-3 h-3" /> {t("Admin", "অ্যাডমিন")}
                       </button>
                       <button
                         type="button"
                         onClick={() => setLoginRole("staff")}
-                        className={`relative z-10 h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5   ${loginRole === "staff" ? (dk ? 'text-white' : 'text-slate-900') : (dk ? 'text-slate-500 hover:text-slate-300' : 'text-slate-500 hover:text-slate-700')}`}
+                        className={`relative z-10 h-8 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors duration-300 ${loginRole === "staff" ? (dk ? 'text-white' : 'text-slate-900') : (dk ? 'text-slate-500 hover:text-slate-300' : 'text-slate-500 hover:text-slate-700')}`}
                       >
                         <LgUsers className="w-3 h-3" /> {t("Staff", "স্টাফ")}
                       </button>
                     </div>
 
-                    <div className={`flex flex-col gap-3 `}>
+                    <div className={`flex flex-col gap-3 ${loginShake ? 'lg-shake' : ''}`}>
                       <div>
                         <label className={labelCls}>{t("Username", "ইউজারনেম")}</label>
                         <div className="relative group">
@@ -7451,7 +7971,7 @@ export default function Home() {
                           <button
                             type="button"
                             onClick={() => { setShowForgotPass(true); setForgotStep("send"); setForgotError(""); setForgotCodeInput(""); setForgotNewUsername(""); setForgotNewPass(""); }}
-                            className="text-[11.5px] font-medium text-indigo-500 hover:text-indigo-600 -mt-1 "
+                            className="text-[11.5px] font-medium text-indigo-500 hover:text-indigo-600 -mt-1 transition-colors"
                           >
                             {t("Forgot?", "ভুলে গেছেন?")}
                           </button>
@@ -7472,7 +7992,7 @@ export default function Home() {
                             type="button"
                             onClick={() => setShowLoginPass(!showLoginPass)}
                             aria-label={showLoginPass ? "Hide password" : "Show password"}
-                            className={`absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center  ${dk ? 'text-slate-500 hover:text-slate-300 hover:bg-slate-800' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'}`}
+                            className={`absolute right-1 top-1/2 -translate-y-1/2 w-7 h-7 rounded-md flex items-center justify-center transition-colors ${dk ? 'text-slate-500 hover:text-slate-300 hover:bg-slate-800' : 'text-slate-400 hover:text-slate-600 hover:bg-slate-100'}`}
                           >
                             {showLoginPass ? <LgEyeOff className="w-3.5 h-3.5" /> : <LgEye className="w-3.5 h-3.5" />}
                           </button>
@@ -7480,25 +8000,35 @@ export default function Home() {
                       </div>
 
                       {loginError && (
-                        <div key={loginError} className={` flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
+                        <div key={loginError + String(loginShake)} className={`lg-fade flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
                           <LgAlert className="w-4 h-4 shrink-0" />
                           <span>{loginError}</span>
                         </div>
                       )}
 
-                      <button type="button" onClick={handleLogin} className={primaryBtnCls}>
-                        <>{t("Sign in", "লগইন")}<LgArrowRight className="w-3.5 h-3.5" /></>
+                      <button type="button" onClick={handleLogin} disabled={loginLoading} className={primaryBtnCls}>
+                        {loginLoading ? (
+                          <>
+                            <span className={`lg-spin w-4 h-4 rounded-full border-2 ${dk ? 'border-slate-900/25 border-t-slate-900' : 'border-white/30 border-t-white'}`} />
+                            {t("Verifying...", "যাচাই হচ্ছে...")}
+                          </>
+                        ) : (
+                          <>
+                            {t("Sign in", "লগইন")}
+                            <LgArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/btn:translate-x-0.5" />
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div key="reset" className="">
+                  <div key="reset" className="lg-fade">
                     <div className="flex items-center gap-2 mb-5">
                       <button
                         type="button"
                         onClick={() => { setShowForgotPass(false); setForgotStep("send"); setForgotCodeInput(""); setForgotNewUsername(""); setForgotNewPass(""); setForgotError(""); }}
                         aria-label={t("Back to Login", "লগইনে ফিরুন")}
-                        className={`w-8 h-8 -ml-1 rounded-lg flex items-center justify-center  ${dk ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
+                        className={`w-8 h-8 -ml-1 rounded-lg flex items-center justify-center transition-colors ${dk ? 'text-slate-400 hover:bg-slate-800 hover:text-white' : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900'}`}
                       >
                         <LgArrowLeft className="w-4 h-4" />
                       </button>
@@ -7508,12 +8038,12 @@ export default function Home() {
                     {/* Step indicator */}
                     <div className="flex gap-1.5 mb-5">
                       {[0, 1, 2].map(i => (
-                        <div key={i} className={`h-1 flex-1 rounded-full   ${i <= stepIdx ? 'bg-indigo-500' : (dk ? 'bg-slate-800' : 'bg-slate-200')}`} />
+                        <div key={i} className={`h-1 flex-1 rounded-full transition-colors duration-500 ${i <= stepIdx ? 'bg-indigo-500' : (dk ? 'bg-slate-800' : 'bg-slate-200')}`} />
                       ))}
                     </div>
 
                     {forgotStep === "send" && (
-                      <div key="s-send" className=" flex flex-col gap-3">
+                      <div key="s-send" className="lg-fade flex flex-col gap-3">
                         <p className={`text-[13px] leading-relaxed ${mutedCls}`}>{t(
                           "We'll send a one-time code to your Telegram to verify it's really you.",
                           "আপনার পরিচয় যাচাইয়ের জন্য টেলিগ্রামে একটি ওয়ান-টাইম কোড পাঠানো হবে।"
@@ -7526,7 +8056,7 @@ export default function Home() {
                         <button type="button" onClick={handleSendResetCode} disabled={forgotSending} className={primaryBtnCls}>
                           {forgotSending ? (
                             <>
-                              ⏳
+                              <span className={`lg-spin w-4 h-4 rounded-full border-2 ${dk ? 'border-slate-900/25 border-t-slate-900' : 'border-white/30 border-t-white'}`} />
                               {t("Sending...", "পাঠানো হচ্ছে...")}
                             </>
                           ) : (
@@ -7537,7 +8067,7 @@ export default function Home() {
                     )}
 
                     {forgotStep === "verify" && (
-                      <div key="s-verify" className=" flex flex-col gap-3">
+                      <div key="s-verify" className="lg-fade flex flex-col gap-3">
                         <p className={`text-[13px] leading-relaxed ${mutedCls}`}>{t("Enter the 6-digit code sent to your Telegram.", "আপনার টেলিগ্রামে পাঠানো ৬-সংখ্যার কোডটি লিখুন।")}</p>
                         <input
                           type="text"
@@ -7548,7 +8078,7 @@ export default function Home() {
                           onChange={e => setForgotCodeInput(e.target.value.replace(/\D/g, ""))}
                           onKeyDown={e => e.key === "Enter" && handleVerifyResetCode()}
                           placeholder="••••••"
-                          className={`w-full h-11 rounded-lg border text-center text-lg tracking-[0.6em] font-mono outline-none   focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 ${dk ? 'bg-slate-950 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}
+                          className={`w-full h-11 rounded-lg border text-center text-lg tracking-[0.6em] font-mono outline-none transition-all duration-200 focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10 ${dk ? 'bg-slate-950/60 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'}`}
                         />
                         {forgotError && (
                           <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-red-500/10 border-red-500/20 text-red-400' : 'bg-red-50 border-red-100 text-red-600'}`}>
@@ -7557,16 +8087,16 @@ export default function Home() {
                         )}
                         <button type="button" onClick={handleVerifyResetCode} className={primaryBtnCls}>
                           {t("Verify code", "কোড যাচাই করুন")}
-                          <LgArrowRight className="w-3.5 h-3.5   group-hover/btn:translate-x-0.5" />
+                          <LgArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover/btn:translate-x-0.5" />
                         </button>
-                        <button type="button" onClick={handleSendResetCode} disabled={forgotSending} className="text-[13px] font-medium text-indigo-500 hover:text-indigo-600 text-center  disabled:opacity-60">
+                        <button type="button" onClick={handleSendResetCode} disabled={forgotSending} className="text-[13px] font-medium text-indigo-500 hover:text-indigo-600 text-center transition-colors disabled:opacity-60">
                           {forgotSending ? t("Sending...", "পাঠানো হচ্ছে...") : t("Didn't get it? Resend code", "পাননি? আবার পাঠান")}
                         </button>
                       </div>
                     )}
 
                     {forgotStep === "newpass" && (
-                      <div key="s-new" className=" flex flex-col gap-3">
+                      <div key="s-new" className="lg-fade flex flex-col gap-3">
                         <div className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-[12px] ${dk ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-emerald-50 border-emerald-100 text-emerald-700'}`}>
                           <LgCheck className="w-4 h-4 shrink-0" />
                           <span>{t("Identity verified. Set your new login.", "পরিচয় যাচাই হয়েছে। নতুন লগইন দিন।")}</span>
@@ -7614,7 +8144,7 @@ export default function Home() {
               </div>
 
               {/* Footer — clock + language switch */}
-              <div className="  mt-8 pt-4 flex items-center justify-between border-t border-dashed" style={{ borderColor: dk ? '#1e293b' : '#e2e8f0' }}>
+              <div className="lg-rise lg-d3 mt-8 pt-4 flex items-center justify-between border-t border-dashed" style={{ borderColor: dk ? '#1e293b' : '#e2e8f0' }}>
                 <div className={`text-[12px] leading-tight ${mutedCls}`}>
                   <div className={`font-mono font-medium text-[13px] tabular-nums ${dk ? 'text-slate-300' : 'text-slate-700'}`}><LiveTimeText /></div>
                   <div><LiveDateText /> · <LiveDayText language={language} /></div>
@@ -7622,11 +8152,11 @@ export default function Home() {
 
                 <div className={`relative grid grid-cols-2 p-0.5 rounded-lg ${dk ? 'bg-slate-900 ring-1 ring-slate-800' : 'bg-slate-100'}`}>
                   <div
-                    className={` absolute top-0.5 bottom-0.5 left-0.5 rounded-md ${dk ? 'bg-slate-700' : 'bg-white shadow-[0_1px_2px_rgba(15,23,42,0.12)]'}`}
+                    className={`lg-slide absolute top-0.5 bottom-0.5 left-0.5 rounded-md ${dk ? 'bg-slate-700' : 'bg-white shadow-[0_1px_2px_rgba(15,23,42,0.12)]'}`}
                     style={{ width: 'calc(50% - 2px)', transform: language === "en" ? 'translateX(0)' : 'translateX(100%)' }}
                   />
-                  <button type="button" onClick={() => handleLanguageChange("en")} className={`relative z-10 w-10 h-6 rounded-md text-[11px] font-medium   ${language === "en" ? (dk ? 'text-white' : 'text-slate-900') : 'text-slate-500'}`}>EN</button>
-                  <button type="button" onClick={() => handleLanguageChange("bn")} className={`relative z-10 w-10 h-6 rounded-md text-[11px] font-medium   ${language === "bn" ? (dk ? 'text-white' : 'text-slate-900') : 'text-slate-500'}`}>বাং</button>
+                  <button type="button" onClick={() => handleLanguageChange("en")} className={`relative z-10 w-10 h-6 rounded-md text-[11px] font-medium transition-colors duration-300 ${language === "en" ? (dk ? 'text-white' : 'text-slate-900') : 'text-slate-500'}`}>EN</button>
+                  <button type="button" onClick={() => handleLanguageChange("bn")} className={`relative z-10 w-10 h-6 rounded-md text-[11px] font-medium transition-colors duration-300 ${language === "bn" ? (dk ? 'text-white' : 'text-slate-900') : 'text-slate-500'}`}>বাং</button>
                 </div>
               </div>
             </div>
@@ -7646,10 +8176,10 @@ export default function Home() {
         {/* Minimal top bar — no menu, just identity + logout */}
         <div className={`flex items-center justify-between px-4 sm:px-6 py-3 border-b ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-500 to-emerald-400 flex items-center justify-center text-white font-black overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={36} height={36} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-500 to-emerald-400 flex items-center justify-center text-white font-black overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
             <h1 className="font-black text-base">{pharmacyName}</h1>
           </div>
-          <button onClick={handleLogout} className="bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm px-3 py-2 rounded-xl  uppercase">{t("Logout", "লগআউট")}</button>
+          <button onClick={handleLogout} className="bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm px-3 py-2 rounded-xl transition uppercase">{t("Logout", "লগআউট")}</button>
         </div>
 
         {/* Big centered notice — everything else is hidden */}
@@ -7667,29 +8197,441 @@ export default function Home() {
   }
 
   // ============================================================
+  // AI ASSISTANT — tools the assistant can use on the shop's data.
+  // READ tools: honour the signed-in user's permissions. Never expose
+  //   passwords, logins, Telegram settings or customer phone numbers.
+  // WRITE tools (admin only): never run until the user taps Apply on a
+  //   card showing the exact change. They save through the same
+  //   race-safe cloud helpers the rest of the app uses, record stock
+  //   adjustments in the stock ledger, and add an audit-log entry.
+  // ============================================================
+  const buildAiTools = () => {
+    const isAdmin = currentUserRole === "ADMIN";
+    const can = (k: string) => checkShouldRenderTabOption(k);
+    const canSales = can("invoices") || can("daily_sale_view") || can("analytics");
+    const canProfit = can("daily_profit_view") || can("monthly_profit_view");
+    const canDue = can("due_list_view") || can("daily_due_view");
+    const canExpense = can("expense_tracker") || can("expense_view_history");
+    const canPurchase = can("purchase_history") || can("daily_purchases_view");
+    const denied = (what: string) => ({ ok: false, error: `This user is not allowed to view ${what}.` });
+    const adminOnly = () => ({ ok: false, error: "This needs an admin account." });
 
+    const sym = currencySymbol;
+    const thr = parseInt(lowStockThreshold) || 10;
+    const r2 = (n: any) => Math.round((Number(n) || 0) * 100) / 100;
+    const lim = (v: any, def: number, max: number) => Math.min(Math.max(parseInt(v) || def, 1), max);
+    const dayOfInvoice = (inv: any) => (inv?.timestamp ? toLocalISODate(new Date(inv.timestamp)) : "");
+    const looseDay = (s: any): string => {
+      const d = new Date(String(s || "").split("|")[0].trim());
+      return isNaN(d.getTime()) ? "" : toLocalISODate(d);
+    };
+    const isDay = (s: any) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    const inRange = (day: string, from?: string, to?: string) => !day || ((!from || day >= from) && (!to || day <= to));
+    const daysAgoISO = (n: number) => toLocalISODate(new Date(Date.now() - n * 86400000));
+    const todayISO = toLocalISODate(new Date());
+
+    const expiredM = (m: any) => !!m.expire && new Date(m.expire) < new Date();
+    const expSoonM = (m: any) => !!m.expire && new Date(m.expire) >= new Date() && new Date(m.expire) <= new Date(Date.now() + 90 * 86400000);
+    const lowM = (m: any) => m.stock > 0 && m.stock <= (parseInt(m.lowStockAlert) || thr);
+
+    const medView = (m: any) => ({
+      ref: aiRefFor(m.id), name: m.name, generic: m.generic, category: m.category, stock: m.stock,
+      price: m.price, ...(canProfit ? { buyPrice: m.buyPrice } : {}),
+      expire: m.expire, supplier: m.supplier, rack: m.rack, lowStockAlert: m.lowStockAlert,
+    });
+
+    const salesIn = (from: string, to: string) => {
+      const list = invoices.filter((i: any) => inRange(dayOfInvoice(i), from, to));
+      const total = list.reduce((s: number, i: any) => s + (Number(i.finalBill) || 0), 0);
+      const profit = list.reduce((s: number, i: any) => s + (Number(i.profit) || 0), 0);
+      return { list, summary: { sales: r2(total), invoices: list.length, ...(canProfit ? { profit: r2(profit) } : {}) } };
+    };
+
+    // ---------- inventory data checks (used by run_health_check) ----------
+    const inventoryChecks = () => {
+      const meds = medicinesRef.current;
+      type Grp = { type: string; severity: string; description: string; items: any[]; fixes?: any[] };
+      const groups: Record<string, Grp> = {};
+      const add = (type: string, severity: string, description: string, item: any, fix?: any) => {
+        const g = (groups[type] = groups[type] || { type, severity, description, items: [] as any[], fixes: [] as any[] });
+        g.items.push(item);
+        if (fix) g.fixes!.push(fix);
+      };
+      const byName = new Map<string, any[]>();
+      meds.forEach((m: any) => {
+        const ref = aiRefFor(m.id);
+        const nm = String(m.name ?? "");
+        const key = nm.trim().toLowerCase().replace(/\s+/g, " ");
+        byName.set(key, [...(byName.get(key) || []), m]);
+        if (!Number.isFinite(Number(m.stock)) || Number(m.stock) < 0) add("invalid_stock", "ERROR", "Stock is negative or not a number", { ref, name: nm, stock: m.stock });
+        if (!(Number(m.price) > 0)) add("missing_sell_price", "ERROR", "Selling price is missing or zero", { ref, name: nm, price: m.price });
+        else if (Number(m.buyPrice) > Number(m.price)) add("selling_below_cost", "WARNING", "Selling price is lower than buy price", { ref, name: nm, buyPrice: m.buyPrice, price: m.price });
+        if (!m.expire || isNaN(new Date(m.expire).getTime())) add("bad_expiry_date", "WARNING", "Expiry date is missing or invalid", { ref, name: nm, expire: m.expire });
+        else if (m.stock > 0 && expiredM(m)) add("expired_in_stock", "WARNING", "Expired medicine still has stock (needs a physical check)", { ref, name: nm, stock: m.stock, expire: m.expire });
+        if (nm !== nm.trim() || /\s{2,}/.test(nm)) add("name_spacing", "INFO", "Name has extra spaces", { ref, name: nm }, { ref, name: nm.trim().replace(/\s+/g, " ") });
+        if (!(parseInt(m.lowStockAlert) > 0)) add("missing_low_stock_alert", "INFO", "Low-stock alert level is missing", { ref, name: nm }, { ref, lowStockAlert: thr });
+        if (!m.category) add("missing_category", "INFO", "Category is missing", { ref, name: nm });
+      });
+      byName.forEach((list, key) => {
+        if (key && list.length > 1) add("duplicate_name", "WARNING", "Same medicine name appears more than once", { name: list[0].name, refs: list.map((m: any) => aiRefFor(m.id)) });
+      });
+      return Object.values(groups).map(g => ({
+        type: g.type, severity: g.severity, description: g.description, count: g.items.length,
+        examples: g.items.slice(0, 8),
+        ...(g.fixes && g.fixes.length ? { safeFixes: g.fixes.slice(0, 40) } : {}),
+      }));
+    };
+
+    // ---------- READ tools ----------
+    const read = async (name: string, a: any): Promise<any> => {
+      a = a || {};
+      switch (name) {
+        case "get_overview": {
+          const meds = medicinesRef.current;
+          const out: any = {
+            ok: true, shop: pharmacyName, today: todayISO, currency: sym, userRole: currentUserRole,
+            database: DATA_ROOT === "madina_data" ? "LIVE shop data" : "TEST data (localhost) - not the live shop",
+            inventory: {
+              medicines: meds.length,
+              outOfStock: meds.filter((m: any) => m.stock === 0).length,
+              lowStock: meds.filter(lowM).length,
+              expiredInStock: meds.filter((m: any) => m.stock > 0 && expiredM(m)).length,
+              expiringIn90Days: meds.filter((m: any) => m.stock > 0 && expSoonM(m)).length,
+              stockValueAtRetail: r2(meds.reduce((s: number, m: any) => s + (Number(m.price) || 0) * (Number(m.stock) || 0), 0)),
+              ...(canProfit ? { stockValueAtCost: r2(meds.reduce((s: number, m: any) => s + (Number(m.buyPrice) || 0) * (Number(m.stock) || 0), 0)) } : {}),
+            },
+          };
+          if (canSales) out.sales = { today: salesIn(todayISO, todayISO).summary, last7Days: salesIn(daysAgoISO(6), todayISO).summary, thisMonth: salesIn(todayISO.slice(0, 8) + "01", todayISO).summary };
+          if (canDue) out.dues = { totalOutstanding: r2(dueList.reduce((s: number, d: any) => s + (Number(d.totalDue) || 0), 0)), customersWithDue: dueList.filter((d: any) => (Number(d.totalDue) || 0) > 0).length };
+          if (canExpense) out.expensesThisMonth = r2(expenseList.filter((e: any) => looseDay(e.date || e.dateString) >= todayISO.slice(0, 8) + "01").reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0));
+          return out;
+        }
+
+        case "search_medicines": {
+          if (!can("inventory")) return denied("the inventory");
+          const q = String(a.query || "").trim().toLowerCase();
+          const filter = String(a.filter || "all");
+          let list = medicinesRef.current.filter((m: any) => {
+            if (q && ![m.name, m.generic, m.category, m.supplier].some((x: any) => String(x || "").toLowerCase().includes(q))) return false;
+            if (filter === "low_stock") return lowM(m);
+            if (filter === "out_of_stock") return m.stock === 0;
+            if (filter === "expired") return expiredM(m);
+            if (filter === "expiring_soon") return expSoonM(m);
+            return true;
+          });
+          if (filter === "low_stock") list = [...list].sort((x: any, y: any) => x.stock - y.stock);
+          else if (filter === "expiring_soon" || filter === "expired") list = [...list].sort((x: any, y: any) => String(x.expire).localeCompare(String(y.expire)));
+          else list = [...list].sort((x: any, y: any) => String(x.name).localeCompare(String(y.name)));
+          const n = lim(a.limit, 25, 60);
+          return { ok: true, total: list.length, shown: Math.min(n, list.length), items: list.slice(0, n).map(medView) };
+        }
+
+        case "get_sales": {
+          if (!canSales) return denied("sales");
+          const from = isDay(a.from) ? a.from : daysAgoISO(6);
+          const to = isDay(a.to) ? a.to : todayISO;
+          const { list, summary } = salesIn(from, to);
+          const byDay: Record<string, { sales: number; invoices: number }> = {};
+          const items: Record<string, { qty: number; revenue: number }> = {};
+          const methods: Record<string, number> = {};
+          let discount = 0, returned = 0;
+          list.forEach((inv: any) => {
+            const d = dayOfInvoice(inv);
+            byDay[d] = byDay[d] || { sales: 0, invoices: 0 };
+            byDay[d].sales += Number(inv.finalBill) || 0; byDay[d].invoices += 1;
+            methods[inv.paymentMethod || "Unknown"] = (methods[inv.paymentMethod || "Unknown"] || 0) + (Number(inv.finalBill) || 0);
+            discount += Number(inv.discount) || 0;
+            if (inv.isReturned) returned++;
+            (inv.items || []).forEach((it: any) => {
+              const q = parseInt(it.qty) || 0;
+              const row = (items[it.name] = items[it.name] || { qty: 0, revenue: 0 });
+              row.qty += q; row.revenue += q * (Number(it.price) || 0);
+            });
+          });
+          const out: any = {
+            ok: true, from, to, currency: sym, ...summary, discountGiven: r2(discount), returnedInvoices: returned,
+            byDay: Object.entries(byDay).sort(([x], [y]) => x.localeCompare(y)).map(([date, v]) => ({ date, sales: r2(v.sales), invoices: v.invoices })),
+            bestSellers: Object.entries(items).sort(([, x], [, y]) => y.qty - x.qty).slice(0, 10).map(([name, v]) => ({ name, qty: v.qty, revenue: r2(v.revenue) })),
+            byPaymentMethod: Object.fromEntries(Object.entries(methods).map(([k, v]) => [k, r2(v)])),
+          };
+          if (a.include_invoices) {
+            out.invoices = [...list].sort((x: any, y: any) => String(y.timestamp).localeCompare(String(x.timestamp))).slice(0, lim(a.limit, 20, 50)).map((inv: any) => ({
+              invoiceId: inv.invoiceId, date: dayOfInvoice(inv), customer: inv.customer, total: r2(inv.finalBill), paid: r2(inv.cashReceived), due: r2(inv.due),
+              payment: inv.paymentMethod, returned: !!inv.isReturned, ...(canProfit ? { profit: r2(inv.profit) } : {}),
+              items: (inv.items || []).slice(0, 12).map((it: any) => ({ name: it.name, qty: it.qty, price: it.price })),
+            }));
+          }
+          return out;
+        }
+
+        case "get_dues": {
+          if (!canDue) return denied("customer dues");
+          const q = String(a.query || "").trim().toLowerCase();
+          const list = dueList.filter((d: any) => (Number(d.totalDue) || 0) > 0 && (!q || String(d.customerName || "").toLowerCase().includes(q)))
+            .sort((x: any, y: any) => (Number(y.totalDue) || 0) - (Number(x.totalDue) || 0));
+          return {
+            ok: true, currency: sym, customers: list.length, totalOutstanding: r2(list.reduce((s: number, d: any) => s + (Number(d.totalDue) || 0), 0)),
+            list: list.slice(0, lim(a.limit, 25, 60)).map((d: any) => ({ customer: d.customerName, due: r2(d.totalDue), openInvoices: (d.invoices || []).length })),
+          };
+        }
+
+        case "get_expenses": {
+          if (!canExpense) return denied("expenses");
+          const from = isDay(a.from) ? a.from : todayISO.slice(0, 8) + "01";
+          const to = isDay(a.to) ? a.to : todayISO;
+          const list = expenseList.filter((e: any) => inRange(looseDay(e.date || e.dateString), from, to));
+          const byCat: Record<string, number> = {};
+          list.forEach((e: any) => { byCat[e.category || "Other"] = (byCat[e.category || "Other"] || 0) + (Number(e.amount) || 0); });
+          return {
+            ok: true, from, to, currency: sym, count: list.length, total: r2(list.reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0)),
+            byCategory: Object.fromEntries(Object.entries(byCat).map(([k, v]) => [k, r2(v)])),
+            recent: list.slice(0, lim(a.limit, 25, 60)).map((e: any) => ({ date: looseDay(e.date || e.dateString), category: e.category, amount: r2(e.amount), note: e.note, method: e.paymentMethod })),
+          };
+        }
+
+        case "get_purchases": {
+          if (!canPurchase) return denied("purchases");
+          const from = isDay(a.from) ? a.from : daysAgoISO(29);
+          const to = isDay(a.to) ? a.to : todayISO;
+          const co = String(a.company || "").trim().toLowerCase();
+          const list = purchaseList.filter((p: any) => inRange(looseDay(p.dateString), from, to) && (!co || String(p.companyName || "").toLowerCase().includes(co)));
+          return {
+            ok: true, from, to, currency: sym, rows: list.length,
+            totalCost: r2(list.reduce((s: number, p: any) => s + (Number(p.totalCost) || 0), 0)),
+            paid: r2(list.reduce((s: number, p: any) => s + (Number(p.paid) || 0), 0)),
+            due: r2(list.reduce((s: number, p: any) => s + (Number(p.due) || 0), 0)),
+            items: list.slice(0, lim(a.limit, 25, 60)).map((p: any) => ({ date: looseDay(p.dateString), company: p.companyName, medicine: p.medicineName, qty: p.quantity, totalCost: r2(p.totalCost), unitPrice: r2(p.unitPrice), expire: p.expireDate })),
+          };
+        }
+
+        case "get_stock_movements": {
+          if (!isAdmin) return adminOnly();
+          const q = String(a.medicine || "").trim().toLowerCase();
+          const list = stockMovements.filter((m: any) => !q || String(m.medicineName || "").toLowerCase().includes(q));
+          return {
+            ok: true, total: list.length,
+            movements: list.slice(0, lim(a.limit, 25, 60)).map((m: any) => ({ when: String(m.timestamp || "").slice(0, 16).replace("T", " "), medicine: m.medicineName, type: m.type, direction: m.direction, qty: m.quantity, from: m.previousStock, to: m.resultingStock })),
+          };
+        }
+
+        case "get_audit_log": {
+          if (!isAdmin) return adminOnly();
+          return {
+            ok: true, total: auditLog.length,
+            entries: auditLog.slice(0, lim(a.limit, 20, 50)).map((e: any) => ({ when: String(e.timestamp || "").slice(0, 16).replace("T", " "), action: e.action, record: e.affectedRecord, note: e.note, by: e.userRole })),
+          };
+        }
+
+        case "run_health_check": {
+          if (!isAdmin) return adminOnly();
+          const out: any = { ok: true, inventoryIssues: inventoryChecks() };
+          reconReportRef.current = null;
+          try { await runReconciliation(); } catch { /* reported below */ }
+          const rep = reconReportRef.current;
+          if (rep && !rep.error) {
+            out.accounting = {
+              errors: rep.issueCount, warnings: rep.warningCount, cashBalanceOk: rep.cashBalanceOk, dueBalanceOk: rep.dueBalanceOk,
+              issues: (rep.issues || []).slice(0, 25).map((i: any) => ({ severity: i.severity, category: i.category, description: String(i.description || "").slice(0, 220) })),
+              note: "Accounting issues cannot be fixed by editing medicines. run_auto_fix repairs duplicate ledger entries, missing payment records and total sales/profit.",
+            };
+          } else {
+            out.accounting = { unavailable: true, note: "The accounting check could not run (check the internet connection)." };
+          }
+          return out;
+        }
+      }
+      return { ok: false, error: `Unknown tool: ${name}` };
+    };
+
+    // ---------- WRITE tools ----------
+    const EDITABLE = ["name", "generic", "category", "stock", "buyPrice", "price", "expire", "supplier", "rack", "lowStockAlert"];
+    const INT_FIELDS = ["stock", "lowStockAlert"];
+    const NUM_FIELDS = ["buyPrice", "price"];
+
+    const planUpdate = (args: any): { ok: false; error: string } | { ok: true; plan: { id: any; name: string; fields: Record<string, any>; diffs: { field: string; from: any; to: any }[] }[] } => {
+      const list: any[] = Array.isArray(args?.changes) ? args.changes : [];
+      if (!list.length) return { ok: false, error: "No changes were given." };
+      if (list.length > 40) return { ok: false, error: "At most 40 medicines can be changed in one action." };
+      const meds = medicinesRef.current;
+      const seen = new Set<any>();
+      const plan: any[] = [];
+      for (const ch of list) {
+        const med = aiResolveMed(ch?.ref ?? ch?.id, meds);
+        if (!med) return { ok: false, error: `Unknown medicine "${ch?.ref ?? ch?.id}". Use search_medicines first and pass the ref it returns.` };
+        if (seen.has(med.id)) return { ok: false, error: `${med.name} appears twice in the same action.` };
+        seen.add(med.id);
+        const fields: Record<string, any> = {};
+        const diffs: { field: string; from: any; to: any }[] = [];
+        for (const f of EDITABLE) {
+          if (ch[f] === undefined || ch[f] === null) continue;
+          let v: any = ch[f];
+          if (INT_FIELDS.includes(f) || NUM_FIELDS.includes(f)) {
+            v = Number(v);
+            if (!Number.isFinite(v) || v < 0) return { ok: false, error: `Invalid ${f} for ${med.name}.` };
+            v = INT_FIELDS.includes(f) ? Math.round(v) : r2(v);
+          } else {
+            v = String(v).trim().slice(0, 120);
+            if (f === "name" && !v) return { ok: false, error: `Name cannot be empty (${med.name}).` };
+            if (f === "expire" && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || isNaN(new Date(v).getTime()))) return { ok: false, error: `expire must be a real date like 2027-08-31 (${med.name}).` };
+          }
+          if (v !== med[f]) { fields[f] = v; diffs.push({ field: f, from: med[f], to: v }); }
+        }
+        if (diffs.length) plan.push({ id: med.id, name: med.name, fields, diffs });
+      }
+      if (!plan.length) return { ok: false, error: "Nothing would change - the values are already the same." };
+      return { ok: true, plan };
+    };
+
+    const FIELD_LABEL: Record<string, [string, string]> = {
+      name: ["Name", "নাম"], generic: ["Generic", "জেনেরিক"], category: ["Category", "ক্যাটাগরি"], stock: ["Stock", "স্টক"],
+      buyPrice: ["Buy price", "ক্রয় মূল্য"], price: ["Price", "বিক্রয় মূল্য"], expire: ["Expiry", "মেয়াদ"], supplier: ["Supplier", "সাপ্লায়ার"],
+      rack: ["Rack", "র‍্যাক"], lowStockAlert: ["Low-stock alert", "লো-স্টক সীমা"],
+    };
+    const show = (v: any) => (v === undefined || v === null || v === "" ? "—" : String(v));
+
+    const preview = (name: string, args: any) => {
+      if (name === "update_medicines") {
+        const p = planUpdate(args);
+        if (!p.ok) return { ok: false, error: p.error };
+        const rows = p.plan.slice(0, 40).map(x => ({
+          label: x.name,
+          lines: x.diffs.map(d => `${t(FIELD_LABEL[d.field][0], FIELD_LABEL[d.field][1])}: ${show(d.from)} → ${show(d.to)}`),
+        }));
+        return { ok: true, title: t(`Update ${p.plan.length} medicine${p.plan.length > 1 ? "s" : ""}`, `${p.plan.length}টি ওষুধ আপডেট`), rows };
+      }
+      if (name === "run_auto_fix") {
+        return {
+          ok: true,
+          title: t("Run the built-in data repair", "অ্যাপের ডেটা রিপেয়ার চালান"),
+          rows: [{
+            label: t("What it does", "কী করে"),
+            lines: [
+              t("Removes duplicate ledger entries", "ডুপ্লিকেট লেজার এন্ট্রি সরায়"),
+              t("Rebuilds missing payment records", "বাদ পড়া পেমেন্ট রেকর্ড তৈরি করে"),
+              t("Fixes double-counted cash and recomputes total sales/profit", "দুইবার ধরা ক্যাশ ঠিক করে, মোট বিক্রয়/লাভ নতুন করে হিসাব করে"),
+              t("A backup is saved first", "আগে ব্যাকআপ সেভ হয়"),
+            ],
+          }],
+        };
+      }
+      return { ok: false, error: `Unknown action: ${name}` };
+    };
+
+    const apply = async (name: string, args: any): Promise<any> => {
+      if (!isAdmin) return adminOnly();
+
+      if (name === "update_medicines") {
+        const p = planUpdate(args);
+        if (!p.ok) return { ok: false, error: p.error };
+        const plan = p.plan;
+        const byId = new Map<any, any>(plan.map(x => [x.id, x]));
+        const prevStock: Record<string, number> = {};
+        const before: any[] = [];
+        const after: any[] = [];
+        const saved = await updateMedicinesOnCloud((latest: any[]) => latest.map((m: any) => {
+          const x = byId.get(m.id);
+          if (!x) return m;
+          prevStock[String(m.id)] = Number(m.stock) || 0;
+          const keys = Object.keys(x.fields);
+          before.push({ id: m.id, name: m.name, ...Object.fromEntries(keys.map(k => [k, m[k]])) });
+          after.push({ id: m.id, name: x.fields.name || m.name, ...x.fields });
+          return { ...m, ...x.fields };
+        }));
+        if (!saved) return { ok: false, error: "Could not save to the cloud. Nothing was changed - check the connection and try again." };
+
+        const now = new Date();
+        const entries = plan
+          .filter(x => "stock" in x.fields && prevStock[String(x.id)] !== undefined && prevStock[String(x.id)] !== x.fields.stock)
+          .map(x => {
+            const prev = prevStock[String(x.id)];
+            return {
+              movementId: `MOV-${Date.now()}-${genId()}`, transactionId: `TXN-ADJ-${Date.now()}-${genId()}`, reference: `ADJ-${x.id}`,
+              medicineId: x.id, medicineName: x.name, type: "ADJUSTMENT" as const,
+              quantity: Math.abs(x.fields.stock - prev), previousStock: prev, resultingStock: x.fields.stock,
+              direction: x.fields.stock >= prev ? "IN" : "OUT", timestamp: now.toISOString(),
+              dateString: now.toLocaleDateString([], { year: "numeric", month: "short", day: "2-digit" }),
+            };
+          });
+        try { if (entries.length) await appendStockMovements(entries); } catch { /* ledger write is best-effort here */ }
+        try {
+          await appendAuditEntry({
+            action: "AI_UPDATE_MEDICINES",
+            affectedRecord: plan.map(x => x.name).join(", ").slice(0, 300),
+            previousValue: before, newValue: after,
+            note: String(args?.reason || "Changed via AI assistant").slice(0, 200),
+          });
+        } catch { /* audit write is best-effort */ }
+        return { ok: true, updated: plan.length, stockAdjustmentsRecorded: entries.length, details: plan.map(x => ({ name: x.name, changes: x.diffs })) };
+      }
+
+      if (name === "run_auto_fix") {
+        autoFixReasonRef.current = "";
+        const done = await autoFixAndCheck();
+        if (!done) {
+          const why = String(autoFixReasonRef.current || "");
+          let msg = t("The repair could not run. Nothing was changed.", "রিপেয়ার চালানো যায়নি। কিছুই বদলায়নি।");
+          if (why === "CART_NOT_EMPTY") msg = t("The POS cart has items. Finish or clear the sale, then try again. Nothing was changed.", "POS কার্টে পণ্য আছে। বিক্রি শেষ করুন বা কার্ট খালি করুন, তারপর আবার চেষ্টা করুন। কিছুই বদলায়নি।");
+          else if (why === "ANOTHER_REPAIR_RUNNING") msg = t("Another check/repair is already running. Wait a minute and try again. Nothing was changed.", "আরেকটা চেক/রিপেয়ার চলছে। এক মিনিট পরে আবার চেষ্টা করুন। কিছুই বদলায়নি।");
+          else if (why.startsWith("FETCH_FAILED:")) msg = t(`The repair needs data that is missing or could not be read (${why.slice(13).replace("madina_v7_", "")}). On a new or test database this is normal. Nothing was changed.`, `রিপেয়ারের জন্য দরকারি ডেটা নেই বা পড়া যায়নি (${why.slice(13).replace("madina_v7_", "")})। নতুন বা টেস্ট ডেটাবেসে এটা স্বাভাবিক। কিছুই বদলায়নি।`);
+          else if (why.startsWith("FETCH_MALFORMED:")) msg = t(`Some stored data (${why.slice(16).replace("madina_v7_", "")}) is unreadable, so the repair stopped. Nothing was changed.`, `সংরক্ষিত কিছু ডেটা (${why.slice(16).replace("madina_v7_", "")}) পড়া যাচ্ছে না, তাই রিপেয়ার থেমেছে। কিছুই বদলায়নি।`);
+          else if (why === "BACKUP_FAILED") msg = t("The safety backup could not be saved, so the repair stopped. Nothing was changed.", "সেফটি ব্যাকআপ সেভ হয়নি, তাই রিপেয়ার থেমেছে। কিছুই বদলায়নি।");
+          else if (why === "SAVE_FAILED") msg = t("Saving the repaired data did not complete. Run the health check again to see the current state.", "ঠিক করা ডেটা সেভ সম্পূর্ণ হয়নি। এখনকার অবস্থা দেখতে আবার হেলথ চেক চালান।");
+          return { ok: false, error: msg, reason: why || undefined };
+        }
+        return { ok: true, fixed: done, note: done.length ? "Repairs applied and a backup was saved." : "Nothing needed fixing." };
+      }
+      return { ok: false, error: `Unknown action: ${name}` };
+    };
+
+    const LABELS: Record<string, [string, string]> = {
+      get_overview: ["Checking the shop overview", "দোকানের সারাংশ দেখছি"],
+      search_medicines: ["Looking through the inventory", "ইনভেন্টরি দেখছি"],
+      get_sales: ["Reading sales", "বিক্রয় দেখছি"],
+      get_dues: ["Reading customer dues", "বাকির তালিকা দেখছি"],
+      get_expenses: ["Reading expenses", "খরচ দেখছি"],
+      get_purchases: ["Reading purchases", "ক্রয় দেখছি"],
+      get_stock_movements: ["Reading the stock ledger", "স্টক লেজার দেখছি"],
+      get_audit_log: ["Reading the audit log", "অডিট লগ দেখছি"],
+      run_health_check: ["Checking your data for problems", "ডেটায় সমস্যা খুঁজছি"],
+    };
+
+    return {
+      canWrite: isAdmin,
+      isWrite: (name: string) => name === "update_medicines" || name === "run_auto_fix",
+      label: (name: string, _args: any) => { const l = LABELS[name]; return l ? t(l[0], l[1]) : name; },
+      read, preview, apply,
+    } as AiToolbox;
+  };
+  aiToolsRef.current = buildAiTools();
 
   // ============================================================
   // MAIN APP
   // ============================================================
   return (
     <div
-      className={`min-h-screen font-sans flex flex-col selection:bg-indigo-500 selection:text-white print:bg-white print:text-black antialiased ${isDarkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-800'}`}
+      className={`min-h-screen font-sans flex flex-col selection:bg-indigo-500 selection:text-white print:bg-white print:text-black antialiased transition-colors duration-200 ${isDarkMode ? 'bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 text-slate-100' : 'bg-gradient-to-br from-slate-50 via-indigo-100 to-slate-100 text-slate-800'}`}
       style={isCustomTheme ? {
         ...activeThemeStyle,
-        backgroundColor: themeToken('--theme-bg'),
-        color: themeToken('--theme-text'),
-      } : undefined}
+        backgroundColor: (activeThemeStyle as any)['--theme-bg'],
+        color: (activeThemeStyle as any)['--theme-text'],
+      } : {
+        background: isDarkMode
+          ? 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 100%)'
+          : 'linear-gradient(135deg, #f8fafc 0%, #eef2ff 50%, #f1f5f9 100%)',
+      }}
     >
 
-      {/* Toast notifications */}
+      {/* GLOBAL ANIMATION STYLES */}
+      <style>{CSS_FLOAT_2}</style>
+
+      {/* ANIMATED TOAST NOTIFICATIONS */}
       <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none">
-        {toastQueue.map((toast) => (
+        {toastQueue.map((toast, idx) => (
           <div
             key={toast.id}
-            className={` pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl shadow-sm border text-sm font-bold min-w-[220px] max-w-xs ${toast.type === 'success' ? (isDarkMode ? 'bg-emerald-900 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700') :
-                toast.type === 'error' ? (isDarkMode ? 'bg-red-900 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700') :
-                  (isDarkMode ? 'bg-slate-800 border-slate-600/40 text-slate-200' : 'bg-white border-slate-200 text-slate-700')
+            className={`animate-toast-in pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-xl shadow-sm border text-sm font-bold min-w-[220px] max-w-xs ${toast.type === 'success' ? (isDarkMode ? 'bg-emerald-900/90 border-emerald-500/40 text-emerald-300' : 'bg-emerald-50 border-emerald-200 text-emerald-700') :
+              toast.type === 'error' ? (isDarkMode ? 'bg-red-900/90 border-red-500/40 text-red-300' : 'bg-red-50 border-red-200 text-red-700') :
+                (isDarkMode ? 'bg-slate-800/90 border-slate-600/40 text-slate-200' : 'bg-white border-slate-200 text-slate-700')
               }`}
           >
             <span className="text-base flex-shrink-0">
@@ -7702,13 +8644,13 @@ export default function Home() {
       {isCustomTheme && (
         <style>{`
           :root {
-            --theme-bg: ${themeToken('--theme-bg')};
-            --theme-bg2: ${themeToken('--theme-bg2')};
-            --theme-card: ${themeToken('--theme-card')};
-            --theme-border: ${themeToken('--theme-border')};
-            --theme-text: ${themeToken('--theme-text')};
-            --theme-accent: ${themeToken('--theme-accent')};
-            --theme-accent2: ${themeToken('--theme-accent2')};
+            --theme-bg: ${(activeThemeStyle as any)['--theme-bg']};
+            --theme-bg2: ${(activeThemeStyle as any)['--theme-bg2']};
+            --theme-card: ${(activeThemeStyle as any)['--theme-card']};
+            --theme-border: ${(activeThemeStyle as any)['--theme-border']};
+            --theme-text: ${(activeThemeStyle as any)['--theme-text']};
+            --theme-accent: ${(activeThemeStyle as any)['--theme-accent']};
+            --theme-accent2: ${(activeThemeStyle as any)['--theme-accent2']};
           }
           .bg-slate-800, .bg-slate-900\\/50, .bg-slate-900\\/60, .bg-slate-900\\/40 { background-color: var(--theme-card) !important; }
           .bg-slate-900 { background-color: var(--theme-bg) !important; }
@@ -7731,24 +8673,24 @@ export default function Home() {
 
       {/* SUCCESS ALERT */}
       {showSuccessAlert && (
-        <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-md w-full px-4 py-3 rounded-xl shadow-sm border flex items-center gap-3 ${isDarkMode ? 'bg-slate-800 border-indigo-500/30 text-indigo-400' : 'bg-white border-indigo-200 text-indigo-600'}`} style={isCustomTheme ? { backgroundColor: themeToken('--theme-card'), borderColor: themeToken('--theme-border'), color: themeToken('--theme-accent') } : {}}>
+        <div className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 max-w-md w-full px-4 py-3 rounded-xl shadow-sm border flex items-center gap-3 ${isDarkMode ? 'bg-slate-800 border-indigo-500/30 text-indigo-400' : 'bg-white border-indigo-200 text-indigo-600'}`} style={isCustomTheme ? { backgroundColor: (activeThemeStyle as any)['--theme-card'], borderColor: (activeThemeStyle as any)['--theme-border'], color: (activeThemeStyle as any)['--theme-accent'] } : {}}>
           <div className="w-8 h-8 rounded-full bg-indigo-500/10 flex items-center justify-center text-lg">🎉</div>
           <div className="flex-1">
             <h5 className="font-bold text-sm">{t("Invoice Created Successfully!", "বিল তৈরি সফল হয়েছে!")}</h5>
             <p className="text-sm opacity-80">{t("Click Print to get a receipt copy.", "প্রিন্ট বাটনে ক্লিক করুন।")}</p>
           </div>
-          <button onClick={() => viewInvoiceLog(invoices[0])} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-2.5 py-1 rounded uppercase tracking-wider ">{t("View", "দেখুন")}</button>
+          <button onClick={() => viewInvoiceLog(invoices[0])} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-2.5 py-1 rounded uppercase tracking-wider transition">{t("View", "দেখুন")}</button>
           <button onClick={() => setShowSuccessAlert(false)} className={`text-sm font-bold px-1.5 ${isDarkMode ? 'text-slate-400 hover:text-red-400' : 'text-slate-400 hover:text-red-500'}`}>✕</button>
         </div>
       )}
 
       {/* TOP HEADER */}
       <header
-        className={`border-b sticky top-0 z-40  px-4 py-2.5 flex items-center justify-between  print:hidden ${isDarkMode ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}
-        style={isCustomTheme ? { backgroundColor: themeToken('--theme-bg2'), borderBottomColor: themeToken('--theme-border') } : {}}
+        className={`border-b sticky top-0 z-40 backdrop-blur-md px-4 py-2.5 flex items-center justify-between transition print:hidden ${isDarkMode ? 'bg-slate-900/90 border-slate-800' : 'bg-white/90 border-slate-200'}`}
+        style={isCustomTheme ? { backgroundColor: (activeThemeStyle as any)['--theme-bg2'] + 'f0', borderBottomColor: (activeThemeStyle as any)['--theme-border'] } : {}}
       >
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-500 to-emerald-400 flex items-center justify-center text-white shadow-sm font-black text-sm overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={36} height={36} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-500 to-emerald-400 flex items-center justify-center text-white shadow-sm font-black text-sm overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
           <div>
             <h1 className="font-black text-sm tracking-tight uppercase flex items-center gap-1.5">
               <span className="truncate max-w-[100px] sm:max-w-[180px] md:max-w-none">{pharmacyName}</span>
@@ -7761,17 +8703,17 @@ export default function Home() {
         <div className="flex items-center gap-2 text-sm">
           {/* Cloud Sync Status Badge */}
           {isFirebaseConfigured() && syncStatus !== 'idle' && (
-            <div className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl text-sm font-bold border  ${syncStatus === 'syncing' ? (isDarkMode ? 'bg-blue-500/20 border-blue-500/40 text-blue-400' : 'bg-blue-50 border-blue-200 text-blue-600') :
-                syncStatus === 'synced' ? (isDarkMode ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400' : 'bg-emerald-50 border-emerald-200 text-emerald-600') :
-                  (isDarkMode ? 'bg-amber-500/20 border-amber-500/40 text-amber-400' : 'bg-amber-50 border-amber-200 text-amber-600')
+            <div className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl text-sm font-bold border transition ${syncStatus === 'syncing' ? (isDarkMode ? 'bg-blue-500/20 border-blue-500/40 text-blue-400' : 'bg-blue-50 border-blue-200 text-blue-600') :
+              syncStatus === 'synced' ? (isDarkMode ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400' : 'bg-emerald-50 border-emerald-200 text-emerald-600') :
+                (isDarkMode ? 'bg-amber-500/20 border-amber-500/40 text-amber-400' : 'bg-amber-50 border-amber-200 text-amber-600')
               }`}>
-              {syncStatus === 'syncing' ? <><span aria-hidden="true">⟳</span> {t("Syncing...", "সিঙ্ক...")}</> :
+              {syncStatus === 'syncing' ? <><span style={{ animation: 'spin-slow 1s linear infinite', display: 'inline-block' }}>⟳</span> {t("Syncing...", "সিঙ্ক...")}</> :
                 syncStatus === 'synced' ? <>☁️ {t("Synced", "সিঙ্কড")}</> :
                   <>⚠️ {t("Offline", "অফলাইন")}</>}
             </div>
           )}
           {!isFirebaseConfigured() && (
-            <div title={t("Firebase not configured — app cannot save or load data!", "Firebase সেটআপ হয়নি — অ্যাপ ডেটা সেভ বা লোড করতে পারবে না!")} className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl text-sm font-bold border cursor-help ${isDarkMode ? 'bg-red-900 border-red-700 text-red-400' : 'bg-red-50 border-red-200 text-red-500'}`}>
+            <div title={t("Firebase not configured — app cannot save or load data!", "Firebase সেটআপ হয়নি — অ্যাপ ডেটা সেভ বা লোড করতে পারবে না!")} className={`hidden sm:flex items-center gap-1 px-2 py-1 rounded-xl text-sm font-bold border cursor-help ${isDarkMode ? 'bg-red-900/40 border-red-700 text-red-400' : 'bg-red-50 border-red-200 text-red-500'}`}>
               ⚠️ {t("Not configured", "সেটআপ হয়নি")}
             </div>
           )}
@@ -7783,27 +8725,27 @@ export default function Home() {
 
           {/* Language Toggle */}
           <div className={`flex items-center p-0.5 rounded-xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'}`}>
-            <button onClick={() => handleLanguageChange("en")} className={`px-1.5 sm:px-2 py-1 rounded-lg text-xs sm:text-sm font-black  ${language === "en" ? 'bg-indigo-500 text-white' : 'text-slate-400'}`}>EN</button>
-            <button onClick={() => handleLanguageChange("bn")} className={`px-1.5 sm:px-2 py-1 rounded-lg text-xs sm:text-sm font-black  ${language === "bn" ? 'bg-indigo-500 text-white' : 'text-slate-400'}`}>বাং</button>
+            <button onClick={() => handleLanguageChange("en")} className={`px-1.5 sm:px-2 py-1 rounded-lg text-xs sm:text-sm font-black transition ${language === "en" ? 'bg-indigo-500 text-white' : 'text-slate-400'}`}>EN</button>
+            <button onClick={() => handleLanguageChange("bn")} className={`px-1.5 sm:px-2 py-1 rounded-lg text-xs sm:text-sm font-black transition ${language === "bn" ? 'bg-indigo-500 text-white' : 'text-slate-400'}`}>বাং</button>
           </div>
 
-          <button onClick={() => handleToggleTheme(!isDarkMode)} className={`p-1.5 rounded-xl border  ${isDarkMode ? 'bg-slate-800 border-slate-700 text-amber-400 hover:bg-slate-700' : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'}`} title={`Theme: ${themeMode}`}>
+          <button onClick={() => handleToggleTheme(!isDarkMode)} className={`p-1.5 rounded-xl border transition ${isDarkMode ? 'bg-slate-800 border-slate-700 text-amber-400 hover:bg-slate-700' : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'}`} title={`Theme: ${themeMode}`}>
             {themeMode === 'light' ? "🌙" : themeMode === 'dark' ? "☀️" : themeMode === 'ocean' ? "🌊" : themeMode === 'forest' ? "🌿" : themeMode === 'royal' ? "👑" : themeMode === 'sunset' ? "🌅" : themeMode === 'cherry' ? "🌸" : themeMode === 'midnight' ? "🌌" : themeMode === 'nordic' ? "❄️" : themeMode === 'lava' ? "🌋" : themeMode === 'glacier' ? "🏔️" : "🎨"}
           </button>
 
           <div className={`text-right hidden sm:block text-sm ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
             <span className="font-bold">{currentUserRole}</span>
-            <span className="block font-mono text-indigo-500  font-black text-sm"><LiveTimeText /></span>
+            <span className="block font-mono text-indigo-500 animate-clock font-black text-sm"><LiveTimeText /></span>
             <span className="block font-mono text-sm opacity-70"><LiveDateText /></span>
           </div>
 
-          <button onClick={handleLogout} className="bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl  uppercase"><span className="hidden sm:inline">{t("Logout", "লগআউট")}</span><span className="sm:hidden">✕</span></button>
+          <button onClick={handleLogout} className="bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl transition uppercase"><span className="hidden sm:inline">{t("Logout", "লগআউট")}</span><span className="sm:hidden">✕</span></button>
         </div>
       </header>
 
       {/* Creator's notice — shown to Admin & Staff */}
       {creatorNotice && (
-        <div className={`px-4 py-2 text-sm font-semibold flex items-center gap-2 print:hidden ${isDarkMode ? 'bg-amber-950 text-amber-300 border-b border-amber-800' : 'bg-amber-50 text-amber-700 border-b border-amber-200'}`}>
+        <div className={`px-4 py-2 text-sm font-semibold flex items-center gap-2 print:hidden ${isDarkMode ? 'bg-amber-950/40 text-amber-300 border-b border-amber-800' : 'bg-amber-50 text-amber-700 border-b border-amber-200'}`}>
           <span>📢</span><span>{creatorNotice}</span>
         </div>
       )}
@@ -7835,7 +8777,7 @@ export default function Home() {
                 item: (active: boolean): React.CSSProperties => ({
                   display: 'flex', alignItems: 'center', gap: '9px', padding: '8px 10px',
                   borderRadius: '7px', cursor: 'pointer', border: 'none', width: '100%', textAlign: 'left' as const,
-                  fontSize: '13px', fontWeight: active ? 700 : 600,
+                  fontSize: '13px', fontWeight: active ? 700 : 600, transition: 'background 0.13s, color 0.13s',
                   background: active ? 'rgba(99,102,241,0.25)' : 'transparent',
                   color: active ? '#c7d2fe' : '#cbd5e1',
                 }),
@@ -7843,19 +8785,20 @@ export default function Home() {
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px',
                   padding: '7px 10px 7px 32px', borderRadius: '6px', cursor: 'pointer', border: 'none',
                   width: '100%', textAlign: 'left' as const, fontSize: '12.5px', fontWeight: active ? 700 : 600,
+                  transition: 'background 0.13s, color 0.13s',
                   background: active ? 'rgba(99,102,241,0.22)' : 'transparent',
                   color: active ? '#c7d2fe' : '#94a3b8',
                 }),
-                group: (active: boolean): React.CSSProperties => ({
+                group: (active: boolean, open: boolean): React.CSSProperties => ({
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '9px',
                   padding: '8px 10px', borderRadius: '7px', cursor: 'pointer', border: 'none', width: '100%',
                   textAlign: 'left' as const, fontSize: '13px', fontWeight: 700,
                   background: active ? 'rgba(255,255,255,0.07)' : 'transparent',
-                  color: active ? '#f1f5f9' : '#94a3b8',
+                  color: active ? '#f1f5f9' : '#94a3b8', transition: 'background 0.13s, color 0.13s',
                 }),
                 sectionLabel: { fontSize: '10px', fontWeight: 800, color: '#475569', textTransform: 'uppercase' as const, letterSpacing: '0.12em', padding: '12px 10px 4px', userSelect: 'none' as const },
                 badge: (color: string): React.CSSProperties => ({ fontSize: '10px', fontWeight: 700, padding: '1px 6px', borderRadius: '10px', background: color, color: '#fff', minWidth: '18px', textAlign: 'center' as const, flexShrink: 0 }),
-                chevron: (open: boolean): React.CSSProperties => ({ transform: open ? 'rotate(180deg)' : 'rotate(0deg)', flexShrink: 0, color: '#64748b' }),
+                chevron: (open: boolean): React.CSSProperties => ({ transition: 'transform 0.2s', transform: open ? 'rotate(180deg)' : 'rotate(0deg)', flexShrink: 0, color: '#64748b' }),
               };
 
               const Icon = {
@@ -7922,7 +8865,7 @@ export default function Home() {
                 {/* INVENTORY GROUP */}
                 {(checkShouldRenderTabOption("inventory") || checkShouldRenderTabOption("procurement")) && (<>
                   <div style={S.sectionLabel}>{t("Inventory", "ইনভেন্টরি")}</div>
-                  <button style={S.group(inventoryActive)} onClick={() => toggleGroup("inventory")}>
+                  <button style={S.group(inventoryActive, invOpen)} onClick={() => toggleGroup("inventory")}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span style={{ color: inventoryActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.inv}</span>
                       <span>{t("Stock", "স্টক")}</span>
@@ -7953,7 +8896,7 @@ export default function Home() {
                 {/* PURCHASES GROUP */}
                 {(checkShouldRenderTabOption("purchase_history") || checkShouldRenderTabOption("company_purchase_history_view")) && (<>
                   <div style={S.sectionLabel}>{t("Purchases", "ক্রয়")}</div>
-                  <button style={S.group(purchasesActive)} onClick={() => toggleGroup("purchases")}>
+                  <button style={S.group(purchasesActive, purOpen)} onClick={() => toggleGroup("purchases")}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span style={{ color: purchasesActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.purch}</span>
                       <span>{t("Purchase History", "ক্রয় ইতিহাস")}</span>
@@ -7979,7 +8922,7 @@ export default function Home() {
                 {/* SALES & DUE GROUP */}
                 {(checkShouldRenderTabOption("invoices") || checkShouldRenderTabOption("due_list_view") || checkShouldRenderTabOption("monthly_due_view") || checkShouldRenderTabOption("due_collection_view") || checkShouldRenderTabOption("returns") || checkShouldRenderTabOption("expense_tracker")) && (<>
                   <div style={S.sectionLabel}>{t("Finance", "ফিন্যান্স")}</div>
-                  <button style={S.group(salesActive)} onClick={() => toggleGroup("sales")}>
+                  <button style={S.group(salesActive, salOpen)} onClick={() => toggleGroup("sales")}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span style={{ color: salesActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.invoice}</span>
                       <span>{t("Sales & Due", "বিক্রয় ও বাকি")}</span>
@@ -8027,7 +8970,7 @@ export default function Home() {
                 {/* REPORTS GROUP */}
                 {(checkShouldRenderTabOption("report_view") || checkShouldRenderTabOption("closing_report") || checkShouldRenderTabOption("daily_report") || checkShouldRenderTabOption("monthly_report")) && (<>
                   <div style={S.sectionLabel}>{t("Reports", "রিপোর্ট")}</div>
-                  <button style={S.group(reportsActive)} onClick={() => toggleGroup("reports")}>
+                  <button style={S.group(reportsActive, repOpen)} onClick={() => toggleGroup("reports")}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span style={{ color: reportsActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.report}</span>
                       <span>{t("Reports", "রিপোর্ট")}</span>
@@ -8070,7 +9013,7 @@ export default function Home() {
                 {/* ADMIN GROUP */}
                 {currentUserRole === "ADMIN" && (<>
                   {!checkShouldRenderTabOption("settings") && <div style={S.sectionLabel}>{t("System", "সিস্টেম")}</div>}
-                  <button style={S.group(adminActive)} onClick={() => toggleGroup("admin")}>
+                  <button style={S.group(adminActive, admOpen)} onClick={() => toggleGroup("admin")}>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                       <span style={{ color: adminActive ? '#e2e8f0' : '#475569', flexShrink: 0 }}>{Icon.perm}</span>
                       <span>{t("Administration", "অ্যাডমিন")}</span>
@@ -8114,111 +9057,111 @@ export default function Home() {
           </div>
         </nav>
 
-        {/* Mobile menu drawer */}
+        {/* MOBILE FULL MENU DRAWER — slides up when mobileMenuOpen */}
         {mobileMenuOpen && (
           <div className="md:hidden fixed inset-0 z-50 flex flex-col justify-end print:hidden" onClick={() => setMobileMenuOpen(false)}>
-            <div className="absolute inset-0 bg-black/50 " />
+            <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
             <div
-              className={`relative rounded-t-2xl border-t p-4 pb-6 max-h-[80vh] overflow-y-auto ${isDarkMode ? 'bg-slate-900  border-slate-700/40' : 'bg-white  border-white/40'}`}
-              style={isCustomTheme ? { backgroundColor: themeToken('--theme-bg2'), borderTopColor: themeToken('--theme-border') } : {}}
+              className={`relative rounded-t-2xl border-t p-4 pb-6 max-h-[80vh] overflow-y-auto ${isDarkMode ? 'bg-slate-900/50 backdrop-blur-2xl border-slate-700/40' : 'bg-white/60 backdrop-blur-2xl border-white/40'}`}
+              style={isCustomTheme ? { backgroundColor: (activeThemeStyle as any)['--theme-bg2'], borderTopColor: (activeThemeStyle as any)['--theme-border'] } : {}}
               onClick={e => e.stopPropagation()}
             >
               {/* Drawer handle */}
-              <div className="w-10 h-1 rounded-full bg-slate-400 mx-auto mb-4" />
+              <div className="w-10 h-1 rounded-full bg-slate-400/40 mx-auto mb-4" />
               <p className="text-xs font-black uppercase tracking-widest text-slate-400 mb-3 px-1">{t("All Menus", "সব মেনু")}</p>
               <div className="grid grid-cols-3 gap-2">
                 {checkShouldRenderTabOption("pos") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("pos"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "pos" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("pos"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "pos" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">🛒</span><span>{t("Sell", "বিক্রয়")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("analytics") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("analytics"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "analytics" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("analytics"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "analytics" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">📊</span><span>{t("Dashboard", "ড্যাশবোর্ড")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("inventory") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("inventory"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "inventory" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("inventory"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "inventory" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">📦</span><span>{t("Stock", "স্টক")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("procurement") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("procurement"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "procurement" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("procurement"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "procurement" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">📥</span><span>{t("Stock In", "মাল কিনুন")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("procurement") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("new_product"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "new_product" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("new_product"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "new_product" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">➕</span><span>{t("New Product", "নতুন পণ্য")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("purchase_history") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("purchase_history"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "purchase_history" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("purchase_history"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "purchase_history" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">🧾</span><span>{t("Purchase Hist.", "ক্রয় ইতিহাস")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("company_purchase_history_view") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("company_purchase_history"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "company_purchase_history" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("company_purchase_history"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "company_purchase_history" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">🏭</span><span>{t("Company Hist.", "কোম্পানি ইতিহাস")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("invoices") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("invoices"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "invoices" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("invoices"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "invoices" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">🧾</span><span>{t("Invoices", "রশিদ")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("due_list_view") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("due_list"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "due_list" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("due_list"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "due_list" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">💳</span><span>{t("Due List", "বাকি তালিকা")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("monthly_due_view") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("monthly_due"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "monthly_due" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("monthly_due"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "monthly_due" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">🗓️</span><span>{t("Monthly Due", "মাসিক বাকি")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("due_collection_view") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("due_collection"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "due_collection" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("due_collection"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "due_collection" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">📒</span><span>{t("Due Collection", "বাকি আদায়")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("report_view") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("report"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "report" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("report"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "report" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">📋</span><span>{t("Report", "রিপোর্ট")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("returns") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("returns"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "returns" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("returns"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "returns" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">🔄</span><span>{t("Returns", "ফেরত")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("expense_tracker") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("expense_tracker"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "expense_tracker" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("expense_tracker"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "expense_tracker" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">💸</span><span>{t("Expenses", "খরচ")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("settings") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("settings"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "settings" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("settings"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "settings" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">⚙️</span><span>{t("Settings", "সেটিংস")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("closing_report") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("closing_report"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "closing_report" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("closing_report"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "closing_report" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">📅</span><span>{t("Closing", "ক্লোজিং")}</span>
                   </button>
                 )}
                 {checkShouldRenderTabOption("ai_assistant") && (
-                  <button onClick={() => { playSound('tab'); navigateTab("ai_assistant"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "ai_assistant" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("ai_assistant"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "ai_assistant" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">🤖</span><span>{t("AI", "এআই")}</span>
                   </button>
                 )}
                 {currentUserRole === "ADMIN" && (
-                  <button onClick={() => { playSound('tab'); navigateTab("modules_menu"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "modules_menu" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("modules_menu"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "modules_menu" ? 'bg-indigo-500 text-white border-indigo-500' : isDarkMode ? 'bg-slate-800 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                     <span className="text-xl">🛡️</span><span>{t("Permissions", "অনুমতি")}</span>
                   </button>
                 )}
                 {currentUserRole === "ADMIN" && (
-                  <button onClick={() => { playSound('tab'); navigateTab("reconciliation"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border  ${activeTab === "reconciliation" ? 'bg-red-600 text-white border-red-600' : isDarkMode ? 'bg-slate-800 border-slate-700 text-red-400' : 'bg-red-50 border-red-200 text-red-600'}`}>
+                  <button onClick={() => { playSound('tab'); navigateTab("reconciliation"); setMobileMenuOpen(false); }} className={`flex flex-col items-center gap-1 p-3 rounded-xl text-xs font-bold border transition ${activeTab === "reconciliation" ? 'bg-red-600 text-white border-red-600' : isDarkMode ? 'bg-slate-800 border-slate-700 text-red-400' : 'bg-red-50 border-red-200 text-red-600'}`}>
                     <span className="text-xl">🔍</span><span>{t("Reconcile", "সমন্বয়")}</span>
                   </button>
                 )}
@@ -8229,41 +9172,41 @@ export default function Home() {
         )}
 
         {/* MOBILE BOTTOM NAVIGATION — visible only on mobile (md: hidden) */}
-        <nav className={`md:hidden fixed bottom-0 left-0 right-0 z-40 border-t flex items-center justify-around px-1 py-1 print:hidden ${isDarkMode ? 'bg-slate-900  border-slate-800/40' : 'bg-white  border-white/40'}`} style={isCustomTheme ? { backgroundColor: themeToken('--theme-bg2'), borderTopColor: themeToken('--theme-border') } : {}}>
+        <nav className={`md:hidden fixed bottom-0 left-0 right-0 z-40 border-t flex items-center justify-around px-1 py-1 print:hidden ${isDarkMode ? 'bg-slate-900/50 backdrop-blur-2xl border-slate-800/40' : 'bg-white/60 backdrop-blur-2xl border-white/40'}`} style={isCustomTheme ? { backgroundColor: (activeThemeStyle as any)['--theme-bg2'], borderTopColor: (activeThemeStyle as any)['--theme-border'] } : {}}>
           {checkShouldRenderTabOption("pos") && (
-            <button onClick={() => { playSound('tab'); navigateTab("pos"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold  relative ${activeTab === "pos" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            <button onClick={() => { playSound('tab'); navigateTab("pos"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold transition relative ${activeTab === "pos" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               <span className="text-lg">🛒</span>
               <span>{t("Sell", "বিক্রয়")}</span>
               {cart.length > 0 && <span className="absolute -top-0.5 right-0.5 bg-red-500 text-white text-xs w-4 h-4 rounded-full flex items-center justify-center font-black">{cart.length > 9 ? '9+' : cart.length}</span>}
             </button>
           )}
           {checkShouldRenderTabOption("analytics") && (
-            <button onClick={() => { playSound('tab'); navigateTab("analytics"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold  ${activeTab === "analytics" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            <button onClick={() => { playSound('tab'); navigateTab("analytics"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold transition ${activeTab === "analytics" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               <span className="text-lg">📊</span>
               <span>{t("Dash", "ড্যাশ")}</span>
             </button>
           )}
           {checkShouldRenderTabOption("inventory") && (
-            <button onClick={() => { playSound('tab'); navigateTab("inventory"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold  ${activeTab === "inventory" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            <button onClick={() => { playSound('tab'); navigateTab("inventory"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold transition ${activeTab === "inventory" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               <span className="text-lg">📦</span>
               <span>{t("Stock", "স্টক")}</span>
             </button>
           )}
           {checkShouldRenderTabOption("procurement") && (
-            <button onClick={() => { playSound('tab'); navigateTab("procurement"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold  ${activeTab === "procurement" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            <button onClick={() => { playSound('tab'); navigateTab("procurement"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold transition ${activeTab === "procurement" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               <span className="text-lg">📥</span>
               <span>{t("Stock In", "মাল")}</span>
             </button>
           )}
           {checkShouldRenderTabOption("due_list_view") && (
-            <button onClick={() => { playSound('tab'); navigateTab("due_list"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold  relative ${activeTab === "due_list" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            <button onClick={() => { playSound('tab'); navigateTab("due_list"); }} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold transition relative ${activeTab === "due_list" ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
               <span className="text-lg">💳</span>
               <span>{t("Due", "বাকি")}</span>
               {dueList.length > 0 && <span className="absolute -top-0.5 right-0.5 bg-red-500 text-white text-xs w-4 h-4 rounded-full flex items-center justify-center font-black">{dueList.length > 9 ? '9+' : dueList.length}</span>}
             </button>
           )}
           {/* "More" button — always visible, opens full menu drawer */}
-          <button onClick={() => setMobileMenuOpen(true)} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold  ${mobileMenuOpen ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+          <button onClick={() => setMobileMenuOpen(true)} className={`flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl text-xs font-bold transition ${mobileMenuOpen ? 'text-indigo-500' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
             <span className="text-lg">☰</span>
             <span>{t("More", "আরো")}</span>
           </button>
@@ -8276,18 +9219,18 @@ export default function Home() {
               TAB 1: POS / SELL
           ========================================================= */}
           {activeTab === "pos" && checkShouldRenderTabOption("pos") && (
-            <div key="pos-tab" className=" flex flex-col lg:grid lg:grid-cols-12 gap-3">
+            <div key="pos-tab" className="animate-tab-content flex flex-col lg:grid lg:grid-cols-12 gap-3">
 
               {/* Mobile POS split-tab switcher — only visible on small screens */}
               <div className={`lg:hidden flex rounded-xl overflow-hidden border text-sm font-black ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'}`}>
                 <button
-                  onClick={() => (document.getElementById('pos-products') as HTMLElement).scrollIntoView({ behavior: 'auto', block: 'nearest' })}
+                  onClick={() => (document.getElementById('pos-products') as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
                   className="flex-1 py-2.5 flex items-center justify-center gap-1.5 bg-indigo-500 text-white"
                 >
                   🔍 {t("Products", "পণ্য")} <span className="bg-white/20 px-1.5 py-0.5 rounded text-xs">{filteredMedicines.length}</span>
                 </button>
                 <button
-                  onClick={() => (document.getElementById('pos-cart') as HTMLElement).scrollIntoView({ behavior: 'auto', block: 'nearest' })}
+                  onClick={() => (document.getElementById('pos-cart') as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'nearest' })}
                   className={`flex-1 py-2.5 flex items-center justify-center gap-1.5 ${cart.length > 0 ? 'bg-indigo-500 text-white' : isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}
                 >
                   🛒 {t("Cart", "কার্ট")} {cart.length > 0 && <span className={`px-1.5 py-0.5 rounded text-xs ${cart.length > 0 ? 'bg-white/20' : 'bg-slate-500/10'}`}>{cart.length}</span>}
@@ -8296,7 +9239,7 @@ export default function Home() {
 
               {/* Left: Product Search */}
               <div id="pos-products" className="lg:col-span-7 flex flex-col gap-3">
-                <div className={`ccard cc-teal p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200 shadow-sm'}`}>
+                <div className={`ccard cc-teal p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <div className="flex gap-2 flex-wrap">
                     <SearchBox
                       onSearch={setSearchTerm}
@@ -8325,6 +9268,8 @@ export default function Home() {
                       activeThreshold={activeThreshold}
                       outText={t("Out", "শেষ")}
                       expText={t("Exp", "মেয়াদ")}
+                      outLabel="out"
+                      expLabel="exp"
                     />
                   ))}
                   {!searchTerm.trim() && selectedCategory === "All" && (
@@ -8345,12 +9290,12 @@ export default function Home() {
 
               {/* Right: Cart */}
               <div id="pos-cart" className="lg:col-span-5">
-                <div className={`ccard cc-indigo p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200 shadow-sm'}`}>
+                <div className={`ccard cc-indigo p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200 shadow-sm'}`}>
                   <div className="flex items-center justify-between mb-3">
                     <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">🛒 {t("Cart", "কার্ট")} ({cart.length})</h3>
                     <button
                       onClick={() => setShowCustomerPanel(p => !p)}
-                      className={`flex items-center gap-1.5 text-xs font-black px-2.5 py-1.5 rounded-xl border  ${selectedExistingDue ? 'bg-red-500 border-red-600 text-white' : customerName ? 'bg-indigo-500 border-indigo-600 text-white' : isDarkMode ? 'bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}
+                      className={`flex items-center gap-1.5 text-xs font-black px-2.5 py-1.5 rounded-xl border transition ${selectedExistingDue ? 'bg-red-500 border-red-600 text-white' : customerName ? 'bg-indigo-500 border-indigo-600 text-white' : isDarkMode ? 'bg-slate-800 border-slate-600 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50'}`}
                     >
                       👤 {t("Customer", "গ্রাহক")}
                       {selectedExistingDue && <span className="ml-1 font-mono">{selectedExistingDue.totalDue.toFixed(0)}৳ {t("due", "বাকি")}</span>}
@@ -8376,9 +9321,9 @@ export default function Home() {
                       />
                       {/* Customer suggestions from invoices + due list (memoized — see customerNameSuggestions) */}
                       {customerNameSuggestions.length > 0 && (
-                        <div className={`absolute z-30 left-0 right-0 top-full mt-0.5 rounded-xl border shadow-sm overflow-hidden ${isDarkMode ? 'bg-slate-900  border-slate-700/40' : 'bg-white  border-white/40'}`}>
+                        <div className={`absolute z-30 left-0 right-0 top-full mt-0.5 rounded-xl border shadow-sm overflow-hidden ${isDarkMode ? 'bg-slate-900/50 backdrop-blur-2xl border-slate-700/40' : 'bg-white/60 backdrop-blur-2xl border-white/40'}`}>
                           {customerNameSuggestions.map((c, i) => {
-                            const due = dueList.find((d) => d.customerName.toLowerCase() === c.name.toLowerCase());
+                            const due = dueList.find((d: any) => d.customerName.toLowerCase() === c.name.toLowerCase());
                             return (
                               <button
                                 key={i}
@@ -8388,7 +9333,7 @@ export default function Home() {
                                   if (due) setSelectedExistingDue(due);
                                   setShowCustomerSuggestions(false);
                                 }}
-                                className={`w-full text-left px-3 py-2 text-sm flex justify-between items-center hover:bg-indigo-500/10  ${isDarkMode ? 'text-white' : 'text-slate-800'}`}
+                                className={`w-full text-left px-3 py-2 text-sm flex justify-between items-center hover:bg-indigo-500/10 transition ${isDarkMode ? 'text-white' : 'text-slate-800'}`}
                               >
                                 <span>
                                   <span className="font-bold">{c.name}</span>
@@ -8421,9 +9366,9 @@ export default function Home() {
                       />
                       {/* Phone suggestions (memoized — see customerPhoneSuggestions) */}
                       {customerPhoneSuggestions.length > 0 && (
-                        <div className={`absolute z-30 left-0 right-0 top-full mt-0.5 rounded-xl border shadow-sm overflow-hidden ${isDarkMode ? 'bg-slate-900  border-slate-700/40' : 'bg-white  border-white/40'}`}>
+                        <div className={`absolute z-30 left-0 right-0 top-full mt-0.5 rounded-xl border shadow-sm overflow-hidden ${isDarkMode ? 'bg-slate-900/50 backdrop-blur-2xl border-slate-700/40' : 'bg-white/60 backdrop-blur-2xl border-white/40'}`}>
                           {customerPhoneSuggestions.map((c, i) => {
-                            const due = dueList.find((d) => d.phone === c.phone);
+                            const due = dueList.find((d: any) => d.phone === c.phone);
                             return (
                               <button
                                 key={i}
@@ -8433,7 +9378,7 @@ export default function Home() {
                                   if (due) setSelectedExistingDue(due);
                                   setShowPhoneSuggestions(false);
                                 }}
-                                className={`w-full text-left px-3 py-2 text-sm flex justify-between items-center hover:bg-indigo-500/10  ${isDarkMode ? 'text-white' : 'text-slate-800'}`}
+                                className={`w-full text-left px-3 py-2 text-sm flex justify-between items-center hover:bg-indigo-500/10 transition ${isDarkMode ? 'text-white' : 'text-slate-800'}`}
                               >
                                 <span>
                                   <span className="font-mono font-bold">{c.phone}</span>
@@ -8453,7 +9398,7 @@ export default function Home() {
 
                   {/* Previous due alert */}
                   {selectedExistingDue && (
-                    <div className={`mb-3 px-3 py-2 rounded-xl border text-sm flex items-center justify-between ${isDarkMode ? 'bg-red-950 border-red-700' : 'bg-white border-slate-200'}`}>
+                    <div className={`mb-3 px-3 py-2 rounded-xl border text-sm flex items-center justify-between ${isDarkMode ? 'bg-red-950/50 border-red-700' : 'bg-white border-slate-200'}`}>
                       <span className={isDarkMode ? 'text-red-300' : 'text-red-700'}>⚠️ {t("Previous due:", "আগের বাকি:")} <strong className="font-mono">{selectedExistingDue.totalDue.toFixed(1)} {currencySymbol}</strong></span>
                       <button onClick={() => { setSelectedExistingDue(null); }} className="text-slate-400 hover:text-red-500 text-xs font-bold">✕</button>
                     </div>
@@ -8519,7 +9464,7 @@ export default function Home() {
                     </div>
                   )}
 
-                  <button onClick={handleCheckoutIntent} disabled={cart.length === 0} className="w-full bg-gradient-to-r from-indigo-500 to-emerald-500 text-white text-sm font-black py-2.5 rounded-xl uppercase tracking-wider shadow-sm hover:from-indigo-600 hover:to-emerald-600  disabled:opacity-40">
+                  <button onClick={handleCheckoutIntent} disabled={cart.length === 0} className="w-full bg-gradient-to-r from-indigo-500 to-emerald-500 text-white text-sm font-black py-2.5 rounded-xl uppercase tracking-wider shadow-sm hover:from-indigo-600 hover:to-emerald-600 transition disabled:opacity-40">
                     🚀 {t("Create Invoice", "বিল তৈরি করুন")}
                   </button>
                 </div>
@@ -8531,6 +9476,7 @@ export default function Home() {
               TAB 2: DASHBOARD / ANALYTICS  — Pro Edition v3
           ========================================================= */}
           {activeTab === "analytics" && checkShouldRenderTabOption("analytics") && (() => {
+            const bg = isDarkMode ? '#0f172a' : '#f8fafc';
             const card = isDarkMode ? '#1e293b' : '#ffffff';
             const border = isDarkMode ? '#334155' : '#e2e8f0';
             const divClr = isDarkMode ? '#1e293b' : '#f1f5f9';
@@ -8540,7 +9486,12 @@ export default function Home() {
             const inputBg = isDarkMode ? '#0f172a' : '#f8fafc';
 
             // SVG icon components
-            const IconCircle = ({ children, bg, size = 36 }: { children: React.ReactNode; bg: string; size?: number }) => (
+            const Icon = ({ d, size = 16, color = 'currentColor', strokeWidth = 1.8, fill = 'none' }: any) => (
+              <svg width={size} height={size} viewBox="0 0 24 24" fill={fill} stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
+                {Array.isArray(d) ? d.map((seg: string, i: number) => <path key={i} d={seg} />) : <path d={d} />}
+              </svg>
+            );
+            const IconCircle = ({ children, bg, size = 36 }: any) => (
               <div style={{ width: size, height: size, borderRadius: 10, background: bg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 {children}
               </div>
@@ -8564,7 +9515,7 @@ export default function Home() {
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: '#16a34a', background: isDarkMode ? 'rgba(34,197,94,0.08)' : '#f0fdf4', border: '1px solid rgba(34,197,94,0.25)', borderRadius: 8, padding: '6px 12px' }}>
-                      <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', display: 'inline-block', animation: 'pulse 2s infinite' }}></span>
                       {t("Live", "লাইভ")}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, color: ts, background: card, border: `1px solid ${border}`, borderRadius: 8, padding: '6px 12px' }}>
@@ -8618,7 +9569,7 @@ export default function Home() {
                             {yesterdaySale > 0 && <span style={{ fontSize: 10, color: ts, fontFamily: 'monospace' }}>({currencySymbol}{yesterdaySale.toLocaleString()})</span>}
                           </div>
                           <div style={{ height: 3, borderRadius: 4, background: isDarkMode ? '#334155' : '#e2e8f0' }}>
-                            <div style={{ height: '100%', width: `${barPct}%`, borderRadius: 4, background: 'linear-gradient(90deg,#3b82f6,#60a5fa)' }}></div>
+                            <div style={{ height: '100%', width: `${barPct}%`, borderRadius: 4, background: 'linear-gradient(90deg,#3b82f6,#60a5fa)', transition: 'width 1s ease' }}></div>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5 }}>
                             <span style={{ fontSize: 10, color: tm }}>{t("vs 7-day peak", "৭ দিনের সর্বোচ্চের তুলনায়")}</span>
@@ -8651,7 +9602,7 @@ export default function Home() {
                         const curY = now.getFullYear(), curM = now.getMonth();
                         const prevM = curM === 0 ? 11 : curM - 1;
                         const prevY = curM === 0 ? curY - 1 : curY;
-                        const lastMonthSales = invoices.reduce((s: number, inv) => {
+                        const lastMonthSales = invoices.reduce((s: number, inv: any) => {
                           const d = parseCustomDateString(inv.dateString);
                           return (d.getFullYear() === prevY && d.getMonth() === prevM) ? s + (inv.finalBill || 0) : s;
                         }, 0);
@@ -8678,7 +9629,7 @@ export default function Home() {
                             {lastMonthSales > 0 && <span style={{ fontSize: 10, color: ts, fontFamily: 'monospace' }}>({currencySymbol}{lastMonthSales >= 100000 ? (lastMonthSales / 1000).toFixed(1) + 'k' : lastMonthSales.toLocaleString()})</span>}
                           </div>
                           <div style={{ height: 3, borderRadius: 4, background: isDarkMode ? '#334155' : '#e2e8f0' }}>
-                            <div style={{ height: '100%', width: `${barPct}%`, borderRadius: 4, background: 'linear-gradient(90deg,#22c55e,#4ade80)' }}></div>
+                            <div style={{ height: '100%', width: `${barPct}%`, borderRadius: 4, background: 'linear-gradient(90deg,#22c55e,#4ade80)', transition: 'width 1s ease' }}></div>
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5 }}>
                             <span style={{ fontSize: 10, color: tm }}>{t("vs last month", "গত মাসের তুলনায়")}</span>
@@ -8713,7 +9664,7 @@ export default function Home() {
                         <span style={{ fontSize: 11, color: tm }}>{t("profit rate", "লাভের হার")}</span>
                       </div>
                       <div style={{ height: 3, borderRadius: 4, background: isDarkMode ? '#334155' : '#e2e8f0' }}>
-                        <div style={{ height: '100%', width: computedDailySalesAmount > 0 ? `${Math.min(Math.round((computedDailyProfitAmount / computedDailySalesAmount) * 100), 100)}%` : '0%', borderRadius: 4, background: 'linear-gradient(90deg,#f59e0b,#fbbf24)' }}></div>
+                        <div style={{ height: '100%', width: computedDailySalesAmount > 0 ? `${Math.min(Math.round((computedDailyProfitAmount / computedDailySalesAmount) * 100), 100)}%` : '0%', borderRadius: 4, background: 'linear-gradient(90deg,#f59e0b,#fbbf24)', transition: 'width 1s ease' }}></div>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5 }}>
                         <span style={{ fontSize: 10, color: tm }}>{t("Monthly profit", "মাসিক লাভ")}</span>
@@ -8727,8 +9678,8 @@ export default function Home() {
                       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16 }}>
                         <div>
                           <div style={{ fontSize: 11, fontWeight: 700, color: ts, textTransform: 'uppercase', letterSpacing: '0.07em', marginBottom: 10 }}>{t("Outstanding Due", "মোট বাকি")}</div>
-                          <div style={{ fontSize: 30, fontWeight: 800, color: dueList.reduce((s: number, d) => s + (d.totalDue || 0), 0) > 0 ? '#ef4444' : tp, fontFamily: 'monospace', letterSpacing: '-1px', lineHeight: 1 }}>
-                            {currencySymbol}{dueList.reduce((s: number, d) => s + (d.totalDue || 0), 0).toLocaleString()}
+                          <div style={{ fontSize: 30, fontWeight: 800, color: dueList.reduce((s: number, d: any) => s + (d.totalDue || 0), 0) > 0 ? '#ef4444' : tp, fontFamily: 'monospace', letterSpacing: '-1px', lineHeight: 1 }}>
+                            {currencySymbol}{dueList.reduce((s: number, d: any) => s + (d.totalDue || 0), 0).toLocaleString()}
                           </div>
                         </div>
                         <IconCircle bg={isDarkMode ? 'rgba(239,68,68,0.12)' : '#fee2e2'}>
@@ -8787,7 +9738,7 @@ export default function Home() {
                     },
                     checkShouldRenderTabOption("monthly_sale_view") && {
                       label: t("Today Invoices", "আজ ইনভয়েস"),
-                      val: invoices.filter((inv) => { const d = new Date(inv.timestamp || inv.dateString), n = new Date(); return d.getDate() === n.getDate() && d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear(); }).length,
+                      val: invoices.filter((inv: any) => { const d = new Date(inv.timestamp || inv.dateString), n = new Date(); return d.getDate() === n.getDate() && d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear(); }).length,
                       color: '#2563eb', bg: isDarkMode ? 'rgba(37,99,235,0.08)' : '#eff6ff',
                       bord: isDarkMode ? 'rgba(37,99,235,0.2)' : '#bfdbfe',
                       icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></svg>
@@ -8815,7 +9766,7 @@ export default function Home() {
                       bord: isDarkMode ? 'rgba(220,38,38,0.2)' : '#fecaca',
                       icon: <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke={stockOutMedicines.length > 0 ? '#dc2626' : '#059669'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="4.93" y1="4.93" x2="19.07" y2="19.07" /></svg>
                     },
-                  ].filter((item): item is Exclude<typeof item, false> => Boolean(item)).map((item, i: number) => (
+                  ].filter(Boolean).map((item: any, i: number) => (
                     <div key={i} style={{ background: isDarkMode ? card : item.bg, border: `1px solid ${isDarkMode ? border : item.bord}`, borderRadius: 10, padding: '12px 14px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 8 }}>
                         <div style={{ width: 28, height: 28, borderRadius: 7, background: `${item.color}18`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{item.icon}</div>
@@ -8900,10 +9851,11 @@ export default function Home() {
                     </div>
                     <div style={{ fontSize: 12, color: ts, marginBottom: 18 }}>{t("Today's breakdown", "আজকের বিভাজন")}</div>
                     {(() => {
-                      const ti = invoices.filter((inv) => { const d = new Date(inv.timestamp || inv.dateString), n = new Date(); return d.getDate() === n.getDate() && d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear(); });
+                      const ti = invoices.filter((inv: any) => { const d = new Date(inv.timestamp || inv.dateString), n = new Date(); return d.getDate() === n.getDate() && d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear(); });
                       const tot = ti.length, t1 = tot || 1;
-                      const cash = ti.filter((i) => (i.paymentMethod || '').toLowerCase().includes('cash')).length;
-                      const mob = ti.filter((i) => { const p = (i.paymentMethod || '').toLowerCase(); return p.includes('bkash') || p.includes('nagad') || p.includes('rocket') || p.includes('mobile'); }).length;
+                      const cash = ti.filter((i: any) => (i.paymentMethod || '').toLowerCase().includes('cash')).length;
+                      const mob = ti.filter((i: any) => { const p = (i.paymentMethod || '').toLowerCase(); return p.includes('bkash') || p.includes('nagad') || p.includes('rocket') || p.includes('mobile'); }).length;
+                      const due = Math.max(0, tot - cash - mob);
                       const sl = [{ pct: Math.round((cash / t1) * 100), color: '#22c55e', label: 'Cash', icon: '💵' }, { pct: Math.round((mob / t1) * 100), color: '#8b5cf6', label: 'bKash/Nagad', icon: '📱' }, { pct: Math.max(0, 100 - Math.round((cash / t1) * 100) - Math.round((mob / t1) * 100)), color: '#ef4444', label: t('Due', 'বাকি'), icon: '📋' }];
                       const R = 50, cx = 95, cy = 95, C = 2 * Math.PI * R; let off = 0;
                       return (
@@ -8959,7 +9911,7 @@ export default function Home() {
                           {lowStockMedicines.length > 0 && (
                             <button
                               onClick={() => {
-                                const rows = lowStockMedicines.map((m, i: number) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #fde68a;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#92400e;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:800;color:#d97706;">${m.stock}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#b45309;">${m.lowStockAlert || activeThreshold}</td></tr>`).join('');
+                                const rows = lowStockMedicines.map((m: any, i: number) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #fde68a;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#92400e;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:800;color:#d97706;">${m.stock}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#b45309;">${m.lowStockAlert || activeThreshold}</td></tr>`).join('');
                                 const win = window.open('', '_blank', 'width=700,height=900');
                                 if (!win) return;
                                 win.document.write(`<!DOCTYPE html><html><head><title>Low Stock Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#d97706;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#fef3c7;padding:8px 10px;text-align:left;color:#92400e;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>⚠️ ${t('Low Stock Report', 'কম স্টক রিপোর্ট')}</h2><p>${t('Total', 'মোট')}: ${lowStockMedicines.length} ${t('medicines need reorder', 'টি ওষুধ রিঅর্ডার দরকার')} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine', 'ওষুধ')}</th><th>${t('Category', 'ক্যাটাগরি')}</th><th style="text-align:center">${t('Stock', 'স্টক')}</th><th style="text-align:center">${t('Alert Level', 'সতর্ক সীমা')}</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
@@ -8983,7 +9935,7 @@ export default function Home() {
                             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
                             <span style={{ color: tm }}>{t("All levels OK", "সব ঠিক আছে")}</span>
                           </div>
-                          : lowStockMedicines.map((m) => (
+                          : lowStockMedicines.map((m: any) => (
                             <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: isDarkMode ? '#0f172a' : '#fffbeb', border: isDarkMode ? '1px solid #334155' : '1px solid #fef3c7' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                                 <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#d97706', flexShrink: 0, display: 'inline-block' }}></span>
@@ -9012,7 +9964,7 @@ export default function Home() {
                           {stockOutMedicines.length > 0 && (
                             <button
                               onClick={() => {
-                                const rows = stockOutMedicines.map((m, i: number) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #fecaca;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;color:#7f1d1d;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:800;color:#dc2626;">${m.rack || '-'}</td></tr>`).join('');
+                                const rows = stockOutMedicines.map((m: any, i: number) => `<tr><td style="padding:6px 10px;border-bottom:1px solid #fecaca;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;color:#7f1d1d;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:800;color:#dc2626;">${m.rack || '-'}</td></tr>`).join('');
                                 const win = window.open('', '_blank', 'width=700,height=900');
                                 if (!win) return;
                                 win.document.write(`<!DOCTYPE html><html><head><title>Out of Stock Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#dc2626;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#fee2e2;padding:8px 10px;text-align:left;color:#7f1d1d;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>🚫 ${t('Out of Stock Report', 'স্টক আউট রিপোর্ট')}</h2><p>${t('Total', 'মোট')}: ${stockOutMedicines.length} ${t('medicines out of stock', 'টি ওষুধ স্টক শেষ')} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine', 'ওষুধ')}</th><th>${t('Category', 'ক্যাটাগরি')}</th><th style="text-align:center">${t('Rack', 'র‍্যাক')}</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
@@ -9036,7 +9988,7 @@ export default function Home() {
                             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#22c55e" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
                             <span style={{ color: tm }}>{t("No stock-out", "স্টক আউট নেই")}</span>
                           </div>
-                          : stockOutMedicines.map((m) => (
+                          : stockOutMedicines.map((m: any) => (
                             <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: isDarkMode ? '#0f172a' : '#fef2f2', border: isDarkMode ? '1px solid #334155' : '1px solid #fecaca' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                                 <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#dc2626', flexShrink: 0, display: 'inline-block' }}></span>
@@ -9065,8 +10017,8 @@ export default function Home() {
                           {(expiredMedicines.length + expiringSoonMedicines.length) > 0 && (
                             <button
                               onClick={() => {
-                                const expRows = expiredMedicines.map((m, i: number) => `<tr style="background:#fef2f2"><td style="padding:6px 10px;border-bottom:1px solid #fecaca;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;color:#7f1d1d;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:800;color:#dc2626;">${m.expire}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:700;color:#dc2626;">${t('EXPIRED', 'মেয়াদ শেষ')}</td></tr>`).join('');
-                                const soonRows = expiringSoonMedicines.map((m, i: number) => `<tr style="background:#fffbeb"><td style="padding:6px 10px;border-bottom:1px solid #fde68a;">${expiredMedicines.length + i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#92400e;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:800;color:#d97706;">${m.expire}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:700;color:#d97706;">${t('SOON', 'শীঘ্রই')}</td></tr>`).join('');
+                                const expRows = expiredMedicines.map((m: any, i: number) => `<tr style="background:#fef2f2"><td style="padding:6px 10px;border-bottom:1px solid #fecaca;">${i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;color:#7f1d1d;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:800;color:#dc2626;">${m.expire}</td><td style="padding:6px 10px;border-bottom:1px solid #fecaca;text-align:center;font-weight:700;color:#dc2626;">${t('EXPIRED', 'মেয়াদ শেষ')}</td></tr>`).join('');
+                                const soonRows = expiringSoonMedicines.map((m: any, i: number) => `<tr style="background:#fffbeb"><td style="padding:6px 10px;border-bottom:1px solid #fde68a;">${expiredMedicines.length + i + 1}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;font-weight:600;">${m.name}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;color:#92400e;">${m.category || ''}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:800;color:#d97706;">${m.expire}</td><td style="padding:6px 10px;border-bottom:1px solid #fde68a;text-align:center;font-weight:700;color:#d97706;">${t('SOON', 'শীঘ্রই')}</td></tr>`).join('');
                                 const win = window.open('', '_blank', 'width=700,height=900');
                                 if (!win) return;
                                 win.document.write(`<!DOCTYPE html><html><head><title>Expiry Alert Report</title><style>body{font-family:sans-serif;padding:24px;color:#1e293b;}h2{color:#7c3aed;margin-bottom:4px;}p{color:#64748b;font-size:13px;margin-bottom:16px;}table{width:100%;border-collapse:collapse;font-size:13px;}th{background:#f5f3ff;padding:8px 10px;text-align:left;color:#5b21b6;font-weight:700;}tr:last-child td{border-bottom:none;}@media print{body{padding:0}}</style></head><body><h2>⏰ ${t('Expiry Alert Report', 'মেয়াদ সতর্কতা রিপোর্ট')}</h2><p>${t('Expired', 'মেয়াদ শেষ')}: ${expiredMedicines.length} | ${t('Expiring Soon', 'শীঘ্রই শেষ')}: ${expiringSoonMedicines.length} — ${new Date().toLocaleDateString()}</p><table><thead><tr><th>#</th><th>${t('Medicine', 'ওষুধ')}</th><th>${t('Category', 'ক্যাটাগরি')}</th><th style="text-align:center">${t('Expiry Date', 'মেয়াদ তারিখ')}</th><th style="text-align:center">${t('Status', 'অবস্থা')}</th></tr></thead><tbody>${expRows}${soonRows}</tbody></table></body></html>`);
@@ -9091,13 +10043,13 @@ export default function Home() {
                             <span style={{ color: tm }}>{t("No expiry issues", "মেয়াদ ঠিক আছে")}</span>
                           </div>
                           : <>
-                            {expiredMedicines.map((m) => (
+                            {expiredMedicines.map((m: any) => (
                               <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: isDarkMode ? '#0f172a' : '#fef2f2', border: isDarkMode ? '1px solid #334155' : '1px solid #fecaca' }}>
                                 <span style={{ fontSize: 12, fontWeight: 600, color: tp, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 130 }}>{m.name}</span>
                                 <span style={{ fontSize: 10, fontWeight: 700, color: '#dc2626', fontFamily: 'monospace', flexShrink: 0 }}>{m.expire}</span>
                               </div>
                             ))}
-                            {expiringSoonMedicines.map((m) => (
+                            {expiringSoonMedicines.map((m: any) => (
                               <div key={m.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: isDarkMode ? '#0f172a' : '#fffbeb', border: isDarkMode ? '1px solid #334155' : '1px solid #fef3c7' }}>
                                 <span style={{ fontSize: 12, fontWeight: 600, color: tp, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 130 }}>{m.name}</span>
                                 <span style={{ fontSize: 10, fontWeight: 700, color: '#d97706', fontFamily: 'monospace', flexShrink: 0 }}>{m.expire}</span>
@@ -9124,7 +10076,7 @@ export default function Home() {
                         const pal = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899', '#14b8a6', '#f97316', '#84cc16'];
                         const col = pal[cat.length % pal.length];
                         return (
-                          <div key={cat} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '12px 8px', borderRadius: 10, background: isDarkMode ? inputBg : `${col}0d`, border: isDarkMode ? `1px solid ${border}` : `1px solid ${col}22`, textAlign: 'center', gap: 4, cursor: 'default' }}>
+                          <div key={cat} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '12px 8px', borderRadius: 10, background: isDarkMode ? inputBg : `${col}0d`, border: isDarkMode ? `1px solid ${border}` : `1px solid ${col}22`, textAlign: 'center', gap: 4, cursor: 'default', transition: 'all .15s' }}>
                             <span style={{ fontSize: 20, fontWeight: 800, color: col, fontFamily: 'monospace', lineHeight: 1 }}>{qty}</span>
                             <span style={{ fontSize: 10, fontWeight: 600, color: isDarkMode ? '#64748b' : '#6b7280', lineHeight: 1.3, wordBreak: 'break-word' }}>{cat}</span>
                           </div>
@@ -9142,7 +10094,7 @@ export default function Home() {
               AI ASSISTANT (Google Gemini)
           ========================================================= */}
           {activeTab === "ai_assistant" && checkShouldRenderTabOption("ai_assistant") && (
-            <div key="ai-tab" className="">
+            <div key="ai-tab" className="animate-tab-content">
               <AiAssistantPanel isDarkMode={isDarkMode} t={t} language={language} toolsRef={aiToolsRef} />
             </div>
           )}
@@ -9216,19 +10168,19 @@ export default function Home() {
                             : isDarkMode ? 'bg-slate-800 text-slate-400' : 'bg-slate-100 text-slate-500';
 
                         const rowBgClass = expiredFlag
-                          ? isDarkMode ? 'bg-red-950/20' : 'bg-red-50'
+                          ? isDarkMode ? 'bg-red-950/20' : 'bg-red-50/40'
                           : lowStockFlag
                             ? isDarkMode ? 'bg-amber-950/20' : 'bg-amber-50/30'
                             : '';
 
                         const rowDivider = isDarkMode ? 'border-slate-800' : 'border-slate-100';
-                        const rowHover = isDarkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-50';
+                        const rowHover = isDarkMode ? 'hover:bg-slate-800/40' : 'hover:bg-slate-50/70';
 
                         return (
                           <tr
                             key={med.id}
 
-                            className={`border-b  ${rowDivider} ${rowHover} ${rowBgClass}`}
+                            className={`border-b transition-colors ${rowDivider} ${rowHover} ${rowBgClass}`}
                           >
                             {/* # */}
                             <td className={`px-4 py-3 text-xs font-mono ${isDarkMode ? 'text-slate-600' : 'text-slate-400'}`}>{index + 1}</td>
@@ -9322,10 +10274,10 @@ export default function Home() {
                             <td className="px-4 py-3 text-center">
                               {isEditing ? (
                                 <div className="flex gap-1.5 justify-center">
-                                  <button onClick={() => saveEditedMedicine(med.id)} className="bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg ">
+                                  <button onClick={() => saveEditedMedicine(med.id)} className="bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition">
                                     {t("Save", "সেভ")}
                                   </button>
-                                  <button onClick={() => { closeEdit(); setEditingId(null); }} className={`text-xs font-semibold px-3 py-1.5 rounded-lg  ${isDarkMode ? 'bg-slate-700 text-slate-300 hover:bg-slate-600' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+                                  <button onClick={() => { closeEdit(); setEditingId(null); }} className={`text-xs font-semibold px-3 py-1.5 rounded-lg transition ${isDarkMode ? 'bg-slate-700 text-slate-300 hover:bg-slate-600' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
                                     {t("Cancel", "বাতিল")}
                                   </button>
                                 </div>
@@ -9334,7 +10286,7 @@ export default function Home() {
                                   <button
                                     onClick={() => startEditing(med)}
                                     title={t("Edit", "সম্পাদনা")}
-                                    className={`w-7 h-7 flex items-center justify-center rounded-lg border  ${isDarkMode ? 'border-slate-700 text-slate-500 hover:border-indigo-600 hover:text-indigo-400 hover:bg-indigo-950' : 'border-slate-200 text-slate-400 hover:border-indigo-300 hover:text-indigo-500 hover:bg-indigo-50'}`}
+                                    className={`w-7 h-7 flex items-center justify-center rounded-lg border transition ${isDarkMode ? 'border-slate-700 text-slate-500 hover:border-indigo-600 hover:text-indigo-400 hover:bg-indigo-950' : 'border-slate-200 text-slate-400 hover:border-indigo-300 hover:text-indigo-500 hover:bg-indigo-50'}`}
                                   >
                                     <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" /><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" /></svg>
                                   </button>
@@ -9342,7 +10294,7 @@ export default function Home() {
                                     <button
                                       onClick={() => deleteMedicine(med.id)}
                                       title={t("Delete", "মুছুন")}
-                                      className={`w-7 h-7 flex items-center justify-center rounded-lg border  ${isDarkMode ? 'border-slate-700 text-slate-500 hover:border-red-700 hover:text-red-400 hover:bg-red-950' : 'border-slate-200 text-slate-400 hover:border-red-200 hover:text-red-500 hover:bg-red-50'}`}
+                                      className={`w-7 h-7 flex items-center justify-center rounded-lg border transition ${isDarkMode ? 'border-slate-700 text-slate-500 hover:border-red-700 hover:text-red-400 hover:bg-red-950' : 'border-slate-200 text-slate-400 hover:border-red-200 hover:text-red-500 hover:bg-red-50'}`}
                                     >
                                       <svg width="13" height="13" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>
                                     </button>
@@ -9373,14 +10325,14 @@ export default function Home() {
                       <button
                         onClick={() => setInvPage(p => Math.max(1, p - 1))}
                         disabled={invPage === 1}
-                        className={`flex items-center gap-1 px-3 py-1.5 rounded-lg border font-medium disabled:opacity-30  ${isDarkMode ? 'border-slate-700 text-slate-400 hover:bg-slate-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
+                        className={`flex items-center gap-1 px-3 py-1.5 rounded-lg border font-medium disabled:opacity-30 transition ${isDarkMode ? 'border-slate-700 text-slate-400 hover:bg-slate-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
                       >
                         ← {t("Prev", "আগে")}
                       </button>
                       <button
                         onClick={() => setInvPage(p => Math.min(invTotalPages, p + 1))}
                         disabled={invPage === invTotalPages}
-                        className={`flex items-center gap-1 px-3 py-1.5 rounded-lg border font-medium disabled:opacity-30  ${isDarkMode ? 'border-slate-700 text-slate-400 hover:bg-slate-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
+                        className={`flex items-center gap-1 px-3 py-1.5 rounded-lg border font-medium disabled:opacity-30 transition ${isDarkMode ? 'border-slate-700 text-slate-400 hover:bg-slate-800' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
                       >
                         {t("Next", "পরে")} →
                       </button>
@@ -9400,7 +10352,7 @@ export default function Home() {
 
               {/* Left: Add Items */}
               <div className="xl:col-span-5 flex flex-col gap-3">
-                <div className={`ccard cc-orange p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-orange p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-3">📥 {t("Add Medicine to Purchase", "ক্রয়ে ওষুধ যোগ করুন")}</h3>
 
                   {/* Company Name */}
@@ -9447,7 +10399,7 @@ export default function Home() {
                                 if (item.buyPrice > 0) setPUnitPriceBox(item.buyPrice.toString());
                                 if (item.sellPrice > 0) setPRetailPrice(item.sellPrice.toString());
                                 if (item.company) setPCompanyName(item.company);
-                                if ((item as { category?: string }).category) setPCategory((item as { category?: string }).category || 'Tablet');
+                                if ((item as any).category) setPCategory((item as any).category);
                                 setShowMedicineSuggestions(false);
                               }} className="flex-1">
                                 <span className="font-bold">{item.name}</span>
@@ -9514,14 +10466,14 @@ export default function Home() {
                     </div>
 
                     <div className="col-span-full text-right">
-                      <button type="submit" className="bg-indigo-500 hover:bg-indigo-600 text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow-sm ">+ {t("Add to List", "তালিকায় যোগ করুন")}</button>
+                      <button type="submit" className="bg-indigo-500 hover:bg-indigo-600 text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow-sm transition">+ {t("Add to List", "তালিকায় যোগ করুন")}</button>
                     </div>
                   </form>
                 </div>
 
                 {/* Purchase Cart */}
                 {purchaseCart.length > 0 && (
-                  <div className={`ccard cc-orange p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200 shadow-sm'}`}>
+                  <div className={`ccard cc-orange p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200 shadow-sm'}`}>
                     <h4 className="text-sm font-black uppercase text-indigo-500 mb-2">📋 {t("Items Added", "যোগ করা আইটেম")} ({purchaseCart.length})</h4>
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm" style={{ minWidth: '500px' }}>
@@ -9561,7 +10513,7 @@ export default function Home() {
                         </div>
                         {currentUserRole === "ADMIN" && <span className="text-red-400 font-bold font-mono">{t("Due:", "বাকি:")} {bulkCartCalculatedDue.toFixed(1)}</span>}
                       </div>
-                      <button onClick={handleBulkPurchaseMasterSubmit} className="bg-indigo-500 hover:bg-indigo-600 text-white font-black text-sm px-5 py-2 rounded-xl uppercase tracking-wider shadow ">
+                      <button onClick={handleBulkPurchaseMasterSubmit} className="bg-indigo-500 hover:bg-indigo-600 text-white font-black text-sm px-5 py-2 rounded-xl uppercase tracking-wider shadow transition">
                         📥 {t("Save Purchase", "ক্রয় সংরক্ষণ")}
                       </button>
                     </div>
@@ -9572,7 +10524,7 @@ export default function Home() {
               {/* Right: Purchase History */}
               {checkShouldRenderTabOption("purchase_reports") && (
                 <div className="xl:col-span-3">
-                  <div className={`ccard cc-emerald p-3 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                  <div className={`ccard cc-emerald p-3 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                     <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-2">{t("Purchase History", "ক্রয়ের ইতিহাস")}</h3>
                     {currentUserRole === "ADMIN" && (
                       <div className="mb-2 text-sm flex justify-between">
@@ -9582,7 +10534,7 @@ export default function Home() {
                     )}
                     <div className="flex flex-col gap-2 max-h-[500px] overflow-y-auto">
                       {purchaseList.map(log => (
-                        <div key={log.id} className={`p-2.5 rounded-xl border flex flex-col gap-1 text-sm ${isDarkMode ? 'bg-slate-900 border-slate-700/60' : 'bg-slate-50 border-slate-200'}`}>
+                        <div key={log.id} className={`p-2.5 rounded-xl border flex flex-col gap-1 text-sm ${isDarkMode ? 'bg-slate-900/60 border-slate-700/60' : 'bg-slate-50 border-slate-200'}`}>
                           <div className="flex items-center justify-between font-bold">
                             <span className="text-indigo-500 truncate max-w-[140px]">{log.medicineName}</span>
                             {currentUserRole === "ADMIN" && <span className="font-mono text-slate-400">{log.totalCost.toFixed(1)} {currencySymbol}</span>}
@@ -9592,7 +10544,7 @@ export default function Home() {
                             <span>{log.quantity} pcs</span>
                           </div>
                           <div className="flex items-center justify-between text-sm font-mono border-t pt-1 border-slate-700/5 text-slate-400">
-                            {currentUserRole === "ADMIN" ? <span>{t("Due:", "বাকি:")} <strong className={(log.due || 0) > 0 ? 'text-red-400' : 'text-slate-400'}>{(log.due || 0).toFixed(1)}</strong></span> : <span>-</span>}
+                            {currentUserRole === "ADMIN" ? <span>{t("Due:", "বাকি:")} <strong className={log.due > 0 ? 'text-red-400' : 'text-slate-400'}>{log.due.toFixed(1)}</strong></span> : <span>-</span>}
                             <span>{log.dateString}</span>
                           </div>
                         </div>
@@ -9609,7 +10561,7 @@ export default function Home() {
               TAB: NEW PRODUCT ADD
           ========================================================= */}
           {activeTab === "new_product" && checkShouldRenderTabOption("procurement") && (
-            <div key="new-product-tab" className=" max-w-lg mx-auto">
+            <div key="new-product-tab" className="animate-tab-content max-w-lg mx-auto">
               <div className={`p-5 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
                 <h2 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-1">➕ {t("Add New Product", "নতুন পণ্য যোগ করুন")}</h2>
                 <p className={`text-sm mb-4 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -9629,10 +10581,10 @@ export default function Home() {
                       className={`w-full px-3 py-2 rounded-xl border text-sm outline-none ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-slate-50 border-slate-200'}`}
                     />
                     {showNpCompanySuggestions && npCompanySuggestions.length > 0 && (
-                      <div className={`absolute z-30 w-full mt-1 rounded-xl border shadow-sm max-h-40 overflow-y-auto ${isDarkMode ? 'bg-slate-900  border-slate-700/40' : 'bg-white  border-white/40'}`}>
+                      <div className={`absolute z-30 w-full mt-1 rounded-xl border shadow-sm max-h-40 overflow-y-auto ${isDarkMode ? 'bg-slate-900/50 backdrop-blur-2xl border-slate-700/40' : 'bg-white/60 backdrop-blur-2xl border-white/40'}`}>
                         {npCompanySuggestions.slice(0, 8).map(c => (
                           <button type="button" key={c} onClick={() => { setNpCompanyName(c); setShowNpCompanySuggestions(false); }}
-                            className={`w-full text-left px-3 py-2 text-sm hover:bg-indigo-500/10  ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>
+                            className={`w-full text-left px-3 py-2 text-sm hover:bg-indigo-500/10 transition ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>
                             {c}
                           </button>
                         ))}
@@ -9652,10 +10604,10 @@ export default function Home() {
                       required
                     />
                     {showNpMedSuggestions && npMedSuggestions.length > 0 && (
-                      <div className={`absolute z-30 w-full mt-1 rounded-xl border shadow-sm max-h-48 overflow-y-auto ${isDarkMode ? 'bg-slate-900  border-slate-700/40' : 'bg-white  border-white/40'}`}>
+                      <div className={`absolute z-30 w-full mt-1 rounded-xl border shadow-sm max-h-48 overflow-y-auto ${isDarkMode ? 'bg-slate-900/50 backdrop-blur-2xl border-slate-700/40' : 'bg-white/60 backdrop-blur-2xl border-white/40'}`}>
                         {npMedSuggestions.slice(0, 10).map(item => (
                           <button type="button" key={item.name} onClick={() => handleNpMedSelect(item)}
-                            className={`w-full text-left px-3 py-2 text-sm hover:bg-indigo-500/10  ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>
+                            className={`w-full text-left px-3 py-2 text-sm hover:bg-indigo-500/10 transition ${isDarkMode ? 'text-slate-200' : 'text-slate-700'}`}>
                             <span className="font-bold">{item.name}</span>
                             {item.buyPrice > 0 && <span className="ml-2 text-indigo-500 font-mono text-sm">Buy: {item.buyPrice} / Sell: {item.sellPrice}</span>}
                             {item.company && <span className={`ml-2 text-sm ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>{item.company}</span>}
@@ -9722,14 +10674,14 @@ export default function Home() {
 
                   <div className="flex gap-2">
                     <button type="button" onClick={() => { setNpMedicineName(""); setNpCompanyName(""); setNpGenericName(""); setNpBuyPrice(""); setNpSalePrice(""); setNpCategory("Tablet"); }}
-                      className={`px-4 py-2.5 rounded-xl text-sm font-bold  ${isDarkMode ? 'bg-slate-700 text-slate-300 hover:bg-slate-600' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+                      className={`px-4 py-2.5 rounded-xl text-sm font-bold transition ${isDarkMode ? 'bg-slate-700 text-slate-300 hover:bg-slate-600' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
                       {t("Clear", "মুছুন")}
                     </button>
-                    <button type="submit" className="flex-1 bg-indigo-500 hover:bg-indigo-600 text-white font-black py-2.5 rounded-xl text-sm uppercase tracking-wider shadow  ">
+                    <button type="submit" className="flex-1 bg-indigo-500 hover:bg-indigo-600 text-white font-black py-2.5 rounded-xl text-sm uppercase tracking-wider shadow transition btn-press">
                       ✅ {t("Save Product", "পণ্য সেভ করুন")}
                     </button>
                     <button type="button" onClick={() => { navigateTab("procurement"); }}
-                      className="px-4 py-2.5 bg-indigo-500 hover:bg-indigo-600 text-white font-bold rounded-xl text-sm  ">
+                      className="px-4 py-2.5 bg-indigo-500 hover:bg-indigo-600 text-white font-bold rounded-xl text-sm transition btn-press">
                       📥 {t("Go to Stock In", "স্টক ইনে যান")}
                     </button>
                   </div>
@@ -9743,8 +10695,8 @@ export default function Home() {
           ========================================================= */}
           {activeTab === "purchase_history" && checkShouldRenderTabOption("purchase_history") && (() => {
             // Group individual purchase logs into vouchers by (date + company)
-            const vouchers: PurchaseVoucherView[] = [];
-            const voucherMap: Record<string, PurchaseVoucherView> = {};
+            const vouchers: any[] = [];
+            const voucherMap: { [key: string]: any } = {};
             [...purchaseList].forEach(log => {
               const dateKey = log.dateString ? log.dateString.split('|')[0].trim() : "Unknown";
               const vKey = `${dateKey}__${log.companyName}`;
@@ -9753,8 +10705,8 @@ export default function Home() {
                 voucherMap[vKey] = {
                   voucherKey: vKey,
                   voucherId: vid,
-                  companyName: log.companyName || 'N/A',
-                  dateStr: log.dateString || 'Unknown',
+                  companyName: log.companyName,
+                  dateStr: log.dateString,
                   items: [],
                   totalCost: 0,
                   totalPaid: 0,
@@ -9770,17 +10722,15 @@ export default function Home() {
               voucherMap[vKey].logIds.push(log.id);
             });
 
-            const handleDeleteVoucher = async (v: PurchaseVoucherRecord & { logIds: number[] }) => {
+            const handleDeleteVoucher = async (v: any) => {
               if (!confirm(t(`Delete this purchase voucher (${v.items.length} items)?`, `এই ক্রয় ভাউচার মুছে ফেলবেন (${v.items.length}টি আইটেম)?`))) return;
               const latestPurchaseList = await fetchLatestList('madina_v7_purchases', purchaseList);
-              const updatedList = latestPurchaseList.filter((log) => !v.logIds.includes(log.id));
+              const updatedList = latestPurchaseList.filter((log: any) => !v.logIds.includes(log.id));
               // FIX: was unawaited cloudSet (fire-and-forget). Now awaited and
               // result is checked so a failed write surfaces an error instead of
               // silently succeeding in UI but not in Firebase.
               const ok = await cloudSet('madina_v7_purchases', JSON.stringify(updatedList));
               if (!ok) {
-                // This error toast runs only after the delete button is clicked.
-                // eslint-disable-next-line react-hooks/refs
                 addToast(t('⚠️ Delete may not have saved — check your connection.', '⚠️ মুছে ফেলা সংরক্ষিত নাও হতে পারে — সংযোগ পরীক্ষা করুন।'), 'error');
                 return;
               }
@@ -9789,7 +10739,12 @@ export default function Home() {
               addToast(t('✅ Voucher deleted!', '✅ ভাউচার মুছে ফেলা হয়েছে!'), 'success');
             };
 
-                        return (
+            const handlePrintVoucher = (v: any) => {
+              setSelectedVoucher(v);
+              setTimeout(() => window.print(), 300);
+            };
+
+            return (
               <div className="flex flex-col gap-4">
                 {/* Print-only voucher */}
                 {selectedVoucher && (
@@ -9803,7 +10758,7 @@ export default function Home() {
                       <div className="bg-gradient-to-br from-fuchsia-600 via-violet-600 to-indigo-600 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
                         <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-amber-400/30"></div>
                         <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-indigo-300/25"></div>
-                        <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-indigo-700 border border-indigo-800 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+                        <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
                         <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
                         <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
                         <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
@@ -9833,8 +10788,8 @@ export default function Home() {
                             </tr>
                           </thead>
                           <tbody>
-                            {selectedVoucher.items.map((item, i: number) => (
-                              <tr key={i} className={i % 2 === 1 ? 'bg-amber-50' : 'bg-indigo-50'}>
+                            {selectedVoucher.items.map((item: any, i: number) => (
+                              <tr key={i} className={i % 2 === 1 ? 'bg-amber-50' : 'bg-indigo-50/60'}>
                                 <td className="py-1.5 px-2 border-b border-violet-100">
                                   <span className="block font-bold text-indigo-800">{item.medicineName}</span>
                                   {item.batchNo && item.batchNo !== 'N/A' && <span className="block text-sm text-fuchsia-500 italic">{t("Batch:", "ব্যাচ:")} {item.batchNo}</span>}
@@ -9877,7 +10832,7 @@ export default function Home() {
                   </div>
                 )}
 
-                <div className={`ccard cc-violet p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-violet p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <div className="flex items-center justify-between mb-4">
                     <div>
                       <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">📋 {t("Purchase History", "ক্রয়ের ইতিহাস")}</h3>
@@ -9893,8 +10848,8 @@ export default function Home() {
                     <div className="p-10 text-center text-slate-400 italic text-sm">{t("No purchase history yet.", "এখনো কোনো ক্রয়ের ইতিহাস নেই।")}</div>
                   ) : (
                     <div className="flex flex-col gap-3">
-                      {vouchers.map((v) => (
-                        <div key={v.voucherKey} className={`rounded-xl border overflow-hidden ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                      {vouchers.map((v, vi) => (
+                        <div key={v.voucherKey} className={`rounded-xl border overflow-hidden ${isDarkMode ? 'bg-slate-900/50 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                           {/* Voucher Header */}
                           <div className={`flex items-center justify-between px-4 py-2.5 ${isDarkMode ? 'bg-slate-800 border-b border-slate-700' : 'bg-white border-b border-slate-200'}`}>
                             <div className="flex items-center gap-3">
@@ -9912,18 +10867,18 @@ export default function Home() {
                               <div className="flex gap-1.5">
                                 <button
                                   onClick={() => { setSelectedVoucher(v); setTimeout(() => window.print(), 300); playSound('print'); }}
-                                  className={`p-1.5 rounded-xl text-sm font-bold  ${isDarkMode ? 'bg-blue-500/20 text-blue-400 hover:bg-blue-500 hover:text-white' : 'bg-blue-50 text-blue-500 hover:bg-blue-500 hover:text-white'}`}
+                                  className={`p-1.5 rounded-xl text-sm font-bold transition btn-press ${isDarkMode ? 'bg-blue-500/20 text-blue-400 hover:bg-blue-500 hover:text-white' : 'bg-blue-50 text-blue-500 hover:bg-blue-500 hover:text-white'}`}
                                   title={t("Print Invoice", "প্রিন্ট করুন")}
                                 >🖨️</button>
                                 <button
                                   onClick={() => posPrintPurchaseVoucher(v)}
-                                  className={`p-1.5 rounded-xl text-sm font-bold  ${isDarkMode ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500 hover:text-white' : 'bg-amber-50 text-amber-600 hover:bg-amber-500 hover:text-white'}`}
+                                  className={`p-1.5 rounded-xl text-sm font-bold transition btn-press ${isDarkMode ? 'bg-amber-500/20 text-amber-400 hover:bg-amber-500 hover:text-white' : 'bg-amber-50 text-amber-600 hover:bg-amber-500 hover:text-white'}`}
                                   title={t("POS Print", "POS প্রিন্ট")}
                                 >🧾</button>
                                 {currentUserRole === "ADMIN" && (
                                   <button
                                     onClick={() => handleDeleteVoucher(v)}
-                                    className={`p-1.5 rounded-xl text-sm font-bold  ${isDarkMode ? 'bg-red-500/20 text-red-400 hover:bg-red-500 hover:text-white' : 'bg-red-50 text-red-500 hover:bg-red-500 hover:text-white'}`}
+                                    className={`p-1.5 rounded-xl text-sm font-bold transition btn-press ${isDarkMode ? 'bg-red-500/20 text-red-400 hover:bg-red-500 hover:text-white' : 'bg-red-50 text-red-500 hover:bg-red-500 hover:text-white'}`}
                                     title={t("Delete Voucher", "ভাউচার মুছুন")}
                                   >🗑️</button>
                                 )}
@@ -9946,8 +10901,8 @@ export default function Home() {
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-700/10">
-                                {v.items.map((item, ii: number) => (
-                                  <tr key={ii} className="hover:bg-slate-500/5 ">
+                                {v.items.map((item: any, ii: number) => (
+                                  <tr key={ii} className="hover:bg-slate-500/5 transition-colors">
                                     <td className="px-4 py-2">
                                       <div className="font-bold">{item.medicineName}</div>
                                       {item.genericName && item.genericName !== 'N/A' && <div className={`text-sm italic ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>{item.genericName}</div>}
@@ -9958,7 +10913,7 @@ export default function Home() {
                                     {checkShouldRenderTabOption("batch_tracking") && <td className="px-4 py-2 font-mono text-slate-400">{item.batchNo || '-'}</td>}
                                     {checkShouldRenderTabOption("expiry_tracker") && (
                                       <td className="px-4 py-2 font-mono">
-                                        <span className={`text-sm font-bold ${new Date(item.expireDate || "") < new Date() ? 'text-red-400' : 'text-slate-400'}`}>{item.expireDate || '-'}</span>
+                                        <span className={`text-sm font-bold ${new Date(item.expireDate) < new Date() ? 'text-red-400' : 'text-slate-400'}`}>{item.expireDate || '-'}</span>
                                       </td>
                                     )}
                                     <td className="px-4 py-2 text-center font-mono font-black text-blue-400">{item.quantity}</td>
@@ -9969,7 +10924,7 @@ export default function Home() {
                               </tbody>
                               {checkShouldRenderTabOption("purchase_reports") && (
                                 <tfoot>
-                                  <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900' : 'border-slate-300 bg-slate-100'}`}>
+                                  <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900/40' : 'border-slate-300 bg-slate-100'}`}>
                                     <td colSpan={checkShouldRenderTabOption("batch_tracking") && checkShouldRenderTabOption("expiry_tracker") ? 5 : checkShouldRenderTabOption("batch_tracking") || checkShouldRenderTabOption("expiry_tracker") ? 4 : 3} className="px-4 py-2 text-right uppercase">{t("Total:", "মোট:")}</td>
                                     <td className="px-4 py-2 text-right font-mono text-indigo-500">{v.totalCost.toFixed(1)} {currencySymbol}</td>
                                   </tr>
@@ -9996,32 +10951,32 @@ export default function Home() {
               TAB 4B: COMPANY PURCHASE HISTORY (lifetime totals per company)
           ========================================================= */}
           {activeTab === "company_purchase_history" && checkShouldRenderTabOption("company_purchase_history_view") && (
-            <div className={`ccard cc-violet p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+            <div className={`ccard cc-violet p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800/40 border-slate-700' : 'bg-white border-slate-200'}`}>
               <div className="flex items-center justify-between mb-3 flex-wrap gap-2 print:hidden">
                 <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">🏭 {t("Company Purchase History", "কোম্পানি ক্রয় ইতিহাস")}</h3>
                 <div className="flex items-center gap-3">
                   <div className={`text-sm font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                     {t("Total Purchased:", "মোট ক্রয়:")} <span className="text-violet-500 font-mono font-black">{grandTotalPurchaseCost.toFixed(1)} {currencySymbol}</span>
                   </div>
-                  <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl  uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
+                  <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
                   <button onClick={() => {
                     const filtered = companyPurchaseSearch.trim()
-                      ? companyPurchaseSummary.filter((c) => c.company.toLowerCase().includes(companyPurchaseSearch.toLowerCase()))
+                      ? companyPurchaseSummary.filter((c: any) => c.company.toLowerCase().includes(companyPurchaseSearch.toLowerCase()))
                       : companyPurchaseSummary;
-                    const grandQty = filtered.reduce((s: number, c) => s + c.totalQty, 0);
-                    const grandCost = filtered.reduce((s: number, c) => s + c.totalCost, 0);
-                    const grandCount = filtered.reduce((s: number, c) => s + c.purchaseCount, 0);
+                    const grandQty = filtered.reduce((s: number, c: any) => s + c.totalQty, 0);
+                    const grandCost = filtered.reduce((s: number, c: any) => s + c.totalCost, 0);
+                    const grandCount = filtered.reduce((s: number, c: any) => s + c.purchaseCount, 0);
                     posPrintReport(
                       '🏭 ' + t("Company Purchase History", "কোম্পানি ক্রয় ইতিহাস"),
                       [t("Company", "কোম্পানি"), t("Qty", "পরিমাণ"), t("Amount", "টাকা")],
-                      filtered.map((c) => [c.company, c.totalQty, c.totalCost.toFixed(1)]),
+                      filtered.map((c: any) => [c.company, c.totalQty, c.totalCost.toFixed(1)]),
                       [
                         { label: t("Total Quantity:", "মোট পরিমাণ:"), value: String(grandQty) },
                         { label: t("Total Purchases:", "মোট ক্রয় সংখ্যা:"), value: String(grandCount) },
                         { label: t("Grand Total", "সর্বমোট"), value: grandCost.toFixed(1) + ' ' + currencySymbol, emphasize: true },
                       ]
                     );
-                  }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl  uppercase tracking-wider">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
+                  }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
                 </div>
               </div>
 
@@ -10032,7 +10987,7 @@ export default function Home() {
                   value={companyPurchaseSearch}
                   onChange={e => setCompanyPurchaseSearch(e.target.value)}
                   placeholder={t("Search by company name...", "কোম্পানির নাম দিয়ে খুঁজুন...")}
-                  className={`w-full px-3 py-2 rounded-xl border text-sm outline-none  ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'}`}
+                  className={`w-full px-3 py-2 rounded-xl border text-sm outline-none transition ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'}`}
                 />
               </div>
 
@@ -10040,11 +10995,11 @@ export default function Home() {
                 <div className="text-center py-12 text-slate-400 italic text-sm">{t("No purchase history yet.", "এখনো কোনো ক্রয়ের ইতিহাস নেই।")}</div>
               ) : (() => {
                 const filtered = companyPurchaseSearch.trim()
-                  ? companyPurchaseSummary.filter((c) => c.company.toLowerCase().includes(companyPurchaseSearch.toLowerCase()))
+                  ? companyPurchaseSummary.filter((c: any) => c.company.toLowerCase().includes(companyPurchaseSearch.toLowerCase()))
                   : companyPurchaseSummary;
-                const grandQty = filtered.reduce((s: number, c) => s + c.totalQty, 0);
-                const grandCost = filtered.reduce((s: number, c) => s + c.totalCost, 0);
-                const grandCount = filtered.reduce((s: number, c) => s + c.purchaseCount, 0);
+                const grandQty = filtered.reduce((s: number, c: any) => s + c.totalQty, 0);
+                const grandCost = filtered.reduce((s: number, c: any) => s + c.totalCost, 0);
+                const grandCount = filtered.reduce((s: number, c: any) => s + c.purchaseCount, 0);
 
                 return (
                   <>
@@ -10055,7 +11010,7 @@ export default function Home() {
                       ) : (
                         <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '500px' }}>
                           <thead>
-                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                               <th className="p-2.5">#</th>
                               <th className="p-2.5">{t("Company Name", "কোম্পানির নাম")}</th>
                               <th className="p-2.5 text-right">{t("Total Quantity Purchased", "মোট ক্রয়কৃত পরিমাণ")}</th>
@@ -10064,8 +11019,8 @@ export default function Home() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-700/10">
-                            {filtered.map((c, idx: number) => (
-                              <tr key={c.company} className="hover:bg-slate-500/5 ">
+                            {filtered.map((c: any, idx: number) => (
+                              <tr key={c.company} className="hover:bg-slate-500/5 transition-colors">
                                 <td className="p-2.5 text-slate-400">{idx + 1}</td>
                                 <td className="p-2.5 font-black">{c.company}</td>
                                 <td className="p-2.5 text-right font-mono text-slate-400">{c.totalQty} {t("pcs", "টি")}</td>
@@ -10075,7 +11030,7 @@ export default function Home() {
                             ))}
                           </tbody>
                           <tfoot>
-                            <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900' : 'border-slate-300 bg-slate-100'}`}>
+                            <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900/40' : 'border-slate-300 bg-slate-100'}`}>
                               <td colSpan={2} className="px-2.5 py-2 text-right uppercase">{t("Total:", "মোট:")}</td>
                               <td className="px-2.5 py-2 text-right font-mono text-slate-400">{grandQty} {t("pcs", "টি")}</td>
                               <td className="px-2.5 py-2 text-right font-mono text-violet-500">{grandCost.toFixed(1)} {currencySymbol}</td>
@@ -10094,7 +11049,7 @@ export default function Home() {
                         <div className="bg-gradient-to-br from-fuchsia-600 via-violet-600 to-indigo-600 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
                           <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-amber-400/30"></div>
                           <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-indigo-300/25"></div>
-                          <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-indigo-700 border border-indigo-800 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+                          <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
                           <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
                           <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
                           <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
@@ -10124,8 +11079,8 @@ export default function Home() {
                               </tr>
                             </thead>
                             <tbody>
-                              {filtered.map((c, idx: number) => (
-                                <tr key={c.company} className={idx % 2 === 1 ? 'bg-amber-50' : 'bg-indigo-50'}>
+                              {filtered.map((c: any, idx: number) => (
+                                <tr key={c.company} className={idx % 2 === 1 ? 'bg-amber-50' : 'bg-indigo-50/60'}>
                                   <td className="py-1.5 px-2 border-b border-violet-100 text-slate-400">{idx + 1}</td>
                                   <td className="py-1.5 px-2 border-b border-violet-100 font-bold text-indigo-800">{c.company}</td>
                                   <td className="py-1.5 px-2 font-mono text-right border-b border-violet-100 text-slate-600">{c.totalQty} {t("pcs", "টি")}</td>
@@ -10165,7 +11120,7 @@ export default function Home() {
               TAB 5: INVOICES
           ========================================================= */}
           {activeTab === "invoices" && checkShouldRenderTabOption("invoices") && (
-            <div className={`ccard cc-pink p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+            <div className={`ccard cc-pink p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-4">
                 <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">{t("Customer Invoices", "গ্রাহকের রশিদ")} ({invoices.length})</h3>
                 {checkShouldRenderTabOption("invoice_search") && (
@@ -10176,7 +11131,7 @@ export default function Home() {
               <div className="overflow-x-auto w-full">
                 <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '600px' }}>
                   <thead>
-                    <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                    <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                       <th className="p-2.5">{t("Invoice #", "রশিদ নং")}</th>
                       <th className="p-2.5">{t("Customer", "গ্রাহক")}</th>
                       <th className="p-2.5">{t("Date", "তারিখ")}</th>
@@ -10190,7 +11145,7 @@ export default function Home() {
                   </thead>
                   <tbody className="divide-y divide-slate-700/10">
                     {pagedInvoices.map(inv => (
-                      <tr key={inv.invoiceId} className="hover:bg-slate-500/5 ">
+                      <tr key={inv.invoiceId} className="hover:bg-slate-500/5 transition-colors">
                         <td className="p-2.5 font-mono font-black text-indigo-500">{inv.invoiceId}</td>
                         <td className="p-2.5 font-bold">
                           <div>{inv.customer}</div>
@@ -10215,14 +11170,14 @@ export default function Home() {
                         </td>
                         <td className="p-2.5 text-center">
                           <div className="flex gap-2 justify-center">
-                            <button onClick={() => viewInvoiceLog(inv)} className="bg-slate-500 hover:bg-slate-600 text-white font-bold text-sm px-2 py-0.5 rounded ">🔍</button>
-                            <button onClick={() => { setLastInvoice(inv); setShowReceipt(true); setTimeout(() => { playSound('print'); window.print(); }, 300); }} className="bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500 hover:text-white font-bold text-sm px-2 py-0.5 rounded ">🖨️</button>
-                            <button onClick={() => posPrintInvoice(inv)} title={t("POS Print", "POS প্রিন্ট")} className="bg-amber-500/10 text-amber-600 hover:bg-amber-500 hover:text-white font-bold text-sm px-2 py-0.5 rounded ">🧾</button>
+                            <button onClick={() => viewInvoiceLog(inv)} className="bg-slate-500 hover:bg-slate-600 text-white font-bold text-sm px-2 py-0.5 rounded transition">🔍</button>
+                            <button onClick={() => { setLastInvoice(inv); setShowReceipt(true); setTimeout(() => { playSound('print'); window.print(); }, 300); }} className="bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500 hover:text-white font-bold text-sm px-2 py-0.5 rounded transition">🖨️</button>
+                            <button onClick={() => posPrintInvoice(inv)} title={t("POS Print", "POS প্রিন্ট")} className="bg-amber-500/10 text-amber-600 hover:bg-amber-500 hover:text-white font-bold text-sm px-2 py-0.5 rounded transition">🧾</button>
                             {checkShouldRenderTabOption("returns") && !inv.isReturned && (
-                              <button onClick={() => openReturnInterface(inv)} className="bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm px-2 py-0.5 rounded ">🔄</button>
+                              <button onClick={() => openReturnInterface(inv)} className="bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm px-2 py-0.5 rounded transition">🔄</button>
                             )}
                             {currentUserRole === "ADMIN" && (
-                              <button onClick={() => deleteInvoice(inv.invoiceId)} className="bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm px-2 py-0.5 rounded ">🗑️</button>
+                              <button onClick={() => deleteInvoice(inv.invoiceId)} className="bg-red-500/10 text-red-500 hover:bg-red-500 hover:text-white font-bold text-sm px-2 py-0.5 rounded transition">🗑️</button>
                             )}
                           </div>
                         </td>
@@ -10238,8 +11193,8 @@ export default function Home() {
                     {t("Page", "পাতা")} {invoicePage} / {invoiceTotalPages} — {filteredInvoices.length} {t("invoices", "টি রশিদ")}
                   </span>
                   <div className="flex gap-2">
-                    <button onClick={() => setInvoicePage(p => Math.max(1, p - 1))} disabled={invoicePage === 1} className="px-3 py-1 rounded-lg border disabled:opacity-40 hover:bg-slate-500/10 ">← {t("Prev", "আগে")}</button>
-                    <button onClick={() => setInvoicePage(p => Math.min(invoiceTotalPages, p + 1))} disabled={invoicePage === invoiceTotalPages} className="px-3 py-1 rounded-lg border disabled:opacity-40 hover:bg-slate-500/10 ">{t("Next", "পরে")} →</button>
+                    <button onClick={() => setInvoicePage(p => Math.max(1, p - 1))} disabled={invoicePage === 1} className="px-3 py-1 rounded-lg border disabled:opacity-40 hover:bg-slate-500/10 transition">← {t("Prev", "আগে")}</button>
+                    <button onClick={() => setInvoicePage(p => Math.min(invoiceTotalPages, p + 1))} disabled={invoicePage === invoiceTotalPages} className="px-3 py-1 rounded-lg border disabled:opacity-40 hover:bg-slate-500/10 transition">{t("Next", "পরে")} →</button>
                   </div>
                 </div>
               )}
@@ -10250,26 +11205,26 @@ export default function Home() {
               TAB 6: DUE LIST
           ========================================================= */}
           {activeTab === "due_list" && checkShouldRenderTabOption("due_list_view") && (
-            <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+            <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
               <div className="flex items-center justify-between mb-3 flex-wrap gap-2 print:hidden">
                 <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">💳 {t("Customer Due List", "গ্রাহকের বাকি তালিকা")}</h3>
                 <div className="flex items-center gap-3">
                   <div className={`text-sm font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                     {t("Total Outstanding:", "মোট বাকি:")} <span className="text-red-500 font-mono font-black">{totalDueFromCustomers.toFixed(1)} {currencySymbol}</span>
                   </div>
-                  <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl  uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
+                  <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
                   <button onClick={() => {
                     const filtered = dueSearch.trim()
                       ? dueList.filter(d => d.customerName.toLowerCase().includes(dueSearch.toLowerCase()) || (d.phone && d.phone.includes(dueSearch)))
                       : dueList;
-                    const grandDue = filtered.reduce((s: number, d) => s + d.totalDue, 0);
+                    const grandDue = filtered.reduce((s: number, d: any) => s + d.totalDue, 0);
                     posPrintReport(
                       '💳 ' + t("Customer Due List", "গ্রাহকের বাকি তালিকা"),
                       [t("Customer", "গ্রাহক"), t("Phone", "ফোন"), t("Due", "বাকি")],
-                      filtered.map((d) => [d.customerName, d.phone || '', d.totalDue.toFixed(1)]),
+                      filtered.map((d: any) => [d.customerName, d.phone || '', d.totalDue.toFixed(1)]),
                       [{ label: t("Grand Total Due", "সর্বমোট বাকি"), value: grandDue.toFixed(1) + ' ' + currencySymbol, emphasize: true }]
                     );
-                  }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl  uppercase tracking-wider">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
+                  }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
                 </div>
               </div>
 
@@ -10280,7 +11235,7 @@ export default function Home() {
                   value={dueSearch}
                   onChange={e => setDueSearch(e.target.value)}
                   placeholder={t("Search by name or phone...", "নাম বা নম্বর দিয়ে খুঁজুন...")}
-                  className={`w-full px-3 py-2 rounded-xl border text-sm outline-none  ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'}`}
+                  className={`w-full px-3 py-2 rounded-xl border text-sm outline-none transition ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'}`}
                 />
               </div>
 
@@ -10293,7 +11248,7 @@ export default function Home() {
                     (d.phone && d.phone.includes(dueSearch))
                   )
                   : dueList;
-                const grandDue = filtered.reduce((s: number, d) => s + d.totalDue, 0);
+                const grandDue = filtered.reduce((s: number, d: any) => s + d.totalDue, 0);
 
                 return (
                   <>
@@ -10304,7 +11259,7 @@ export default function Home() {
                       ) : (
                         <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '500px' }}>
                           <thead>
-                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                               <th className="p-2.5">#</th>
                               <th className="p-2.5">{t("Customer Name", "গ্রাহকের নাম")}</th>
                               <th className="p-2.5">{t("Phone", "ফোন")}</th>
@@ -10315,18 +11270,18 @@ export default function Home() {
                           </thead>
                           <tbody className="divide-y divide-slate-700/10">
                             {filtered.map((due, idx) => (
-                              <tr key={due.id} className="hover:bg-slate-500/5 ">
+                              <tr key={due.id} className="hover:bg-slate-500/5 transition-colors">
                                 <td className="p-2.5 text-slate-400">{idx + 1}</td>
                                 <td className="p-2.5 font-black">{due.customerName}</td>
                                 <td className="p-2.5 font-mono text-slate-400">{due.phone}</td>
                                 <td className="p-2.5 text-slate-400 text-sm">
-                                  {(due.invoices || []).map(inv => (
+                                  {due.invoices.map((inv: any) => (
                                     <span key={inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)})</span>
                                   ))}
                                 </td>
                                 <td className="p-2.5 text-right font-mono font-black text-red-500 text-sm">{due.totalDue.toFixed(1)} {currencySymbol}</td>
                                 <td className="p-2.5 text-center">
-                                  <button onClick={() => { setDuePaymentModal(due); setDuePayAmount(""); openEdit(() => setDuePaymentModal(null)); }} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1 rounded ">
+                                  <button onClick={() => { setDuePaymentModal(due); setDuePayAmount(""); openEdit(() => setDuePaymentModal(null)); }} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1 rounded transition">
                                     💰 {t("Collect Payment", "পরিশোধ নিন")}
                                   </button>
                                 </td>
@@ -10345,7 +11300,7 @@ export default function Home() {
                         <div className="bg-gradient-to-br from-rose-600 via-red-600 to-amber-500 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
                           <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-amber-300/30"></div>
                           <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-rose-300/25"></div>
-                          <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-indigo-700 border border-indigo-800 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+                          <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
                           <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
                           <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
                           <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
@@ -10375,13 +11330,13 @@ export default function Home() {
                               </tr>
                             </thead>
                             <tbody>
-                              {filtered.map((due, idx: number) => (
-                                <tr key={due.id} className={idx % 2 === 1 ? 'bg-amber-50' : 'bg-rose-50'}>
+                              {filtered.map((due: any, idx: number) => (
+                                <tr key={due.id} className={idx % 2 === 1 ? 'bg-amber-50' : 'bg-rose-50/60'}>
                                   <td className="py-1.5 px-2 border-b border-rose-100 text-slate-400">{idx + 1}</td>
                                   <td className="py-1.5 px-2 border-b border-rose-100 font-bold text-red-800">{due.customerName}</td>
                                   <td className="py-1.5 px-2 border-b border-rose-100 font-mono text-slate-600">{due.phone}</td>
                                   <td className="py-1.5 px-2 border-b border-rose-100 text-sm text-violet-600">
-                                    {(due.invoices || []).map((inv: DueInvoiceRecord) => (
+                                    {due.invoices.map((inv: any) => (
                                       <span key={inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)})</span>
                                     ))}
                                   </td>
@@ -10418,7 +11373,7 @@ export default function Home() {
               TAB 6A: MONTHLY DUE LIST (who took due in a selected month)
           ========================================================= */}
           {activeTab === "monthly_due" && checkShouldRenderTabOption("monthly_due_view") && (() => {
-            const monthKeyOf = (inv: InvoiceRecord) => {
+            const monthKeyOf = (inv: any) => {
               const d = parseCustomDateString(inv.dateString);
               return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
             };
@@ -10431,68 +11386,66 @@ export default function Home() {
             const monthLabel = new Date(selYear, (selMonth || 1) - 1, 1).toLocaleDateString(language === "bn" ? 'bn-BD' : 'en-US', { month: 'long', year: 'numeric' });
 
             // Group every invoice of the selected month that created a due, per customer
-            const groups = new Map<string, MonthlyDueRow>();
-            invoices.forEach((inv) => {
+            const groups = new Map<string, any>();
+            invoices.forEach((inv: any) => {
               if (!inv || inv.isReturned || (inv.due || 0) <= 0) return;
               if (monthKeyOf(inv) !== monthlyDueMonth) return;
               const name = inv.customer || t("Regular Customer", "সাধারণ গ্রাহক");
               const phone = inv.phone || "N/A";
               const key = name.toLowerCase() + '|' + phone;
-              const g = groups.get(key) || { key, customerName: name, phone, monthDue: 0, invoices: [] };
+              const g = groups.get(key) || { key, customerName: name, phone, monthDue: 0, invoices: [] as any[] };
               g.monthDue += inv.due || 0;
               g.invoices.push({ invoiceId: inv.invoiceId, amount: inv.due || 0, date: (inv.dateString || '').split('|')[0].trim() });
               groups.set(key, g);
             });
-            const rows = Array.from(groups.values()).map((g) => {
-              const live = dueList.find((d) => (d.customerName || '').toLowerCase() === g.customerName.toLowerCase() && d.phone === g.phone);
+            const rows = Array.from(groups.values()).map((g: any) => {
+              const live = dueList.find((d: any) => (d.customerName || '').toLowerCase() === g.customerName.toLowerCase() && d.phone === g.phone);
               return { ...g, liveDue: live || null, remaining: live ? live.totalDue : 0 };
-            }).sort((a, b) => b.monthDue - a.monthDue);
+            }).sort((a: any, b: any) => b.monthDue - a.monthDue);
 
             const q = monthlyDueSearch.trim().toLowerCase();
             const filtered = q
-              ? rows.filter((r) => r.customerName.toLowerCase().includes(q) || (r.phone && r.phone.includes(monthlyDueSearch.trim())))
+              ? rows.filter((r: any) => r.customerName.toLowerCase().includes(q) || (r.phone && r.phone.includes(monthlyDueSearch.trim())))
               : rows;
-            const grandMonthDue = filtered.reduce((s: number, r) => s + r.monthDue, 0);
-            const grandRemaining = filtered.reduce((s: number, r) => s + r.remaining, 0);
+            const grandMonthDue = filtered.reduce((s: number, r: any) => s + r.monthDue, 0);
+            const grandRemaining = filtered.reduce((s: number, r: any) => s + r.remaining, 0);
 
             return (
-              <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+              <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                 <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
                   <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">🗓️ {t("Monthly Due List", "মাসিক বাকি তালিকা")} — {monthLabel}</h3>
                   <div className="flex items-center gap-3 flex-wrap print:hidden">
                     <div className={`text-sm font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
                       {t("This Month's Due:", "এই মাসের বাকি:")} <span className="text-red-500 font-mono font-black">{grandMonthDue.toFixed(1)} {currencySymbol}</span>
                     </div>
-                    <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl  uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
+                    <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
                     <button onClick={() => {
-                      // This callback runs after the user clicks the print button.
-                      // eslint-disable-next-line react-hooks/refs
                       posPrintReport(
                         '🗓️ ' + t("Monthly Due List", "মাসিক বাকি তালিকা") + ' — ' + monthLabel,
                         [t("Customer", "গ্রাহক"), t("Phone", "ফোন"), t("Month Due", "মাসের বাকি")],
-                        filtered.map((r) => [r.customerName, r.phone || '', r.monthDue.toFixed(1)]),
+                        filtered.map((r: any) => [r.customerName, r.phone || '', r.monthDue.toFixed(1)]),
                         [{ label: t("Grand Total Due", "সর্বমোট বাকি"), value: grandMonthDue.toFixed(1) + ' ' + currencySymbol, emphasize: true }]
                       );
-                    }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl  uppercase tracking-wider">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
+                    }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
                   </div>
                 </div>
 
                 {/* Month picker + search */}
                 <div className="mb-3 flex items-center gap-2 flex-wrap print:hidden">
-                  <button onClick={() => shiftMonth(-1)} className={`px-3 py-2 rounded-xl border text-sm font-black  ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-700'}`}>◀</button>
+                  <button onClick={() => shiftMonth(-1)} className={`px-3 py-2 rounded-xl border text-sm font-black transition ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-700'}`}>◀</button>
                   <input
                     type="month"
                     value={monthlyDueMonth}
                     onChange={e => { if (e.target.value) setMonthlyDueMonth(e.target.value); }}
-                    className={`px-3 py-2 rounded-xl border text-sm outline-none  ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'}`}
+                    className={`px-3 py-2 rounded-xl border text-sm outline-none transition ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-800'}`}
                   />
-                  <button onClick={() => shiftMonth(1)} className={`px-3 py-2 rounded-xl border text-sm font-black  ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-700'}`}>▶</button>
+                  <button onClick={() => shiftMonth(1)} className={`px-3 py-2 rounded-xl border text-sm font-black transition ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-700'}`}>▶</button>
                   <input
                     type="text"
                     value={monthlyDueSearch}
                     onChange={e => setMonthlyDueSearch(e.target.value)}
                     placeholder={t("Search by name or phone...", "নাম বা নম্বর দিয়ে খুঁজুন...")}
-                    className={`flex-1 min-w-[180px] px-3 py-2 rounded-xl border text-sm outline-none  ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'}`}
+                    className={`flex-1 min-w-[180px] px-3 py-2 rounded-xl border text-sm outline-none transition ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'}`}
                   />
                 </div>
 
@@ -10504,7 +11457,7 @@ export default function Home() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '560px' }}>
                       <thead>
-                        <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                        <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                           <th className="p-2.5">#</th>
                           <th className="p-2.5">{t("Customer Name", "গ্রাহকের নাম")}</th>
                           <th className="p-2.5">{t("Phone", "ফোন")}</th>
@@ -10515,13 +11468,13 @@ export default function Home() {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-700/10">
-                        {filtered.map((r, idx: number) => (
-                          <tr key={r.key} className="hover:bg-slate-500/5 ">
+                        {filtered.map((r: any, idx: number) => (
+                          <tr key={r.key} className="hover:bg-slate-500/5 transition-colors">
                             <td className="p-2.5 text-slate-400">{idx + 1}</td>
                             <td className="p-2.5 font-black">{r.customerName}</td>
                             <td className="p-2.5 font-mono text-slate-400">{r.phone}</td>
                             <td className="p-2.5 text-slate-400 text-sm">
-                              {r.invoices.map((inv: DueInvoiceRecord) => (
+                              {r.invoices.map((inv: any) => (
                                 <span key={inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)}{inv.date ? ` · ${inv.date}` : ''})</span>
                               ))}
                             </td>
@@ -10531,7 +11484,7 @@ export default function Home() {
                             </td>
                             <td className="p-2.5 text-center print:hidden">
                               {r.liveDue ? (
-                                <button onClick={() => { setDuePaymentModal(r.liveDue); setDuePayAmount(""); openEdit(() => setDuePaymentModal(null)); }} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1 rounded ">
+                                <button onClick={() => { setDuePaymentModal(r.liveDue); setDuePayAmount(""); openEdit(() => setDuePaymentModal(null)); }} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1 rounded transition">
                                   💰 {t("Collect Payment", "পরিশোধ নিন")}
                                 </button>
                               ) : <span className="text-slate-400">—</span>}
@@ -10558,26 +11511,26 @@ export default function Home() {
               TAB 6B: DUE COLLECTION LIST (history of who paid off dues)
           ========================================================= */}
           {activeTab === "due_collection" && checkShouldRenderTabOption("due_collection_view") && (
-            <div className={`ccard cc-emerald p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+            <div className={`ccard cc-emerald p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800/40 border-slate-700' : 'bg-white border-slate-200'}`}>
               <div className="flex items-center justify-between mb-3 flex-wrap gap-2 print:hidden">
                 <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">📒 {t("Due Collection List", "বাকি আদায় তালিকা")}</h3>
                 <div className="flex items-center gap-3">
                   <div className={`text-sm font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-                    {t("Total Collected:", "মোট আদায়:")} <span className="text-emerald-500 font-mono font-black">{dueCollectionLog.reduce((sum: number, l) => sum + (l.amount || 0), 0).toFixed(1)} {currencySymbol}</span>
+                    {t("Total Collected:", "মোট আদায়:")} <span className="text-emerald-500 font-mono font-black">{dueCollectionLog.reduce((sum: number, l: any) => sum + (l.amount || 0), 0).toFixed(1)} {currencySymbol}</span>
                   </div>
-                  <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl  uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
+                  <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
                   <button onClick={() => {
                     const filtered = dueCollectionSearch.trim()
-                      ? dueCollectionLog.filter((l) => (l.customerName || "").toLowerCase().includes(dueCollectionSearch.toLowerCase()) || (l.phone && l.phone.includes(dueCollectionSearch)))
+                      ? dueCollectionLog.filter((l: any) => (l.customerName || "").toLowerCase().includes(dueCollectionSearch.toLowerCase()) || (l.phone && l.phone.includes(dueCollectionSearch)))
                       : dueCollectionLog;
-                    const grandCollected = filtered.reduce((s: number, l) => s + (l.amount || 0), 0);
+                    const grandCollected = filtered.reduce((s: number, l: any) => s + (l.amount || 0), 0);
                     posPrintReport(
                       '📒 ' + t("Due Collection List", "বাকি আদায় তালিকা"),
                       [t("Customer", "গ্রাহক"), t("Date", "তারিখ"), t("Amount", "টাকা")],
-                      filtered.map(l => [l.customerName || "", l.dateString || "", (l.amount || 0).toFixed(1)]),
+                      filtered.map((l: any) => [l.customerName, l.dateString, (l.amount || 0).toFixed(1)]),
                       [{ label: t("Grand Total Collected", "সর্বমোট আদায়"), value: grandCollected.toFixed(1) + ' ' + currencySymbol, emphasize: true }]
                     );
-                  }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl  uppercase tracking-wider">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
+                  }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
                 </div>
               </div>
 
@@ -10588,7 +11541,7 @@ export default function Home() {
                   value={dueCollectionSearch}
                   onChange={e => setDueCollectionSearch(e.target.value)}
                   placeholder={t("Search by name or phone...", "নাম বা নম্বর দিয়ে খুঁজুন...")}
-                  className={`w-full px-3 py-2 rounded-xl border text-sm outline-none  ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'}`}
+                  className={`w-full px-3 py-2 rounded-xl border text-sm outline-none transition ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-800 placeholder-slate-400'}`}
                 />
               </div>
 
@@ -10596,12 +11549,12 @@ export default function Home() {
                 <div className="text-center py-12 text-slate-400 italic text-sm">{t("No due collections recorded yet.", "এখনো কোনো বাকি আদায় হয়নি।")}</div>
               ) : (() => {
                 const filtered = dueCollectionSearch.trim()
-                  ? dueCollectionLog.filter((l) =>
+                  ? dueCollectionLog.filter((l: any) =>
                     (l.customerName || "").toLowerCase().includes(dueCollectionSearch.toLowerCase()) ||
                     (l.phone && l.phone.includes(dueCollectionSearch))
                   )
                   : dueCollectionLog;
-                const grandCollected = filtered.reduce((s: number, l) => s + (l.amount || 0), 0);
+                const grandCollected = filtered.reduce((s: number, l: any) => s + (l.amount || 0), 0);
 
                 return (
                   <>
@@ -10612,7 +11565,7 @@ export default function Home() {
                       ) : (
                         <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '500px' }}>
                           <thead>
-                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                            <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                               <th className="p-2.5">#</th>
                               <th className="p-2.5">{t("Customer Name", "গ্রাহকের নাম")}</th>
                               <th className="p-2.5">{t("Phone", "ফোন")}</th>
@@ -10621,8 +11574,8 @@ export default function Home() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-700/10">
-                            {filtered.map((entry, idx: number) => (
-                              <tr key={entry.id} className="hover:bg-slate-500/5 ">
+                            {filtered.map((entry: any, idx: number) => (
+                              <tr key={entry.id} className="hover:bg-slate-500/5 transition-colors">
                                 <td className="p-2.5 text-slate-400">{idx + 1}</td>
                                 <td className="p-2.5 font-black">{entry.customerName}</td>
                                 <td className="p-2.5 font-mono text-slate-400">{entry.phone || "N/A"}</td>
@@ -10643,7 +11596,7 @@ export default function Home() {
                         <div className="bg-gradient-to-br from-emerald-600 via-indigo-600 to-sky-500 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
                           <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-amber-300/30"></div>
                           <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-sky-300/25"></div>
-                          <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-indigo-700 border border-indigo-800 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+                          <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
                           <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
                           <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
                           <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
@@ -10673,8 +11626,8 @@ export default function Home() {
                               </tr>
                             </thead>
                             <tbody>
-                              {filtered.map((entry, idx: number) => (
-                                <tr key={entry.id} className={idx % 2 === 1 ? 'bg-amber-50' : 'bg-emerald-50'}>
+                              {filtered.map((entry: any, idx: number) => (
+                                <tr key={entry.id} className={idx % 2 === 1 ? 'bg-amber-50' : 'bg-emerald-50/60'}>
                                   <td className="py-1.5 px-2 border-b border-emerald-100 text-slate-400">{idx + 1}</td>
                                   <td className="py-1.5 px-2 border-b border-emerald-100 font-bold text-indigo-800">{entry.customerName}</td>
                                   <td className="py-1.5 px-2 border-b border-emerald-100 font-mono text-slate-600">{entry.phone || "N/A"}</td>
@@ -10712,34 +11665,34 @@ export default function Home() {
               TAB 7: RETURNS
           ========================================================= */}
           {activeTab === "returns" && checkShouldRenderTabOption("returns") && (() => {
-            const returnsList = invoices.filter((i): i is InvoiceRecord & { returnDetails: NonNullable<InvoiceRecord['returnDetails']> } => Boolean(i.isReturned && i.returnDetails));
+            const returnsList = invoices.filter(i => i.isReturned && i.returnDetails);
             const totalRefund = returnsList.reduce((s, i) => s + i.returnDetails.refundedAmount, 0);
             const cashCount = returnsList.filter(i => i.returnDetails.action === 'CASH_REFUND').length;
             const creditCount = returnsList.length - cashCount;
             return (
-              <div className={`ccard cc-green p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+              <div className={`ccard cc-green p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                 <div className="flex items-center justify-between mb-2 flex-wrap gap-2 print:hidden">
                   <div>
                     <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">🔄 {t("Returns & Exchanges", "ফেরত ও বিনিময়")}</h3>
                     <p className="text-sm text-slate-400 mt-0.5">{t("Log of orders where a return or exchange was processed.", "যে সব অর্ডার ফেরত বা বিনিময় করা হয়েছে।")}</p>
                   </div>
-                  <button onClick={() => window.print()} className="bg-pink-500 hover:bg-pink-600 text-white font-bold text-sm px-4 py-2 rounded-xl  uppercase tracking-wider shadow-sm">🖨️ {t("Print", "প্রিন্ট")}</button>
+                  <button onClick={() => window.print()} className="bg-pink-500 hover:bg-pink-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow-sm">🖨️ {t("Print", "প্রিন্ট")}</button>
                   <button onClick={() => posPrintReport(
                     '🔄 ' + t("Returns & Exchanges", "ফেরত ও বিনিময়"),
                     [t("Invoice", "রশিদ"), t("Customer", "গ্রাহক"), t("Refund", "ফেরত টাকা")],
-                    returnsList.map((inv) => [inv.invoiceId, inv.customer, '-' + inv.returnDetails.refundedAmount.toFixed(1)]),
+                    returnsList.map((inv: any) => [inv.invoiceId, inv.customer, '-' + inv.returnDetails.refundedAmount.toFixed(1)]),
                     [{ label: t("Total Refunded", "মোট ফেরত টাকা"), value: totalRefund.toFixed(1) + ' ' + currencySymbol, emphasize: true }],
                     [
                       { label: t("Cash Refunds:", "নগদ ফেরত:"), value: String(cashCount) },
                       { label: t("Store Credits:", "স্টোর ক্রেডিট:"), value: String(creditCount) },
                     ]
-                  )} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-4 py-2 rounded-xl  uppercase tracking-wider shadow-sm">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
+                  )} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow-sm">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
                 </div>
 
                 <div className="overflow-x-auto w-full print:hidden">
                   <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '600px' }}>
                     <thead>
-                      <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                      <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                         <th className="p-2.5">{t("Invoice #", "রশিদ নং")}</th>
                         <th className="p-2.5">{t("Customer", "গ্রাহক")}</th>
                         <th className="p-2.5">{t("Type", "ধরন")}</th>
@@ -10778,7 +11731,7 @@ export default function Home() {
                     <div className="bg-gradient-to-br from-rose-600 via-pink-600 to-fuchsia-600 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
                       <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-amber-300/25"></div>
                       <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-indigo-300/25"></div>
-                      <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-indigo-700 border border-indigo-800 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+                      <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
                       <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
                       <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
                       <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
@@ -10821,7 +11774,7 @@ export default function Home() {
                         </thead>
                         <tbody>
                           {returnsList.map((inv, idx) => (
-                            <tr key={inv.invoiceId} className={idx % 2 === 1 ? 'bg-pink-50' : 'bg-rose-50'}>
+                            <tr key={inv.invoiceId} className={idx % 2 === 1 ? 'bg-pink-50' : 'bg-rose-50/50'}>
                               <td className="py-1.5 px-2 border-b border-pink-100 font-bold text-fuchsia-800">{inv.invoiceId}</td>
                               <td className="py-1.5 px-2 border-b border-pink-100 text-slate-600">{inv.customer}</td>
                               <td className="py-1.5 px-2 border-b border-pink-100">
@@ -10867,18 +11820,18 @@ export default function Home() {
           {activeTab === "expense_tracker" && checkShouldRenderTabOption("expense_tracker") && (() => {
             const now = new Date();
             const todayStr = now.toLocaleDateString([], { year: 'numeric', month: 'short', day: '2-digit' });
-            const isThisMonth = (d: ExpenseRecord) => {
-              const dt = new Date(d.date || d.dateString || "");
+            const isThisMonth = (d: any) => {
+              const dt = new Date(d.date || d.dateString);
               return dt.getMonth() === now.getMonth() && dt.getFullYear() === now.getFullYear();
             };
-            const todaysExpenses = expenseList.filter((e) => e.dateString === todayStr);
+            const todaysExpenses = expenseList.filter((e: any) => e.dateString === todayStr);
             const monthsExpenses = expenseList.filter(isThisMonth);
-            const totalToday = todaysExpenses.reduce((s: number, e) => s + (e.amount || 0), 0);
-            const totalMonth = monthsExpenses.reduce((s: number, e) => s + (e.amount || 0), 0);
-            const totalAll = expenseList.reduce((s: number, e) => s + (e.amount || 0), 0);
+            const totalToday = todaysExpenses.reduce((s: number, e: any) => s + (e.amount || 0), 0);
+            const totalMonth = monthsExpenses.reduce((s: number, e: any) => s + (e.amount || 0), 0);
+            const totalAll = expenseList.reduce((s: number, e: any) => s + (e.amount || 0), 0);
 
             const categoryBreakdown: Record<string, number> = {};
-            monthsExpenses.forEach((e) => {
+            monthsExpenses.forEach((e: any) => {
               categoryBreakdown[e.category] = (categoryBreakdown[e.category] || 0) + (e.amount || 0);
             });
 
@@ -10957,10 +11910,10 @@ export default function Home() {
                     </div>
                     <div className="flex gap-2 justify-end mt-3">
                       {editingExpenseId !== null && (
-                        <button onClick={resetExpenseForm} className={`px-4 py-2 text-sm font-bold rounded-xl  ${isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>{t("Cancel", "বাতিল")}</button>
+                        <button onClick={resetExpenseForm} className={`px-4 py-2 text-sm font-bold rounded-xl transition ${isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>{t("Cancel", "বাতিল")}</button>
                       )}
                       {(editingExpenseId !== null ? checkShouldRenderTabOption("expense_edit") : checkShouldRenderTabOption("expense_add")) && (
-                        <button onClick={handleSaveExpense} className="bg-rose-500 hover:bg-rose-600 text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow ">
+                        <button onClick={handleSaveExpense} className="bg-rose-500 hover:bg-rose-600 text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow transition">
                           {editingExpenseId !== null ? "✅ " + t("Update", "আপডেট") : "➕ " + t("Add Expense", "খরচ যোগ করুন")}
                         </button>
                       )}
@@ -10990,7 +11943,7 @@ export default function Home() {
                       <h3 className="text-sm font-black uppercase tracking-wider text-rose-500">{t("Expense History", "খরচের তালিকা")}</h3>
                       <div className="flex gap-1.5">
                         {(["all", "today", "month"] as const).map(f => (
-                          <button key={f} onClick={() => setExpenseFilter(f)} className={`px-3 py-1 rounded-lg text-sm font-bold  ${expenseFilter === f ? 'bg-rose-500 text-white' : isDarkMode ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
+                          <button key={f} onClick={() => setExpenseFilter(f)} className={`px-3 py-1 rounded-lg text-sm font-bold transition ${expenseFilter === f ? 'bg-rose-500 text-white' : isDarkMode ? 'bg-slate-900 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
                             {f === "all" ? t("All", "সব") : f === "today" ? t("Today", "আজ") : t("This Month", "এই মাসে")}
                           </button>
                         ))}
@@ -11001,7 +11954,7 @@ export default function Home() {
                       <p className={`text-sm text-center py-6 ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>{t("No expenses recorded yet.", "এখনো কোনো খরচ যোগ করা হয়নি।")}</p>
                     ) : (
                       <div className="flex flex-col gap-2 max-h-[420px] overflow-y-auto pr-1">
-                        {visibleList.map((entry) => (
+                        {visibleList.map((entry: any) => (
                           <div key={entry.id} className={`flex items-center justify-between p-3 rounded-xl border ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                             <div className="flex flex-col">
                               <span className="font-bold text-sm">{entry.category}</span>
@@ -11036,35 +11989,35 @@ export default function Home() {
                   <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">📋 {t("Stock Report", "স্টক রিপোর্ট")}</h3>
                   <p className={`text-sm mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("All medicines currently in stock with prices", "দোকানে বর্তমানে সব মালের তালিকা ও দাম")}</p>
                 </div>
-                <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-4 py-2 rounded-xl  uppercase tracking-wider shadow-sm">🖨️ {t("Print Report", "রিপোর্ট প্রিন্ট করুন")}</button>
+                <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow-sm">🖨️ {t("Print Report", "রিপোর্ট প্রিন্ট করুন")}</button>
                 <button onClick={() => posPrintReport(
                   '📋 ' + t("Stock Report", "স্টক রিপোর্ট"),
                   [t("Medicine", "ওষুধ"), t("Stock", "স্টক"), t("Sell Price", "বিক্রয় মূল্য")],
-                  medicines.map((med) => [med.name, med.stock, med.price.toFixed(1)]),
+                  medicines.map((med: any) => [med.name, med.stock, med.price.toFixed(1)]),
                   [
                     { label: t("Total Items:", "মোট আইটেম:"), value: String(medicines.length) },
-                    { label: t("Total Stock (pcs):", "মোট স্টক (পিস):"), value: String(medicines.reduce((s: number, m) => s + m.stock, 0)) },
+                    { label: t("Total Stock (pcs):", "মোট স্টক (পিস):"), value: String(medicines.reduce((s: number, m: any) => s + m.stock, 0)) },
                     { label: t("Buy Value:", "ক্রয় মূল্য মোট:"), value: totalStockValue.toFixed(1) + ' ' + currencySymbol },
                     { label: t("Sell Value", "বিক্রয় মূল্য মোট"), value: totalStockRetailValue.toFixed(1) + ' ' + currencySymbol, emphasize: true },
                   ]
-                )} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-4 py-2 rounded-xl  uppercase tracking-wider shadow-sm">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
+                )} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow-sm">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
               </div>
 
               {/* Summary Cards */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4 print:hidden">
-                <div className={`ccard cc-blue p-3 rounded-xl border text-center ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-blue p-3 rounded-xl border text-center ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <p className={`text-sm font-bold uppercase ${isDarkMode ? 'text-slate-400' : 'text-indigo-600'}`}>{t("Total Items", "মোট আইটেম")}</p>
                   <p className="text-xl font-black text-indigo-500">{medicines.length}</p>
                 </div>
-                <div className={`ccard cc-red p-3 rounded-xl border text-center ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-red p-3 rounded-xl border text-center ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <p className={`text-sm font-bold uppercase ${isDarkMode ? 'text-slate-400' : 'text-blue-600'}`}>{t("Total Stock (pcs)", "মোট স্টক (পিস)")}</p>
                   <p className="text-xl font-black text-blue-500">{medicines.reduce((s, m) => s + m.stock, 0)}</p>
                 </div>
-                <div className={`ccard cc-orange p-3 rounded-xl border text-center ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-orange p-3 rounded-xl border text-center ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <p className={`text-sm font-bold uppercase ${isDarkMode ? 'text-slate-400' : 'text-amber-600'}`}>{t("Buy Value", "ক্রয় মূল্য মোট")}</p>
                   <p className="text-xl font-black text-amber-500 font-mono">{totalStockValue.toFixed(0)} {currencySymbol}</p>
                 </div>
-                <div className={`ccard cc-violet p-3 rounded-xl border text-center ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-violet p-3 rounded-xl border text-center ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <p className={`text-sm font-bold uppercase ${isDarkMode ? 'text-slate-400' : 'text-emerald-600'}`}>{t("Sell Value", "বিক্রয় মূল্য মোট")}</p>
                   <p className="text-xl font-black text-emerald-500 font-mono">{totalStockRetailValue.toFixed(0)} {currencySymbol}</p>
                 </div>
@@ -11074,7 +12027,7 @@ export default function Home() {
               <div className="overflow-x-auto w-full print:hidden">
                 <table className="w-full text-left text-sm border-collapse" style={{ minWidth: '600px' }}>
                   <thead>
-                    <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                    <tr className={`font-black text-slate-400 border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                       <th className="p-2.5">#</th>
                       <th className="p-2.5">{t("Medicine Name", "ওষুধের নাম")}</th>
                       <th className="p-2.5">{t("Category", "ধরন")}</th>
@@ -11093,7 +12046,7 @@ export default function Home() {
                       const isLow = med.stock <= (med.lowStockAlert || activeThreshold);
                       const isExpired = new Date(med.expire) < new Date();
                       return (
-                        <tr key={med.id} className={` ${isExpired ? (isDarkMode ? 'bg-red-900/10' : 'bg-red-50') : isLow ? (isDarkMode ? 'bg-amber-900/10' : 'bg-amber-50') : 'hover:bg-slate-500/5'}`}>
+                        <tr key={med.id} className={`transition-colors ${isExpired ? (isDarkMode ? 'bg-red-900/10' : 'bg-red-50') : isLow ? (isDarkMode ? 'bg-amber-900/10' : 'bg-amber-50') : 'hover:bg-slate-500/5'}`}>
                           <td className="p-2.5 text-slate-400">{idx + 1}</td>
                           <td className="p-2.5 font-black">{med.name}</td>
                           <td className="p-2.5 text-slate-400">{med.category}</td>
@@ -11122,7 +12075,7 @@ export default function Home() {
                     )}
                   </tbody>
                   <tfoot>
-                    <tr className={`font-black border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900' : 'border-slate-300 bg-slate-100'}`}>
+                    <tr className={`font-black border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900/40' : 'border-slate-300 bg-slate-100'}`}>
                       <td colSpan={4} className="p-2.5 text-right text-sm font-black uppercase">{t("TOTAL", "মোট")}</td>
                       <td className="p-2.5 text-center font-mono font-black text-blue-500">{medicines.reduce((s, m) => s + m.stock, 0)}</td>
                       <td colSpan={2}></td>
@@ -11142,7 +12095,7 @@ export default function Home() {
                   <div className="bg-gradient-to-br from-amber-600 via-orange-600 to-rose-600 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
                     <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-indigo-300/25"></div>
                     <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-amber-300/25"></div>
-                    <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-indigo-700 border border-indigo-800 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+                    <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
                     <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
                     <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
                     <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
@@ -11190,7 +12143,7 @@ export default function Home() {
                           const isLow = med.stock <= (med.lowStockAlert || activeThreshold);
                           const isExpired = new Date(med.expire) < new Date();
                           return (
-                            <tr key={med.id} className={idx % 2 === 1 ? 'bg-amber-50' : 'bg-orange-50'}>
+                            <tr key={med.id} className={idx % 2 === 1 ? 'bg-amber-50' : 'bg-orange-50/50'}>
                               <td className="py-1.5 px-2 border-b border-orange-100 text-slate-400">{idx + 1}</td>
                               <td className="py-1.5 px-2 border-b border-orange-100 font-bold text-rose-800">
                                 {med.name}
@@ -11247,7 +12200,7 @@ export default function Home() {
                   <h3 className="text-sm font-black uppercase tracking-wider text-purple-500">🌙 {t("Daily Closing Report", "দৈনিক ক্লোজিং রিপোর্ট")}</h3>
                   <p className={`text-sm mt-0.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Today's full business summary", "আজকের সম্পূর্ণ ব্যবসার হিসাব")}</p>
                 </div>
-                <button onClick={() => window.print()} className="bg-purple-500 hover:bg-purple-600 text-white font-bold text-sm px-4 py-2 rounded-xl  uppercase tracking-wider shadow print:hidden">🖨️ {t("Print", "প্রিন্ট")}</button>
+                <button onClick={() => window.print()} className="bg-purple-500 hover:bg-purple-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow print:hidden">🖨️ {t("Print", "প্রিন্ট")}</button>
                 <button onClick={() => {
                   const cashInHand = computedDailySalesAmount - computedDailyDue + computedDailyDueCollection;
                   const body = `
@@ -11274,7 +12227,7 @@ export default function Home() {
                     ${posShopFooter(t('End of Report', 'প্রতিবেদনের সমাপ্তি'))}
                   `;
                   posPrint(t('Daily Closing Report', 'দৈনিক ক্লোজিং রিপোর্ট'), body);
-                }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-4 py-2 rounded-xl  uppercase tracking-wider shadow print:hidden">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
+                }} className="bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm px-4 py-2 rounded-xl transition uppercase tracking-wider shadow print:hidden">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
               </div>
 
               {/* Date Badge */}
@@ -11340,7 +12293,7 @@ export default function Home() {
 
               {/* Final Summary Box */}
               {checkShouldRenderTabOption("closing_final_summary") && (
-                <div className={`p-4 rounded-xl border-2 print:hidden ${isDarkMode ? 'bg-slate-700 border-purple-700' : 'bg-white border-slate-200'}`}>
+                <div className={`p-4 rounded-xl border-2 print:hidden ${isDarkMode ? 'bg-slate-700/50 border-purple-700' : 'bg-white border-slate-200'}`}>
                   <h4 className="text-sm font-black uppercase tracking-wider text-purple-500 mb-3 text-center">📊 {t("End of Day Summary", "দিনের শেষ হিসাব")}</h4>
                   <div className="flex flex-col gap-2 text-sm">
                     <div className="flex justify-between">
@@ -11383,7 +12336,7 @@ export default function Home() {
                   <div className="bg-gradient-to-br from-violet-600 via-purple-600 to-indigo-600 text-white text-center px-5 pt-6 pb-5 relative overflow-hidden">
                     <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-amber-300/25"></div>
                     <div className="absolute -bottom-8 -left-8 w-28 h-28 rounded-full bg-indigo-300/25"></div>
-                    <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-indigo-700 border border-indigo-800 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+                    <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/20 border border-white/50 flex items-center justify-center font-black text-lg relative overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
                     <h3 className="font-black text-base uppercase tracking-wide relative">{pharmacyName}</h3>
                     <p className="text-sm opacity-90 leading-snug mt-0.5 relative">{pharmacySlogan}</p>
                     <p className="text-sm font-semibold mt-1.5 opacity-95 relative">📍 {pharmacyAddress}</p>
@@ -11497,15 +12450,15 @@ export default function Home() {
             };
 
             const dayInvoices = invoices.filter(inv => isSameDay(inv.dateString, selectedDate));
-            const daySell = dayInvoices.reduce((s: number, i) => s + (i.finalBill || 0), 0);
-            const dayProfit = dayInvoices.reduce((s: number, i) => s + (i.profit || 0), 0);
-            const dayDue = dayInvoices.reduce((s: number, i) => s + (i.due || 0), 0);
-            const dayDueCollection = dueCollectionLog.filter(l => isSameDay(l.dateString || "", selectedDate)).reduce((s, l) => s + (l.amount || 0), 0);
-            const dayPurchase = purchaseList.filter(p => isSameDay(p.dateString || "", selectedDate)).reduce((s, p) => s + (p.totalCost || 0), 0);
-            const dayReturns = invoices.filter((i) => i.isReturned && i.returnDetails && isSameDay(i.returnDetails.timestamp || i.dateString, selectedDate));
-            const dayRefund = dayReturns.reduce((s: number, i) => s + (i.returnDetails?.refundedAmount || 0), 0);
-            const dayInvoiceCount = dayInvoices.filter((i) => !i.isReturned).length;
-            const dayExpense = expenseList.filter(e => isSameDay(e.dateString || "", selectedDate)).reduce((s, e) => s + e.amount, 0);
+            const daySell = dayInvoices.reduce((s: number, i: any) => s + (i.finalBill || 0), 0);
+            const dayProfit = dayInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
+            const dayDue = dayInvoices.reduce((s: number, i: any) => s + (i.due || 0), 0);
+            const dayDueCollection = dueCollectionLog.filter((l: any) => isSameDay(l.dateString, selectedDate)).reduce((s: number, l: any) => s + (l.amount || 0), 0);
+            const dayPurchase = purchaseList.filter((p: any) => isSameDay(p.dateString, selectedDate)).reduce((s: number, p: any) => s + (p.totalCost || 0), 0);
+            const dayReturns = invoices.filter((i: any) => i.isReturned && i.returnDetails && isSameDay(i.returnDetails.timestamp || i.dateString, selectedDate));
+            const dayRefund = dayReturns.reduce((s: number, i: any) => s + (i.returnDetails?.refundedAmount || 0), 0);
+            const dayInvoiceCount = dayInvoices.filter((i: any) => !i.isReturned).length;
+            const dayExpense = expenseList.filter((e: any) => isSameDay(e.dateString, selectedDate)).reduce((s: number, e: any) => s + (e.amount || 0), 0);
             const dayNetProfit = dayProfit - dayExpense;
 
             const stats = [
@@ -11520,12 +12473,12 @@ export default function Home() {
             ].filter(s => checkShouldRenderTabOption(s.key));
 
             const colorMap: Record<string, string> = {
-              teal: isDarkMode ? 'bg-teal-950 border-teal-600 text-teal-300' : 'bg-white border-slate-200 text-teal-700',
-              emerald: isDarkMode ? 'bg-emerald-950 border-emerald-600 text-emerald-300' : 'bg-white border-slate-200 text-emerald-700',
-              red: isDarkMode ? 'bg-red-950 border-red-600 text-red-300' : 'bg-white border-slate-200 text-red-700',
-              blue: isDarkMode ? 'bg-blue-950 border-blue-600 text-blue-300' : 'bg-white border-slate-200 text-blue-700',
-              amber: isDarkMode ? 'bg-amber-950 border-amber-600 text-amber-300' : 'bg-white border-slate-200 text-amber-700',
-              rose: isDarkMode ? 'bg-rose-950 border-rose-600 text-rose-300' : 'bg-white border-slate-200 text-rose-700',
+              teal: isDarkMode ? 'bg-teal-950/60 border-teal-600 text-teal-300' : 'bg-white border-slate-200 text-teal-700',
+              emerald: isDarkMode ? 'bg-emerald-950/60 border-emerald-600 text-emerald-300' : 'bg-white border-slate-200 text-emerald-700',
+              red: isDarkMode ? 'bg-red-950/60 border-red-600 text-red-300' : 'bg-white border-slate-200 text-red-700',
+              blue: isDarkMode ? 'bg-blue-950/60 border-blue-600 text-blue-300' : 'bg-white border-slate-200 text-blue-700',
+              amber: isDarkMode ? 'bg-amber-950/60 border-amber-600 text-amber-300' : 'bg-white border-slate-200 text-amber-700',
+              rose: isDarkMode ? 'bg-rose-950/60 border-rose-600 text-rose-300' : 'bg-white border-slate-200 text-rose-700',
             };
 
             return (
@@ -11555,7 +12508,7 @@ export default function Home() {
                 </div>
 
                 {/* Invoice count */}
-                <div className={`rounded-xl border px-4 py-2 mb-4 flex items-center justify-between text-sm font-bold ${isDarkMode ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                <div className={`rounded-xl border px-4 py-2 mb-4 flex items-center justify-between text-sm font-bold ${isDarkMode ? 'bg-slate-900/50 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                   <span>🧾 {t("Total Invoices", "মোট রশিদ")}</span>
                   <span className="font-mono font-black text-indigo-500">{dayInvoiceCount}</span>
                 </div>
@@ -11565,7 +12518,7 @@ export default function Home() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm border-collapse">
                       <thead>
-                        <tr className={`font-black text-xs border-b ${isDarkMode ? 'bg-slate-900 border-slate-700 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-500'}`}>
+                        <tr className={`font-black text-xs border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-500'}`}>
                           <th className="p-2">{t("Invoice", "রশিদ")}</th>
                           <th className="p-2">{t("Customer", "গ্রাহক")}</th>
                           <th className="p-2 text-right">{t("Sell", "বিক্রয়")}</th>
@@ -11575,7 +12528,7 @@ export default function Home() {
                         </tr>
                       </thead>
                       <tbody>
-                        {dayInvoices.map((inv) => (
+                        {dayInvoices.map((inv: any, idx: number) => (
                           <tr key={inv.invoiceId} className={`border-b ${isDarkMode ? 'border-slate-700/50 hover:bg-slate-700/20' : 'border-slate-100 hover:bg-slate-50'}`}>
                             <td className="p-2 font-bold text-indigo-500">{inv.invoiceId}</td>
                             <td className="p-2">{inv.customer}</td>
@@ -11592,7 +12545,7 @@ export default function Home() {
                         ))}
                       </tbody>
                       <tfoot>
-                        <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900' : 'border-slate-300 bg-slate-100'}`}>
+                        <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900/40' : 'border-slate-300 bg-slate-100'}`}>
                           <td colSpan={2} className="p-2 text-right uppercase text-xs">{t("Total", "মোট")}</td>
                           <td className="p-2 text-right font-mono text-indigo-500">{daySell.toFixed(1)}</td>
                           <td className="p-2 text-right font-mono text-emerald-500">{dayProfit.toFixed(1)}</td>
@@ -11618,9 +12571,9 @@ export default function Home() {
           {activeTab === "monthly_report" && checkShouldRenderTabOption("monthly_report") && (() => {
             // Build list of all unique year-months from invoices + purchases + due collection
             const allDates = [
-              ...invoices.map((i) => i.dateString),
-              ...purchaseList.map(p => p.dateString || ""),
-              ...dueCollectionLog.map(l => l.dateString || ""),
+              ...invoices.map((i: any) => i.dateString),
+              ...purchaseList.map((p: any) => p.dateString),
+              ...dueCollectionLog.map((l: any) => l.dateString),
             ];
 
             const getYearMonth = (dateStr: string) => {
@@ -11640,27 +12593,27 @@ export default function Home() {
 
             const monthLabel = (ym: string) => {
               const [y, m] = ym.split('-');
-              const d = new Date(parseInt(y || "0", 10), parseInt(m || "1", 10) - 1, 1);
+              const d = new Date(parseInt(y), parseInt(m) - 1, 1);
               return d.toLocaleDateString([], { year: 'numeric', month: 'long' });
             };
 
             const isInMonth = (dateStr: string, ym: string) => getYearMonth(dateStr) === ym;
 
-            const mInvoices = invoices.filter((i) => isInMonth(i.dateString, selectedMonth));
-            const mSell = mInvoices.reduce((s: number, i) => s + (i.finalBill || 0), 0);
-            const mProfit = mInvoices.reduce((s: number, i) => s + (i.profit || 0), 0);
-            const mDue = mInvoices.reduce((s: number, i) => s + (i.due || 0), 0);
-            const mDueCollection = dueCollectionLog.filter(l => isInMonth(l.dateString || "", selectedMonth)).reduce((s, l) => s + (l.amount || 0), 0);
-            const mPurchase = purchaseList.filter(p => isInMonth(p.dateString || "", selectedMonth)).reduce((s, p) => s + (p.totalCost || 0), 0);
-            const mReturns = invoices.filter((i) => i.isReturned && i.returnDetails && isInMonth(i.returnDetails.timestamp || i.dateString, selectedMonth));
-            const mRefund = mReturns.reduce((s: number, i) => s + (i.returnDetails?.refundedAmount || 0), 0);
-            const mInvoiceCount = mInvoices.filter((i) => !i.isReturned).length;
-            const mExpense = expenseList.filter(e => isInMonth(e.dateString || "", selectedMonth)).reduce((s, e) => s + e.amount, 0);
+            const mInvoices = invoices.filter((i: any) => isInMonth(i.dateString, selectedMonth));
+            const mSell = mInvoices.reduce((s: number, i: any) => s + (i.finalBill || 0), 0);
+            const mProfit = mInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
+            const mDue = mInvoices.reduce((s: number, i: any) => s + (i.due || 0), 0);
+            const mDueCollection = dueCollectionLog.filter((l: any) => isInMonth(l.dateString, selectedMonth)).reduce((s: number, l: any) => s + (l.amount || 0), 0);
+            const mPurchase = purchaseList.filter((p: any) => isInMonth(p.dateString, selectedMonth)).reduce((s: number, p: any) => s + (p.totalCost || 0), 0);
+            const mReturns = invoices.filter((i: any) => i.isReturned && i.returnDetails && isInMonth(i.returnDetails.timestamp || i.dateString, selectedMonth));
+            const mRefund = mReturns.reduce((s: number, i: any) => s + (i.returnDetails?.refundedAmount || 0), 0);
+            const mInvoiceCount = mInvoices.filter((i: any) => !i.isReturned).length;
+            const mExpense = expenseList.filter((e: any) => isInMonth(e.dateString, selectedMonth)).reduce((s: number, e: any) => s + (e.amount || 0), 0);
             const mNetProfit = mProfit - mExpense;
 
             // Group month invoices by day for daily breakdown table
             const dayMap: Record<string, { sell: number; profit: number; due: number; dueCol: number; purchase: number; count: number }> = {};
-            mInvoices.forEach((i) => {
+            mInvoices.forEach((i: any) => {
               const day = toLocalISODate(parseCustomDateString(i.dateString));
               if (!dayMap[day]) dayMap[day] = { sell: 0, profit: 0, due: 0, dueCol: 0, purchase: 0, count: 0 };
               dayMap[day].sell += i.finalBill || 0;
@@ -11668,13 +12621,13 @@ export default function Home() {
               dayMap[day].due += i.due || 0;
               if (!i.isReturned) dayMap[day].count++;
             });
-            dueCollectionLog.filter(l => isInMonth(l.dateString || "", selectedMonth)).forEach(l => {
-              const day = toLocalISODate(parseCustomDateString(l.dateString || ""));
+            dueCollectionLog.filter((l: any) => isInMonth(l.dateString, selectedMonth)).forEach((l: any) => {
+              const day = toLocalISODate(parseCustomDateString(l.dateString));
               if (!dayMap[day]) dayMap[day] = { sell: 0, profit: 0, due: 0, dueCol: 0, purchase: 0, count: 0 };
               dayMap[day].dueCol += l.amount || 0;
             });
-            purchaseList.filter(p => isInMonth(p.dateString || "", selectedMonth)).forEach(p => {
-              const day = toLocalISODate(parseCustomDateString(p.dateString || ""));
+            purchaseList.filter((p: any) => isInMonth(p.dateString, selectedMonth)).forEach((p: any) => {
+              const day = toLocalISODate(parseCustomDateString(p.dateString));
               if (!dayMap[day]) dayMap[day] = { sell: 0, profit: 0, due: 0, dueCol: 0, purchase: 0, count: 0 };
               dayMap[day].purchase += p.totalCost || 0;
             });
@@ -11692,12 +12645,12 @@ export default function Home() {
             ].filter(s => checkShouldRenderTabOption(s.key));
 
             const colorMap: Record<string, string> = {
-              teal: isDarkMode ? 'bg-teal-950 border-teal-600 text-teal-300' : 'bg-white border-slate-200 text-teal-700',
-              emerald: isDarkMode ? 'bg-emerald-950 border-emerald-600 text-emerald-300' : 'bg-white border-slate-200 text-emerald-700',
-              red: isDarkMode ? 'bg-red-950 border-red-600 text-red-300' : 'bg-white border-slate-200 text-red-700',
-              blue: isDarkMode ? 'bg-blue-950 border-blue-600 text-blue-300' : 'bg-white border-slate-200 text-blue-700',
-              amber: isDarkMode ? 'bg-amber-950 border-amber-600 text-amber-300' : 'bg-white border-slate-200 text-amber-700',
-              rose: isDarkMode ? 'bg-rose-950 border-rose-600 text-rose-300' : 'bg-white border-slate-200 text-rose-700',
+              teal: isDarkMode ? 'bg-teal-950/60 border-teal-600 text-teal-300' : 'bg-white border-slate-200 text-teal-700',
+              emerald: isDarkMode ? 'bg-emerald-950/60 border-emerald-600 text-emerald-300' : 'bg-white border-slate-200 text-emerald-700',
+              red: isDarkMode ? 'bg-red-950/60 border-red-600 text-red-300' : 'bg-white border-slate-200 text-red-700',
+              blue: isDarkMode ? 'bg-blue-950/60 border-blue-600 text-blue-300' : 'bg-white border-slate-200 text-blue-700',
+              amber: isDarkMode ? 'bg-amber-950/60 border-amber-600 text-amber-300' : 'bg-white border-slate-200 text-amber-700',
+              rose: isDarkMode ? 'bg-rose-950/60 border-rose-600 text-rose-300' : 'bg-white border-slate-200 text-rose-700',
             };
 
             return (
@@ -11729,7 +12682,7 @@ export default function Home() {
                 </div>
 
                 {/* Invoice count */}
-                <div className={`rounded-xl border px-4 py-2 mb-4 flex items-center justify-between text-sm font-bold ${isDarkMode ? 'bg-slate-900 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
+                <div className={`rounded-xl border px-4 py-2 mb-4 flex items-center justify-between text-sm font-bold ${isDarkMode ? 'bg-slate-900/50 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}>
                   <span>🧾 {t("Total Invoices This Month", "এই মাসে মোট রশিদ")}</span>
                   <span className="font-mono font-black text-indigo-500">{mInvoiceCount}</span>
                 </div>
@@ -11740,7 +12693,7 @@ export default function Home() {
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm border-collapse">
                       <thead>
-                        <tr className={`font-black text-xs border-b ${isDarkMode ? 'bg-slate-900 border-slate-700 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-500'}`}>
+                        <tr className={`font-black text-xs border-b ${isDarkMode ? 'bg-slate-900/40 border-slate-700 text-slate-400' : 'bg-slate-100 border-slate-200 text-slate-500'}`}>
                           <th className="p-2">{t("Date", "তারিখ")}</th>
                           <th className="p-2 text-center">{t("Invoices", "রশিদ")}</th>
                           <th className="p-2 text-right">{t("Sell", "বিক্রয়")}</th>
@@ -11751,12 +12704,12 @@ export default function Home() {
                         </tr>
                       </thead>
                       <tbody>
-                        {sortedDays.map((day) => {
+                        {sortedDays.map((day, idx) => {
                           const r = dayMap[day];
                           const d = new Date(day);
                           const label = d.toLocaleDateString([], { weekday: 'short', day: '2-digit', month: 'short' });
                           return (
-                            <tr key={day} className={`border-b cursor-pointer ${isDarkMode ? 'border-slate-700/50 hover:bg-slate-700/30' : 'border-slate-100 hover:bg-violet-50'}`}
+                            <tr key={day} className={`border-b cursor-pointer ${isDarkMode ? 'border-slate-700/50 hover:bg-slate-700/30' : 'border-slate-100 hover:bg-violet-50/50'}`}
                               onClick={() => { setDailyReportDate(day); navigateTab('daily_report'); }}>
                               <td className="p-2 font-bold text-violet-500">{label}</td>
                               <td className="p-2 text-center font-mono">{r.count}</td>
@@ -11770,7 +12723,7 @@ export default function Home() {
                         })}
                       </tbody>
                       <tfoot>
-                        <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900' : 'border-slate-300 bg-slate-100'}`}>
+                        <tr className={`font-black text-sm border-t-2 ${isDarkMode ? 'border-slate-600 bg-slate-900/40' : 'border-slate-300 bg-slate-100'}`}>
                           <td className="p-2 text-xs uppercase">{t("Total", "মোট")}</td>
                           <td className="p-2 text-center font-mono">{mInvoiceCount}</td>
                           <td className="p-2 text-right font-mono text-indigo-500">{mSell.toFixed(1)}</td>
@@ -11799,7 +12752,7 @@ export default function Home() {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
 
               {/* Website Info */}
-              <div className={`ccard cc-cyan p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+              <div className={`ccard cc-cyan p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                 <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-3">🏪 {t("Pharmacy Info", "ফার্মেসির তথ্য")}</h3>
                 <div className="flex flex-col gap-3 text-sm">
                   <div>
@@ -11822,7 +12775,7 @@ export default function Home() {
                     <div className="flex items-center gap-3">
                       <div className={`w-14 h-14 rounded-xl border flex items-center justify-center overflow-hidden shrink-0 font-black text-lg ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                         {settingsLogo.startsWith('data:image')
-                          ? <Image src={settingsLogo} alt="logo preview" width={120} height={120} unoptimized className="w-full h-full object-cover" />
+                          ? <img src={settingsLogo} alt="logo preview" className="w-full h-full object-cover" />
                           : <span className="text-indigo-500">{settingsLogo || "M+"}</span>
                         }
                       </div>
@@ -11864,12 +12817,12 @@ export default function Home() {
                       </div>
                     </div>
                   </div>
-                  <button onClick={handleSaveWebsiteConfig} className="bg-indigo-500 hover:bg-indigo-600 text-white font-black px-4 py-2 rounded-xl text-sm ">{t("Save Info", "তথ্য সংরক্ষণ")}</button>
+                  <button onClick={handleSaveWebsiteConfig} className="bg-indigo-500 hover:bg-indigo-600 text-white font-black px-4 py-2 rounded-xl text-sm transition">{t("Save Info", "তথ্য সংরক্ষণ")}</button>
                 </div>
               </div>
 
               {/* Advanced Config */}
-              <div className={`ccard cc-purple p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+              <div className={`ccard cc-purple p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                 <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-3">⚙️ {t("Advanced Settings", "উন্নত সেটিংস")}</h3>
                 <div className="flex flex-col gap-3 text-sm">
                   <div className="grid grid-cols-2 gap-3">
@@ -11902,7 +12855,7 @@ export default function Home() {
                         <button
                           key={th.key}
                           onClick={() => handleSetTheme(th.key)}
-                          className="flex items-center gap-2 px-3 py-2 rounded-xl border-2 text-sm font-bold   hover:scale-[1.02]"
+                          className="flex items-center gap-2 px-3 py-2 rounded-xl border-2 text-sm font-bold transition-all duration-200 hover:scale-[1.02]"
                           style={{
                             backgroundColor: th.dot,
                             borderColor: themeMode === th.key ? th.ring : th.dotB + '80',
@@ -11917,15 +12870,15 @@ export default function Home() {
                         </button>
                       ))}
                     </div>
-                    <p className="text-sm text-slate-400 mt-2">{t("Current theme: ", "বর্তমান থিম: ")}<strong style={{ color: isCustomTheme ? themeToken('--theme-accent') : undefined }}>{themeMode.charAt(0).toUpperCase() + themeMode.slice(1)}</strong></p>
+                    <p className="text-sm text-slate-400 mt-2">{t("Current theme: ", "বর্তমান থিম: ")}<strong style={{ color: isCustomTheme ? (activeThemeStyle as any)['--theme-accent'] : undefined }}>{themeMode.charAt(0).toUpperCase() + themeMode.slice(1)}</strong></p>
                   </div>
 
                   {/* Language */}
                   <div>
                     <label className={`block text-sm font-bold mb-2 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Language", "ভাষা")}</label>
                     <div className="flex gap-2">
-                      <button onClick={() => handleLanguageChange("en")} className={`flex-1 py-1.5 rounded-xl text-sm font-black  ${language === "en" ? 'bg-indigo-500 text-white' : isDarkMode ? 'bg-slate-700 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>🇬🇧 English</button>
-                      <button onClick={() => handleLanguageChange("bn")} className={`flex-1 py-1.5 rounded-xl text-sm font-black  ${language === "bn" ? 'bg-indigo-500 text-white' : isDarkMode ? 'bg-slate-700 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>🇧🇩 বাংলা</button>
+                      <button onClick={() => handleLanguageChange("en")} className={`flex-1 py-1.5 rounded-xl text-sm font-black transition ${language === "en" ? 'bg-indigo-500 text-white' : isDarkMode ? 'bg-slate-700 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>🇬🇧 English</button>
+                      <button onClick={() => handleLanguageChange("bn")} className={`flex-1 py-1.5 rounded-xl text-sm font-black transition ${language === "bn" ? 'bg-indigo-500 text-white' : isDarkMode ? 'bg-slate-700 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>🇧🇩 বাংলা</button>
                     </div>
                   </div>
                 </div>
@@ -11933,17 +12886,17 @@ export default function Home() {
 
               {/* System Lock & Notice Broadcast — Admin only */}
               {currentUserRole === "ADMIN" && (
-                <div className={`ccard cc-amber p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-amber p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <h3 className="text-sm font-black uppercase tracking-wider text-amber-500 mb-3">🛡️ {t("System Control", "সিস্টেম কন্ট্রোল")}</h3>
-                  <div onClick={toggleSystemLock} className={`cursor-pointer select-none flex items-center justify-between gap-3 p-3 rounded-xl border  mb-3 ${systemLocked ? 'border-red-500 bg-red-500/10' : isDarkMode ? 'border-slate-700 bg-slate-900' : 'border-slate-200 bg-white'}`}>
+                  <div onClick={toggleSystemLock} className={`cursor-pointer select-none flex items-center justify-between gap-3 p-3 rounded-xl border transition-all mb-3 ${systemLocked ? 'border-red-500 bg-red-500/10' : isDarkMode ? 'border-slate-700 bg-slate-900/40' : 'border-slate-200 bg-white'}`}>
                     <div className="flex items-center gap-2">
                       <span className="text-lg">{systemLocked ? '🔒' : '🔓'}</span>
                       <span className={`text-sm font-black ${systemLocked ? 'text-red-500' : isDarkMode ? 'text-slate-300' : 'text-slate-600'}`}>
                         {systemLocked ? t("EVERYTHING LOCKED for Staff — tap to unlock", "স্টাফের জন্য সব বন্ধ — খুলতে ট্যাপ করুন") : t("App is OPEN — tap to lock everything for Staff", "অ্যাপ চালু আছে — স্টাফের জন্য সব বন্ধ করতে ট্যাপ করুন")}
                       </span>
                     </div>
-                    <div className={`w-11 h-6 rounded-full  flex items-center px-0.5 ${systemLocked ? 'bg-red-500' : 'bg-slate-300'}`}>
-                      <div className={`w-5 h-5 rounded-full bg-white shadow  ${systemLocked ? 'translate-x-5' : 'translate-x-0'}`}></div>
+                    <div className={`w-11 h-6 rounded-full transition-colors flex items-center px-0.5 ${systemLocked ? 'bg-red-500' : 'bg-slate-300'}`}>
+                      <div className={`w-5 h-5 rounded-full bg-white shadow transition-transform ${systemLocked ? 'translate-x-5' : 'translate-x-0'}`}></div>
                     </div>
                   </div>
                   <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Notice for Staff", "স্টাফের জন্য নোটিশ")}</label>
@@ -11955,14 +12908,14 @@ export default function Home() {
                     className={`w-full px-2 py-1.5 rounded border outline-none mb-2 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}
                   />
                   <div className="flex gap-2 justify-end">
-                    {creatorNotice && <button onClick={() => { setCreatorNoticeInput(""); setCreatorNotice(""); cloudSet('madina_v7_creator_notice', ""); }} className={`px-3 py-1.5 text-sm font-bold rounded  ${isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-100 text-slate-500'}`}>{t("Clear", "মুছুন")}</button>}
+                    {creatorNotice && <button onClick={() => { setCreatorNoticeInput(""); setCreatorNotice(""); cloudSet('madina_v7_creator_notice', ""); }} className={`px-3 py-1.5 text-sm font-bold rounded transition ${isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-100 text-slate-500'}`}>{t("Clear", "মুছুন")}</button>}
                     <button onClick={saveCreatorNotice} className="bg-amber-500 hover:bg-amber-600 text-white font-black text-sm px-4 py-1.5 rounded uppercase tracking-wider shadow-sm">{t("Broadcast", "পাঠান")}</button>
                   </div>
                 </div>
               )}
 
               {/* Login Credentials — Admin-only management of Admin & Staff accounts */}
-              <div className={`ccard cc-teal p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+              <div className={`ccard cc-teal p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                 <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-3">🔐 {t("Login Credentials", "লগইন তথ্য পরিবর্তন")}</h3>
 
                 {currentUserRole !== "ADMIN" ? (
@@ -11979,7 +12932,7 @@ export default function Home() {
                         onChange={e => { setCurrentPassCheck(e.target.value); if (credentialsUnlockError) setCredentialsUnlockError(""); }}
                         className={`px-3 py-1.5 text-sm rounded border outline-none flex-1 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-100 border-slate-200'}`}
                       />
-                      <button type="submit" className="bg-slate-600 text-white text-sm font-bold px-3 py-1.5 rounded uppercase ">{t("Unlock", "আনলক")}</button>
+                      <button type="submit" className="bg-slate-600 text-white text-sm font-bold px-3 py-1.5 rounded uppercase transition">{t("Unlock", "আনলক")}</button>
                     </div>
                     {credentialsUnlockError && (
                       <p className="text-sm font-bold text-red-500">{credentialsUnlockError}</p>
@@ -12021,7 +12974,7 @@ export default function Home() {
                       </div>
                     </div>
                     <div className="flex gap-2 justify-end">
-                      <button type="button" onClick={() => setIsCredentialsFormUnlocked(false)} className={`px-3 py-1.5 text-sm font-bold rounded  ${isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-100 text-slate-500'}`}>{t("Cancel", "বাতিল")}</button>
+                      <button type="button" onClick={() => setIsCredentialsFormUnlocked(false)} className={`px-3 py-1.5 text-sm font-bold rounded transition ${isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-100 text-slate-500'}`}>{t("Cancel", "বাতিল")}</button>
                       <button type="submit" className="bg-emerald-500 text-white font-black text-sm px-4 py-1.5 rounded uppercase tracking-wider shadow-sm">{t("Save Credentials", "সংরক্ষণ করুন")}</button>
                     </div>
                   </form>
@@ -12030,7 +12983,7 @@ export default function Home() {
 
               {/* Backup & Restore Section — Phase 5 */}
               {checkShouldRenderTabOption("backup_restore") && (
-                <div className={`ccard cc-blue p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-blue p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <h3 className="text-sm font-black uppercase tracking-wider text-blue-500 mb-1 flex items-center gap-2">
                     💾 {t("Backup & Restore", "ব্যাকআপ ও পুনরুদ্ধার")}
                   </h3>
@@ -12050,7 +13003,7 @@ export default function Home() {
                   </div>
 
                   {/* Phase 5 Safety Info */}
-                  <div className={`rounded-xl p-3 mb-3 text-sm ${isDarkMode ? 'bg-emerald-950 border border-emerald-700' : 'bg-emerald-50 border border-emerald-200'}`}>
+                  <div className={`rounded-xl p-3 mb-3 text-sm ${isDarkMode ? 'bg-emerald-950/40 border border-emerald-700' : 'bg-emerald-50 border border-emerald-200'}`}>
                     <p className="font-black text-emerald-500 mb-1.5">🛡️ {t("Phase 5 Safety System", "ফেজ ৫ নিরাপত্তা সিস্টেম")}</p>
                     <div className="flex flex-col gap-1">
                       <div className="flex items-center gap-2"><span className="text-emerald-500">✅</span><span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{t("Collision-safe backup IDs (timestamp + UUID)", "কলিশন-নিরাপদ ব্যাকআপ আইডি (timestamp + UUID)")}</span></div>
@@ -12062,7 +13015,7 @@ export default function Home() {
                   </div>
 
                   {/* Restore safety notice */}
-                  <div className={`rounded-xl p-3 mb-3 text-xs ${isDarkMode ? 'bg-amber-950 border border-amber-700' : 'bg-amber-50 border border-amber-200'}`}>
+                  <div className={`rounded-xl p-3 mb-3 text-xs ${isDarkMode ? 'bg-amber-950/40 border border-amber-700' : 'bg-amber-50 border border-amber-200'}`}>
                     <p className={`font-bold ${isDarkMode ? 'text-amber-400' : 'text-amber-700'}`}>
                       ⚠️ {t(
                         "Restore is destructive. An emergency backup of current live data is always saved to Firebase (/madina_backups) before any restore begins. If restore fails mid-way, your live data is NOT modified — the atomic write either succeeds completely or fails completely.",
@@ -12077,7 +13030,7 @@ export default function Home() {
                     <button
                       onClick={handleDownloadBackup}
                       disabled={isBackingUp}
-                      className="flex items-center gap-1.5 bg-blue-500 hover:bg-blue-600 disabled:opacity-60 text-white font-black text-sm px-4 py-2 rounded-xl uppercase tracking-wider shadow "
+                      className="flex items-center gap-1.5 bg-blue-500 hover:bg-blue-600 disabled:opacity-60 text-white font-black text-sm px-4 py-2 rounded-xl uppercase tracking-wider shadow transition"
                     >
                       {isBackingUp ? '⏳' : '⬇️'} {t("Download Backup", "ব্যাকআপ ডাউনলোড")}
                     </button>
@@ -12087,7 +13040,7 @@ export default function Home() {
                       <button
                         onClick={handleFirebaseBackup}
                         disabled={isBackingUp}
-                        className="flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-white font-black text-sm px-4 py-2 rounded-xl uppercase tracking-wider shadow "
+                        className="flex items-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-60 text-white font-black text-sm px-4 py-2 rounded-xl uppercase tracking-wider shadow transition"
                       >
                         {isBackingUp ? '⏳' : '☁️'} {t("Cloud Backup", "ক্লাউড ব্যাকআপ")}
                       </button>
@@ -12097,7 +13050,7 @@ export default function Home() {
                     <button
                       onClick={() => restoreFileRef.current?.click()}
                       disabled={isRestoring}
-                      className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-white font-black text-sm px-4 py-2 rounded-xl uppercase tracking-wider shadow "
+                      className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-white font-black text-sm px-4 py-2 rounded-xl uppercase tracking-wider shadow transition"
                     >
                       {isRestoring ? '⏳' : '⬆️'} {t("Restore from File", "ফাইল থেকে রিস্টোর")}
                     </button>
@@ -12121,10 +13074,10 @@ export default function Home() {
 
               {/* Danger Zone */}
               {checkShouldRenderTabOption("backup_restore") && (
-                <div className={`ccard cc-indigo p-4 rounded-xl border shadow-sm border-red-500/20 ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-indigo p-4 rounded-xl border shadow-sm border-red-500/20 ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <h3 className="text-sm font-black uppercase tracking-wider text-red-500 mb-2">🚨 {t("Danger Zone", "বিপদ জোন")}</h3>
                   <p className={`text-sm mb-3 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("This will delete ALL data and reset to factory defaults.", "এটি সব তথ্য মুছে ফেলবে।")}</p>
-                  <button onClick={resetDatabase} className="bg-red-500 hover:bg-red-600 text-white font-black text-sm px-4 py-2 rounded-xl uppercase tracking-wider ">🗑️ {t("Factory Reset", "ফ্যাক্টরি রিসেট")}</button>
+                  <button onClick={resetDatabase} className="bg-red-500 hover:bg-red-600 text-white font-black text-sm px-4 py-2 rounded-xl uppercase tracking-wider transition">🗑️ {t("Factory Reset", "ফ্যাক্টরি রিসেট")}</button>
                 </div>
               )}
 
@@ -12136,7 +13089,7 @@ export default function Home() {
               FIREBASE SETUP GUIDE (shown inside Settings)
           ========================================================= */}
           {activeTab === "settings" && checkShouldRenderTabOption("settings") && (
-            <div className={`ccard cc-green mt-4 p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+            <div className={`ccard cc-green mt-4 p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
               <h3 className="text-sm font-black uppercase tracking-wider text-blue-500 mb-1">☁️ {t("Cloud Sync Setup (Firebase)", "ক্লাউড সিঙ্ক সেটআপ (Firebase)")}</h3>
               {isFirebaseConfigured() ? (
                 <div className={`flex items-center gap-2 px-3 py-2 rounded-xl text-sm font-bold ${isDarkMode ? 'bg-emerald-500/10 text-emerald-400' : 'bg-emerald-50 text-emerald-700'}`}>
@@ -12307,7 +13260,7 @@ export default function Home() {
             ];
             return (
               <div className="flex flex-col gap-5">
-                <div className={`ccard cc-amber p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`ccard cc-amber p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-1">🛡️ {t("Staff Permissions", "স্টাফ অনুমতি")}</h3>
                   <p className="text-sm text-slate-400 font-semibold mb-5">{t("Toggle each feature on/off for staff. Admin always sees everything regardless.", "প্রতিটি ফিচার স্টাফের জন্য চালু/বন্ধ করুন। অ্যাডমিন সবসময় সব দেখতে পাবে।")}</p>
                   <div className="flex flex-col gap-5">
@@ -12323,14 +13276,14 @@ export default function Home() {
                               <div
                                 key={key}
                                 onClick={() => toggleStaffPermissionField(key)}
-                                className={`ccard cc-teal p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer select-none  ${isOn ? 'border-indigo-500 bg-indigo-500/5' : isDarkMode ? 'bg-slate-900 border-slate-700/60 opacity-50' : 'bg-slate-50 border-slate-200 opacity-50'}`}
+                                className={`ccard cc-teal p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer select-none transition-all ${isOn ? 'border-indigo-500 bg-indigo-500/5' : isDarkMode ? 'bg-slate-900/40 border-slate-700/60 opacity-50' : 'bg-slate-50 border-slate-200 opacity-50'}`}
                               >
                                 <div className="flex items-center gap-2">
                                   <span className="text-sm">{isOn ? '✅' : '❌'}</span>
                                   <span className={`text-sm font-bold ${isOn ? (isDarkMode ? 'text-white' : 'text-slate-700') : 'text-slate-400'}`}>{label}</span>
                                 </div>
-                                <div className={`w-9 h-5 rounded-full  flex items-center px-0.5 ${isOn ? 'bg-indigo-500' : isDarkMode ? 'bg-slate-700' : 'bg-slate-300'}`}>
-                                  <div className={`w-4 h-4 rounded-full bg-white shadow  ${isOn ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                                <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${isOn ? 'bg-indigo-500' : isDarkMode ? 'bg-slate-700' : 'bg-slate-300'}`}>
+                                  <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${isOn ? 'translate-x-4' : 'translate-x-0'}`}></div>
                                 </div>
                               </div>
                             );
@@ -12352,9 +13305,9 @@ export default function Home() {
             const severityColor = (s: string) =>
               s === 'ERROR' ? 'text-red-500' : s === 'WARNING' ? 'text-amber-500' : 'text-emerald-500';
             const severityBg = (s: string) =>
-              `${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'} border-l-4 ${s === 'ERROR' ? '!border-l-red-500' : s === 'WARNING' ? '!border-l-amber-500' : '!border-l-emerald-500'}`;
+              `${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'} border-l-4 ${s === 'ERROR' ? '!border-l-red-500' : s === 'WARNING' ? '!border-l-amber-500' : '!border-l-emerald-500'}`;
 
-            const Row = ({ label, value, highlight, mono }: { label: string; value: React.ReactNode; highlight?: boolean; mono?: boolean }) => (
+            const Row = ({ label, value, highlight, mono }: { label: string; value: any; highlight?: boolean; mono?: boolean }) => (
               <div className={`flex justify-between items-center py-2 text-sm border-b border-slate-100 dark:border-slate-700/30 ${highlight ? 'font-semibold' : 'font-semibold'}`}>
                 <span className={isDarkMode ? 'text-slate-300' : 'text-slate-600'}>{label}</span>
                 <span className={`${mono ? 'font-mono' : ''} ${highlight ? 'text-indigo-500' : ''}`}>{value}</span>
@@ -12376,7 +13329,7 @@ export default function Home() {
             ];
 
             const filteredIssues = (category: string) =>
-              reconReport?.issues?.filter((i) => i.category === category) ?? [];
+              reconReport?.issues?.filter((i: any) => i.category === category) ?? [];
 
             // [মিল, শিরোনাম, মানে, করণীয়, কোন অপশনে]
             const guides: [RegExp, string, string, string[], string][] = [
@@ -12392,35 +13345,24 @@ export default function Home() {
             ];
             const tabName: Record<string, string> = { invoices: 'Invoices', inventory: 'Inventory', due_list: 'Due List', purchase_history: 'Purchase History', expense_tracker: 'Expense' };
             // কোন রেকর্ডে সমস্যা তা সহজ ভাষায়
-            const affected = (detail: unknown): string[] => {
-              const d = detail && typeof detail === 'object' ? detail as Record<string, unknown> : {};
+            const affected = (d: any): string[] => {
               const invLine = (id: string) => {
-                const found = (reconReport?.invoicesList ?? []).filter((x) => x.invoiceId === id);
-                return found.length ? found.map((x) => `${id} · ${x.customer} · ${x.dateString} · ${currencySymbol}${x.finalBill}`) : [String(id)];
+                const found = (reconReport?.invoicesList ?? []).filter((x: any) => x.invoiceId === id);
+                return found.length ? found.map((x: any) => `${id} · ${x.customer} · ${x.dateString} · ${currencySymbol}${x.finalBill}`) : [String(id)];
               };
-              if (Array.isArray(d.records)) return d.records.map(record => {
-                const m = record && typeof record === 'object' ? record as Record<string, unknown> : {};
-                return `${m.medicineName} · ${m.type} ${m.quantity} টি · ${m.dateString}`;
-              });
-              if (Array.isArray(d.medicines)) return d.medicines.map(record => {
-                const m = record && typeof record === 'object' ? record as Record<string, unknown> : {};
-                return `${m.name}: হিসাবে ${m.expectedStock}, আছে ${m.actualStock}`;
-              });
-              if (Array.isArray(d.transactions)) return d.transactions.flatMap(record => {
-                const transaction = record && typeof record === 'object' ? record as Record<string, unknown> : {};
-                return typeof transaction.invoiceId === 'string' ? invLine(transaction.invoiceId) : [];
-              });
-              const rawIds = Array.isArray(d.invoiceIds) ? d.invoiceIds : Array.isArray(d.ids) ? d.ids : [];
-              return Array.from(new Set(rawIds.filter((id): id is string => typeof id === 'string'))).flatMap(invLine);
+              if (d?.records) return d.records.map((m: any) => `${m.medicineName} · ${m.type} ${m.quantity} টি · ${m.dateString}`);
+              if (d?.medicines) return d.medicines.map((m: any) => `${m.name}: হিসাবে ${m.expectedStock}, আছে ${m.actualStock}`);
+              if (d?.transactions) return d.transactions.flatMap((x: any) => invLine(x.invoiceId));
+              return Array.from(new Set<string>(d?.invoiceIds ?? d?.ids ?? [])).flatMap(invLine);
             };
-            const panel = `rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`;
+            const panel = `rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`;
             const muted = isDarkMode ? 'text-slate-400' : 'text-slate-500';
             const money = (n: number) => `${currencySymbol}${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-            const problems = (reconReport?.issues ?? []).filter((i) => i.severity !== 'INFO')
-              .sort((a, b) => a.severity.localeCompare(b.severity));
+            const problems = (reconReport?.issues ?? []).filter((i: any) => i.severity !== 'INFO')
+              .sort((a: any, b: any) => a.severity.localeCompare(b.severity));
             const downloadCsv = () => {
-              const rows = [['Severity', 'Category', 'Problem', 'Detail'], ...problems.map((i) => [i.severity, i.category, i.description, JSON.stringify(i.detail ?? '')])];
-              const csv = '\uFEFF' + rows.map(r => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+              const rows = [['Severity', 'Category', 'Problem', 'Detail'], ...problems.map((i: any) => [i.severity, i.category, i.description, JSON.stringify(i.detail ?? '')])];
+              const csv = '\uFEFF' + rows.map(r => r.map((c: any) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
               const link = document.createElement('a');
               link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
               link.download = `audit-${reconDate}.csv`;
@@ -12428,12 +13370,12 @@ export default function Home() {
               URL.revokeObjectURL(link.href);
             };
 
-            const IssueList = ({ issues }: { issues: ReconciliationIssue[] }) => {
+            const IssueList = ({ issues }: { issues: any[] }) => {
               const list = issues.filter(i => i.severity !== 'INFO');
               return (
                 <div className="flex flex-col gap-3 mt-3">
                   {list.length === 0 && <div className="text-emerald-500 font-semibold text-sm text-center py-4">✅ এখানে কোনো সমস্যা নেই</div>}
-                  {list.map((issue, idx: number) => {
+                  {list.map((issue: any, idx: number) => {
                     const [, title, meaning, steps, tab] = guides.find(g => g[0].test(issue.description))!;
                     const rows = affected(issue.detail);
                     return (
@@ -12442,7 +13384,7 @@ export default function Home() {
                         <p className={`mt-1 ${muted}`}>{meaning}</p>
                         <ol className="list-decimal pl-5 mt-2 space-y-1 font-medium">{steps.map(x => <li key={x}>{x}</li>)}</ol>
                         {rows.length > 0 && (
-                          <ul className={`mt-3 max-h-40 overflow-auto rounded-lg p-2 space-y-1 ${isDarkMode ? 'bg-slate-900' : 'bg-slate-50'}`}>
+                          <ul className={`mt-3 max-h-40 overflow-auto rounded-lg p-2 space-y-1 ${isDarkMode ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
                             {rows.slice(0, 50).map((r, n) => <li key={n}>{r}</li>)}
                           </ul>
                         )}
@@ -12460,9 +13402,9 @@ export default function Home() {
             };
 
             return (
-              <div className="flex flex-col gap-5 w-full max-w-5xl mx-auto">
+              <div className="sr-visible flex flex-col gap-5 w-full max-w-5xl mx-auto">
                 {/* Header */}
-                <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                   <div className="flex items-center justify-between flex-wrap gap-3">
                     <div>
                       <h3 className="text-2xl font-bold tracking-tight flex items-center gap-2">
@@ -12483,7 +13425,7 @@ export default function Home() {
                       <button
                         onClick={autoFixAndCheck}
                         disabled={reconRunning}
-                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-2.5 rounded-full  disabled:opacity-60 text-sm"
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white font-semibold px-6 py-2.5 rounded-full transition disabled:opacity-60 text-sm"
                       >
                         {reconRunning ? `⏳ ${t('Running...', 'চলছে...')}` : t('Check Now', 'হিসাব মিলান')}
                       </button>
@@ -12541,7 +13483,7 @@ export default function Home() {
                         <button
                           key={tab.id}
                           onClick={() => setReconTab(tab.id)}
-                          className={`shrink-0 px-3 py-2.5 -mb-px border-b-2 text-sm font-semibold  ${reconTab === tab.id ? 'border-indigo-600 text-indigo-500' : `border-transparent ${muted}`}`}
+                          className={`shrink-0 px-3 py-2.5 -mb-px border-b-2 text-sm font-semibold transition-colors ${reconTab === tab.id ? 'border-indigo-600 text-indigo-500' : `border-transparent ${muted}`}`}
                         >
                           {tab.label}
                         </button>
@@ -12557,10 +13499,10 @@ export default function Home() {
                             [t('Total profit', 'মোট লাভ'), reconReport.salesProfit],
                             [t('Net cash', 'হাতে থাকা নিট টাকা'), reconReport.ledgerNetCash],
                             [t('Customers owe', 'কাস্টমারের বাকি'), reconReport.dueListTotal],
-                          ].map(([label, val]) => (
+                          ].map(([label, val]: any) => (
                             <div key={label} className={`${panel} p-4`}>
                               <div className={`text-sm font-semibold ${muted}`}>{label}</div>
-                              <div className="text-2xl font-bold tracking-tight font-mono mt-1 break-all">{money(Number(val))}</div>
+                              <div className="text-2xl font-bold tracking-tight font-mono mt-1 break-all">{money(val)}</div>
                             </div>
                           ))}
                         </div>
@@ -12586,7 +13528,7 @@ export default function Home() {
                     {/* END OF DAY TAB */}
                     {reconTab === 'eod' && (
                       <div className="flex flex-col gap-4">
-                        <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                        <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                           <div className="flex items-center gap-3 mb-4">
                             <h4 className="text-base font-semibold">{t('End-of-Day Reconciliation', 'দিন শেষের সমন্বয়')}</h4>
                             <input
@@ -12647,18 +13589,18 @@ export default function Home() {
 
                     {/* SALES TAB */}
                     {reconTab === 'sales' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-1">{t('Sales Reconciliation', 'বিক্রয় সমন্বয়')}</h4>
                         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4">
-                          <div className={`rounded-xl p-3 text-center ${isDarkMode ? 'bg-slate-900' : 'bg-slate-50'}`}>
+                          <div className={`rounded-xl p-3 text-center ${isDarkMode ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
                             <div className="font-mono font-semibold text-indigo-500 text-lg">{reconReport.totalInvoices}</div>
                             <div className="text-sm text-slate-400">{t('Total Invoices', 'মোট রশিদ')}</div>
                           </div>
-                          <div className={`rounded-xl p-3 text-center ${isDarkMode ? 'bg-slate-900' : 'bg-slate-50'}`}>
+                          <div className={`rounded-xl p-3 text-center ${isDarkMode ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
                             <div className="font-mono font-semibold text-emerald-500 text-lg">{currencySymbol}{reconReport.salesRevenue.toFixed(2)}</div>
                             <div className="text-sm text-slate-400">{t('Revenue', 'আয়')}</div>
                           </div>
-                          <div className={`rounded-xl p-3 text-center ${isDarkMode ? 'bg-slate-900' : 'bg-slate-50'}`}>
+                          <div className={`rounded-xl p-3 text-center ${isDarkMode ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
                             <div className="font-mono font-semibold text-amber-500 text-lg">{currencySymbol}{reconReport.salesProfit.toFixed(2)}</div>
                             <div className="text-sm text-slate-400">{t('Profit', 'লাভ')}</div>
                           </div>
@@ -12669,7 +13611,7 @@ export default function Home() {
 
                     {/* CASH TAB */}
                     {reconTab === 'cash' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-3">{t('Cash Reconciliation', 'নগদ সমন্বয়')}</h4>
                         <div className="mb-4">
                           <Row label={t('Cash IN (Ledger)', 'নগদ ইন')} value={`${currencySymbol}${reconReport.cashIn.toFixed(2)}`} mono />
@@ -12691,7 +13633,7 @@ export default function Home() {
 
                     {/* DUE TAB */}
                     {reconTab === 'due' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-3">{t('Due Reconciliation', 'বাকি সমন্বয়')}</h4>
                         <div className="mb-4">
                           <Row label={t('Total Due Created (from invoices)', 'বিক্রয় থেকে বাকি')} value={`${currencySymbol}${reconReport.totalDueCreated.toFixed(2)}`} mono />
@@ -12708,7 +13650,7 @@ export default function Home() {
 
                     {/* STOCK TAB */}
                     {reconTab === 'stock' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-3">{t('Stock Reconciliation', 'স্টক সমন্বয়')}</h4>
                         {reconReport.stockIssues.length > 0 ? (
                           <div className="overflow-x-auto mb-4">
@@ -12722,7 +13664,7 @@ export default function Home() {
                                 </tr>
                               </thead>
                               <tbody>
-                                {reconReport.stockIssues.map((si, idx: number) => (
+                                {reconReport.stockIssues.map((si: any, idx: number) => (
                                   <tr key={idx} className={`border-b ${isDarkMode ? 'border-slate-700' : 'border-slate-100'} ${si.actualStock < 0 ? (isDarkMode ? 'bg-red-900/30' : 'bg-red-50') : (isDarkMode ? 'bg-amber-900/20' : 'bg-amber-50')}`}>
                                     <td className="px-3 py-2 font-semibold">{si.name}</td>
                                     <td className="px-3 py-2 text-right font-mono">{si.expectedStock}</td>
@@ -12742,7 +13684,7 @@ export default function Home() {
 
                     {/* PROFIT TAB */}
                     {reconTab === 'profit' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-3">{t('Profit Reconciliation', 'লাভ সমন্বয়')}</h4>
                         <div className="mb-4">
                           <Row label={t('Gross Revenue', 'মোট আয়')} value={`${currencySymbol}${reconReport.grossRevenue.toFixed(2)}`} mono />
@@ -12756,19 +13698,19 @@ export default function Home() {
 
                     {/* PURCHASE TAB */}
                     {reconTab === 'purchase' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-3">{t('Purchase Reconciliation', 'ক্রয় সমন্বয়')}</h4>
                         <Row label={t('Total Purchases', 'মোট ক্রয়')} value={reconReport.totalPurchases} mono />
-                        <Row label={t('Purchase Stock Movements', 'ক্রয় মুভমেন্ট')} value={(reconReport.stockMovArr ?? []).filter((m) => m.type === 'PURCHASE').length} mono />
+                        <Row label={t('Purchase Stock Movements', 'ক্রয় মুভমেন্ট')} value={(reconReport.stockMovArr ?? []).filter((m: any) => m.type === 'PURCHASE').length} mono />
                         <IssueList issues={filteredIssues('Purchase')} />
                       </div>
                     )}
 
                     {/* RETURN TAB */}
                     {reconTab === 'return' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-3">{t('Return Reconciliation', 'ফেরত সমন্বয়')}</h4>
-                        <Row label={t('Returned Invoices', 'ফেরতকৃত রশিদ')} value={(reconReport.invoicesList ?? []).filter((i) => i.isReturned).length} mono />
+                        <Row label={t('Returned Invoices', 'ফেরতকৃত রশিদ')} value={(reconReport.invoicesList ?? []).filter((i: any) => i.isReturned).length} mono />
                         <Row label={t('Total Refunds', 'মোট রিফান্ড')} value={`${currencySymbol}${reconReport.refunds?.toFixed(2) ?? '0.00'}`} mono />
                         <IssueList issues={filteredIssues('Return')} />
                       </div>
@@ -12776,24 +13718,24 @@ export default function Home() {
 
                     {/* EXPENSE TAB */}
                     {reconTab === 'expense' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-3">{t('Expense Reconciliation', 'খরচ সমন্বয়')}</h4>
                         <Row label={t('Total Expenses', 'মোট খরচ')} value={reconReport.totalExpenses} mono />
-                        <Row label={t('Total Expense Amount', 'মোট পরিমাণ')} value={`${currencySymbol}${(reconReport.expenseArr ?? []).reduce((s: number, e) => s + (e.amount || 0), 0).toFixed(2)}`} mono highlight />
+                        <Row label={t('Total Expense Amount', 'মোট পরিমাণ')} value={`${currencySymbol}${(reconReport.expenseArr ?? []).reduce((s: number, e: any) => s + (e.amount || 0), 0).toFixed(2)}`} mono highlight />
                         <IssueList issues={filteredIssues('Expense')} />
                       </div>
                     )}
 
                     {/* AUDIT LOG TAB */}
                     {reconTab === 'audit' && (
-                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+                      <div className={`p-5 rounded-2xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                         <h4 className="text-base font-semibold mb-3">{t('Audit Log', 'অডিট লগ')}</h4>
                         {auditLog.length === 0 ? (
                           <p className={`text-sm text-center py-6 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t('No audit entries yet. Run the reconciliation to create the first entry.', 'এখনো কোনো অডিট এন্ট্রি নেই।')}</p>
                         ) : (
                           <div className="flex flex-col gap-2 max-h-[60vh] overflow-y-auto">
-                            {auditLog.map((entry, idx: number) => (
-                              <div key={idx} className={`rounded-xl border p-3 text-sm ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
+                            {auditLog.map((entry: any, idx: number) => (
+                              <div key={idx} className={`rounded-xl border p-3 text-sm ${isDarkMode ? 'bg-slate-900/50 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
                                 <div className="flex justify-between flex-wrap gap-2">
                                   <span className="font-semibold text-indigo-500">{entry.action}</span>
                                   <span className={`font-mono text-sm ${isDarkMode ? 'text-slate-500' : 'text-slate-400'}`}>{new Date(entry.timestamp).toLocaleString()}</span>
@@ -12829,8 +13771,8 @@ export default function Home() {
           MODAL 1: CHECKOUT CONFIRMATION
       ========================================================= */}
       {showConfirmModal && (
-        <div className="fixed inset-0 bg-slate-950/70 z-50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className={`ccard cc-pink max-w-md w-full rounded-2xl border p-4 shadow-sm my-4 ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200'}`}>
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className={`ccard cc-pink max-w-md w-full rounded-2xl border p-4 shadow-sm my-4 ${isDarkMode ? 'bg-slate-800/60 border-slate-700 text-white' : 'bg-white border-slate-200'}`}>
             <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 border-b pb-2 mb-3 flex items-center justify-between">
               <span>🧾 {t("Confirm Invoice", "বিল নিশ্চিত করুন")}</span>
               <button onClick={() => setShowConfirmModal(false)} className="text-slate-400 hover:text-red-500 font-bold text-sm">✕</button>
@@ -12839,11 +13781,11 @@ export default function Home() {
             <div className="flex flex-col gap-3 text-sm">
               <div className="grid grid-cols-2 gap-2 bg-slate-500/5 p-2.5 rounded-xl text-sm font-semibold">
                 <div><span className="text-slate-400 block">{t("Customer:", "গ্রাহক:")}</span><strong className="text-indigo-500">{customerName || t("Walk-in Customer", "সাধারণ গ্রাহক")}</strong></div>
-                <div><span className="text-slate-400 block">{t("Items:", "আইটেম:")}</span><strong>{cart.reduce((s, i) => s + (parseInt(String(i.qty), 10) || 0), 0)} {t("pcs", "টি")}</strong></div>
+                <div><span className="text-slate-400 block">{t("Items:", "আইটেম:")}</span><strong>{cart.reduce((s, i) => s + (parseInt(i.qty) || 0), 0)} {t("pcs", "টি")}</strong></div>
               </div>
 
               {selectedExistingDue && (
-                <div className={`px-3 py-2 rounded-xl border text-sm ${isDarkMode ? 'bg-red-950 border-red-700' : 'bg-white border-slate-200'}`}>
+                <div className={`px-3 py-2 rounded-xl border text-sm ${isDarkMode ? 'bg-red-950/40 border-red-700' : 'bg-white border-slate-200'}`}>
                   <div className="flex justify-between mb-1">
                     <span className={isDarkMode ? 'text-red-300' : 'text-red-600'}>{t("Previous Due:", "আগের বাকি:")}</span>
                     <span className="font-mono font-black text-red-500">{selectedExistingDue.totalDue.toFixed(1)} {currencySymbol}</span>
@@ -12859,7 +13801,7 @@ export default function Home() {
                 </div>
               )}
 
-              <div className={`ccard cc-indigo p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+              <div className={`ccard cc-indigo p-3 rounded-xl border ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
                 <div className="flex justify-between items-center mb-2">
                   <span className="text-sm font-bold text-slate-400">{t("Total Payable:", "মোট পরিশোধযোগ্য:")}</span>
                   <span className="font-mono text-base font-black text-indigo-500">
@@ -12917,14 +13859,14 @@ export default function Home() {
               </div>
 
               <div className="flex gap-2 justify-end pt-2 border-t mt-1">
-                <button onClick={() => setShowConfirmModal(false)} className={`px-4 py-2 text-sm font-bold rounded-xl  ${isDarkMode ? 'bg-slate-800 text-slate-300 hover:bg-slate-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{t("Cancel", "বাতিল")}</button>
+                <button onClick={() => setShowConfirmModal(false)} className={`px-4 py-2 text-sm font-bold rounded-xl transition ${isDarkMode ? 'bg-slate-800 text-slate-300 hover:bg-slate-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{t("Cancel", "বাতিল")}</button>
                 <button
                   onClick={executeFinalCheckout}
                   disabled={
                     isSubmittingSale ||
                     (((parseFloat(calculatorInput) || 0) - (currentFinalBill + (selectedExistingDue ? selectedExistingDue.totalDue : 0))) < 0 && parseFloat(invoiceDue) === 0)
                   }
-                  className="bg-gradient-to-r from-indigo-500 to-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow hover:from-indigo-600 hover:to-emerald-600 "
+                  className="bg-gradient-to-r from-indigo-500 to-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow hover:from-indigo-600 hover:to-emerald-600 transition"
                 >
                   {isSubmittingSale
                     ? `⏳ ${t("Processing...", "প্রক্রিয়া হচ্ছে...")}`
@@ -12941,7 +13883,7 @@ export default function Home() {
           MODAL 2: RETURN PROCESSING
       ========================================================= */}
       {showReturnModal && selectedInvoiceForReturn && (
-        <div className="fixed inset-0 bg-slate-950/70 z-50 flex items-center justify-center p-4 overflow-y-auto">
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto">
           <div className={`max-w-xl w-full rounded-2xl border p-4 shadow-sm my-4 ${isDarkMode ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200'}`}>
             <h3 className="text-sm font-black uppercase tracking-wider text-red-400 border-b pb-2 mb-3 flex items-center justify-between">
               <span>🔄 {t("Process Return", "ফেরত প্রক্রিয়া করুন")}</span>
@@ -12957,15 +13899,15 @@ export default function Home() {
 
               <div className="flex flex-col gap-1.5 max-h-40 overflow-y-auto">
                 <span className="text-sm font-black uppercase text-slate-400">{t("Select return quantities:", "ফেরত পরিমাণ বেছে নিন:")}</span>
-                {selectedInvoiceForReturn.items.map((item) => (
-                  <div key={item.id} className={`p-2 rounded-xl border flex items-center justify-between gap-2 ${isDarkMode ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                {selectedInvoiceForReturn.items.map((item: any) => (
+                  <div key={item.id} className={`p-2 rounded-xl border flex items-center justify-between gap-2 ${isDarkMode ? 'bg-slate-950/40 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
                     <div className="flex-1">
                       <h5 className="font-bold text-sm">{item.name}</h5>
                       <span className="text-sm text-slate-400 font-mono">{t("Bought:", "কেনা:")} {item.qty} @ {item.price}</span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-sm text-slate-400">{t("Return:", "ফেরত:")}</span>
-                      <input type="number" min="0" max={item.qty} value={returnItemsQuantities[item.id] || 0} onChange={e => handleReturnItemQtyChange(item.id, Number(item.qty), e.target.value)} className={`w-14 px-1 py-0.5 font-mono text-center font-bold text-red-400 bg-transparent rounded border outline-none ${isDarkMode ? 'border-slate-700' : 'border-slate-300'}`} />
+                      <input type="number" min="0" max={item.qty} value={returnItemsQuantities[item.id] || 0} onChange={e => handleReturnItemQtyChange(item.id, item.qty, e.target.value)} className={`w-14 px-1 py-0.5 font-mono text-center font-bold text-red-400 bg-transparent rounded border outline-none ${isDarkMode ? 'border-slate-700' : 'border-slate-300'}`} />
                     </div>
                   </div>
                 ))}
@@ -12974,7 +13916,7 @@ export default function Home() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className={`block text-sm font-bold mb-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Refund Type", "ফেরত পদ্ধতি")}</label>
-                  <select value={returnActionType} onChange={e => setReturnActionType(e.target.value as "CASH_REFUND" | "STORE_CREDIT")} className={`w-full p-1.5 rounded border text-sm outline-none ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200'}`}>
+                  <select value={returnActionType} onChange={e => setReturnActionType(e.target.value as any)} className={`w-full p-1.5 rounded border text-sm outline-none ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200'}`}>
                     <option value="CASH_REFUND">💰 {t("Cash Refund", "নগদ ফেরত")}</option>
                     <option value="STORE_CREDIT">💳 {t("Store Credit", "স্টোর ক্রেডিট")}</option>
                   </select>
@@ -12986,11 +13928,11 @@ export default function Home() {
               </div>
 
               <div className="flex gap-2 justify-end pt-2 border-t mt-2">
-                <button onClick={() => { setShowReturnModal(false); setSelectedInvoiceForReturn(null); }} className={`px-4 py-2 text-sm font-bold rounded-xl  ${isDarkMode ? 'bg-slate-800 text-slate-300 hover:bg-slate-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{t("Cancel", "বাতিল")}</button>
+                <button onClick={() => { setShowReturnModal(false); setSelectedInvoiceForReturn(null); }} className={`px-4 py-2 text-sm font-bold rounded-xl transition ${isDarkMode ? 'bg-slate-800 text-slate-300 hover:bg-slate-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>{t("Cancel", "বাতিল")}</button>
                 <button
                   onClick={processInvoiceMedicineReturn}
                   disabled={isSubmittingReturn}
-                  className={`text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow  ${isSubmittingReturn ? 'bg-slate-400 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'}`}
+                  className={`text-white font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow transition ${isSubmittingReturn ? 'bg-slate-400 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'}`}
                 >
                   {isSubmittingReturn ? t("⏳ Processing...", "⏳ প্রক্রিয়া হচ্ছে...") : t("Process Return", "ফেরত প্রক্রিয়া করুন")}
                 </button>
@@ -13004,21 +13946,21 @@ export default function Home() {
           MODAL 3: PRINT RECEIPT
       ========================================================= */}
       {showReceipt && lastInvoice && (
-        <div onClick={() => setShowReceipt(false)} className="fixed inset-0 bg-slate-950/90 z-50 flex items-center justify-center p-4 overflow-y-auto print:absolute print:inset-0 print:bg-white print:p-0">
+        <div onClick={() => setShowReceipt(false)} className="fixed inset-0 bg-slate-950/90 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto print:absolute print:inset-0 print:bg-white print:p-0">
           <div onClick={(e) => e.stopPropagation()} className="receipt-print max-w-sm w-full bg-white text-slate-950 rounded-2xl shadow-sm text-sm border border-slate-200 overflow-hidden print:shadow-none print:border-none print:w-full print:rounded-none">
 
             {/* Control bar — hidden when printing */}
             <div className="flex justify-between items-center px-4 py-2.5 border-b bg-slate-50 print:hidden">
               <div className="flex items-center gap-2">
-                <button onClick={triggerPrintReceipt} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-1.5 px-3.5 rounded-xl uppercase tracking-wider text-sm  shadow-sm">🖨️ {t("Print", "প্রিন্ট")}</button>
-                <button onClick={() => posPrintInvoice(lastInvoice)} className="bg-amber-500 hover:bg-amber-600 text-white font-bold py-1.5 px-3.5 rounded-xl uppercase tracking-wider text-sm  shadow-sm">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
+                <button onClick={triggerPrintReceipt} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-1.5 px-3.5 rounded-xl uppercase tracking-wider text-sm transition shadow-sm">🖨️ {t("Print", "প্রিন্ট")}</button>
+                <button onClick={() => posPrintInvoice(lastInvoice)} className="bg-amber-500 hover:bg-amber-600 text-white font-bold py-1.5 px-3.5 rounded-xl uppercase tracking-wider text-sm transition shadow-sm">🧾 {t("POS Print", "POS প্রিন্ট")}</button>
               </div>
               <button onClick={() => setShowReceipt(false)} className="text-red-500 hover:text-red-600 font-bold text-sm uppercase">✕ {t("Close", "বন্ধ")}</button>
             </div>
 
             {/* Branded header band */}
             <div className="bg-gradient-to-br from-indigo-600 to-emerald-500 text-white text-center px-5 pt-6 pb-8">
-              <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-indigo-700 border border-indigo-800 flex items-center justify-center font-black text-lg overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <Image src={pharmacyLogo} alt="logo" width={48} height={48} unoptimized className="w-full h-full object-cover" /> : pharmacyLogo}</div>
+              <div className="w-12 h-12 mx-auto mb-2 rounded-xl bg-white/15 border border-white/40 flex items-center justify-center font-black text-lg overflow-hidden">{pharmacyLogo && pharmacyLogo.startsWith('data:image') ? <img src={pharmacyLogo} alt="logo" className="w-full h-full object-cover" /> : pharmacyLogo}</div>
               <h3 className="font-black text-base uppercase tracking-wide">{pharmacyName}</h3>
               <p className="text-sm opacity-90 leading-snug mt-0.5">{pharmacySlogan}</p>
               <p className="text-sm font-semibold mt-1.5 opacity-95">📍 {pharmacyAddress}</p>
@@ -13049,14 +13991,14 @@ export default function Home() {
                   </tr>
                 </thead>
                 <tbody>
-                  {lastInvoice.items.map((item, idx: number) => (
+                  {lastInvoice.items.map((item: any, idx: number) => (
                     <tr key={item.id} className={idx % 2 === 1 ? 'bg-slate-50' : 'bg-white'}>
                       <td className="py-1.5 px-2">
                         <span className="block font-bold">{item.name}</span>
                         <span className="text-sm opacity-70 italic">{t("Rate:", "মূল্য:")} {item.price}</span>
                       </td>
                       <td className="py-1.5 px-2 font-mono text-center">{item.qty}</td>
-                      <td className="py-1.5 px-2 font-mono text-right font-bold">{((parseInt(String(item.qty), 10) || 0) * item.price).toFixed(1)}</td>
+                      <td className="py-1.5 px-2 font-mono text-right font-bold">{((parseInt(item.qty) || 0) * item.price).toFixed(1)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -13107,8 +14049,8 @@ export default function Home() {
           MODAL 4: DUE PAYMENT COLLECTION
       ========================================================= */}
       {duePaymentModal && (
-        <div className="fixed inset-0 bg-slate-950/70 z-50 flex items-center justify-center p-4">
-          <div className={`ccard cc-rose max-w-sm w-full rounded-2xl border p-4 shadow-sm ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200'}`}>
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-md z-50 flex items-center justify-center p-4">
+          <div className={`ccard cc-rose max-w-sm w-full rounded-2xl border p-4 shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700 text-white' : 'bg-white border-slate-200'}`}>
             <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 border-b pb-2 mb-3 flex items-center justify-between">
               <span>💰 {t("Collect Payment", "পরিশোধ নিন")}</span>
               <button onClick={() => { setDuePaymentModal(null); setDuePayAmount(""); }} className="text-slate-400 hover:text-red-500 font-bold text-sm">✕</button>
@@ -13137,11 +14079,11 @@ export default function Home() {
               </div>
 
               <div className="flex gap-2 justify-end">
-                <button onClick={() => { setDuePaymentModal(null); setDuePayAmount(""); }} className={`px-4 py-2 text-sm font-bold rounded-xl  ${isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>{t("Cancel", "বাতিল")}</button>
+                <button onClick={() => { setDuePaymentModal(null); setDuePayAmount(""); }} className={`px-4 py-2 text-sm font-bold rounded-xl transition ${isDarkMode ? 'bg-slate-800 text-slate-300' : 'bg-slate-100 text-slate-600'}`}>{t("Cancel", "বাতিল")}</button>
                 <button
                   onClick={handleDuePayment}
                   disabled={isSubmittingDuePayment}
-                  className={`font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow  text-white ${isSubmittingDuePayment ? 'bg-indigo-300 cursor-not-allowed' : 'bg-indigo-500 hover:bg-indigo-600'}`}
+                  className={`font-black px-5 py-2 rounded-xl uppercase tracking-wider shadow transition text-white ${isSubmittingDuePayment ? 'bg-indigo-300 cursor-not-allowed' : 'bg-indigo-500 hover:bg-indigo-600'}`}
                 >
                   {isSubmittingDuePayment ? t("⏳ Saving...", "⏳ সংরক্ষণ হচ্ছে...") : `✅ ${t("Record Payment", "পেমেন্ট রেকর্ড")}`}
                 </button>
