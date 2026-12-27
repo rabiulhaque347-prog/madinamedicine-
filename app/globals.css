@@ -152,3 +152,6 @@ kbd {
   .pos-dashboard-date { min-width: auto; padding: 0.55rem 0.65rem; }
   .pos-dashboard-date strong { font-size: 0.72rem; }
 }
+
+/* Dashboard: parts below the screen are laid out only when they come near it. */
+@media screen { .dash > :nth-child(n+4) { content-visibility: auto; contain-intrinsic-size: auto 360px; } }

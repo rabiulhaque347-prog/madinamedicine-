@@ -9,6 +9,7 @@
 // the system prompt + tool list and forwards the call to Gemini.
 // ------------------------------------------------------------
 import { NextRequest, NextResponse } from 'next/server';
+import { isSecure, readSession, sameSite } from '../../../lib/server/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -208,6 +209,8 @@ function errorText(lang: string, en: string, bn: string) {
 }
 
 export async function POST(req: NextRequest) {
+  // Only this website's pages; and once the server login is on, only people who are signed in.
+  if (!sameSite(req) || (isSecure() && !readSession(req))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     let lang = 'en';
     try {
         // Only accept calls coming from this site's own pages.

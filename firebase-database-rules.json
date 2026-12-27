@@ -1,0 +1,11 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "madina_data": { ".read": "auth != null && (auth.token.server === true || auth.token.root === 'madina_data')", ".write": "auth != null && (auth.token.server === true || auth.token.root === 'madina_data')" },
+    "madina_data_test": { ".read": "auth != null && (auth.token.server === true || auth.token.root === 'madina_data_test')", ".write": "auth != null && (auth.token.server === true || auth.token.root === 'madina_data_test')" },
+    "madina_backups": { ".read": "auth != null && auth.token.root === 'madina_data' && auth.token.role === 'ADMIN'", ".write": "auth != null && auth.token.root === 'madina_data' && auth.token.role === 'ADMIN'" },
+    "madina_backups_test": { ".read": "auth != null && auth.token.root === 'madina_data_test'", ".write": "auth != null && auth.token.root === 'madina_data_test'" },
+    "madina_private": { ".read": "auth != null && auth.token.server === true", ".write": "auth != null && auth.token.server === true" }
+  }
+}

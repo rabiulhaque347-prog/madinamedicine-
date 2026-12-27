@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isSecure, readSession, sameSite, tooMany } from '../../../lib/server/auth';
 
 // ============================================================
 // MEDICINE INFO API ROUTE — Google Gemini (FREE) ভার্সন
@@ -125,6 +126,9 @@ function explainGeminiError(status: number, errText: string): { code: string; me
 }
 
 export async function POST(req: NextRequest) {
+  // Only this website's pages; and once the server login is on, only people who are signed in.
+  if (!sameSite(req) || (isSecure() && !readSession(req))) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (tooMany(req, 'info', 20, 60000)) return NextResponse.json({ error: 'Too many requests' }, { status: 429 });
   try {
     const body: unknown = await req.json();
     const name = isObject(body) && typeof body.name === "string" ? body.name : "";
