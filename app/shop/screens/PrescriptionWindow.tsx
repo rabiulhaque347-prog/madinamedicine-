@@ -1,18 +1,20 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any, @next/next/no-img-element */
 import React, { useEffect, useRef, useState } from 'react';
-import { sendRx, type Rx } from '../../../lib/inbox';
-import { planCart, quantityFor, type RxRow } from '../../../lib/prescription';
-import { photoError, readPhoto, shrink } from '../../../lib/readPhoto';
+import { cropsOf, learn, loadLearned, sendRx, type Rx } from '../../../lib/inbox';
+import { isHardPage, lessonsFrom, planCart, quantityFor, type RxRow } from '../../../lib/prescription';
+import { photoError, readPhoto, type Stage } from '../../../lib/readPhoto';
 import type { Shop } from '../useShop';
 
-const fromPhone = (rx: Rx, meds: any[]) => planCart(rx.items.map(({ med, ...x }) => ({ ...x, shop: med === null ? -1 : meds.findIndex(m => m.id === med) })), meds);
+const fromPhone = (rx: Rx, meds: any[]) => planCart(rx.lines.map(x => ({ ...x, meds: x.meds.map(id => meds.find(m => m.id === id)).filter(Boolean) })), meds);
 
 export default function PrescriptionWindow({ shop }: { shop: Shop }) {
   const { rxJob, closeRx, navigateTab, cart, addToast, rxPhoto, setRxPhoto, medicines, addManyToCart, isDarkMode, t, currencySymbol } = shop;
   const [picture, setPicture] = useState('');
   const [large, setLarge] = useState(false);
   const [rows, setRows] = useState<RxRow[] | null>(() => rxJob ? fromPhone(rxJob, medicines) : null);
+  const [crops, setCrops] = useState<(string | null)[]>([]);
+  const [stage, setStage] = useState<Stage>('photo');
   const [error, setError] = useState('');
   const [searching, setSearching] = useState<number | null>(null);
   const [text, setText] = useState('');
@@ -24,23 +26,21 @@ export default function PrescriptionWindow({ shop }: { shop: Shop }) {
     if (!rxPhoto) return;
     const stop = new AbortController();
     void (async () => {
-      setRows(null); setError(''); setPicture(''); setSearching(null);
-      let jpeg: string;
-      try { jpeg = await shrink(rxPhoto); } catch { setError('PHOTO'); return; }
-      if (stop.signal.aborted) return;
-      setPicture(jpeg);
+setRows(null); setError(''); setPicture(''); setCrops([]); setStage('photo'); setSearching(null);
       const meds = stock.current;
       try {
-        const read = await readPhoto(jpeg, meds.map((m: any) => m.name), stop.signal);
-        if (!stop.signal.aborted) setRows(planCart(read, meds));
+        const lines = await readPhoto(rxPhoto, meds, await loadLearned(), (now, page) => { if (!stop.signal.aborted) { setStage(now); setPicture(page); } }, stop.signal);
+        if (!stop.signal.aborted) { setCrops(lines.map(l => l.crop)); setRows(planCart(lines, meds)); }
       } catch (e: any) { if (!stop.signal.aborted) setError(e.message); }
     })();
     return () => stop.abort();
   }, [rxPhoto]);
+  const jobId = rxJob?.id;
+  useEffect(() => { if (jobId) cropsOf(jobId).then(setCrops, () => { /* the names are enough */ }); }, [jobId]);
 
   const change = (key: number, x: Partial<RxRow>) => setRows(list => list && list.map(r => r.key === key ? { ...r, ...x } : r));
   const choose = (row: RxRow, med: any) => {
-    change(row.key, { med, ticked: med.stock > 0 && !(new Date(med.expire) < new Date()), qty: quantityFor(row.item, med), options: row.options.includes(med) ? row.options : [med, ...row.options] });
+    change(row.key, { med, byHand: true, ticked: med.stock > 0 && !(new Date(med.expire) < new Date()), qty: quantityFor(row.line, med), options: row.options.includes(med) ? row.options : [med, ...row.options] });
     setSearching(null); setText('');
   };
   const chosen = (rows ?? []).filter(r => r.ticked && r.med && r.qty > 0);
@@ -48,13 +48,14 @@ export default function PrescriptionWindow({ shop }: { shop: Shop }) {
   const close = () => { if (rxJob) closeRx(rxJob.id); else setRxPhoto(null); };
   const add = () => {
     if (!chosen.length) return;
+    void learn(lessonsFrom(chosen));
     addManyToCart(chosen.map(r => ({ id: r.med.id, qty: r.qty })));
     close();
     if (rxJob) navigateTab('pos');
   };
   const toComputer = async () => {
     try {
-      await sendRx((rows ?? []).map(({ item: { shop: _shop, ...x }, med }) => ({ ...x, med: med?.id ?? null })));
+      await sendRx((rows ?? []).map(r => ({ ...r.line, meds: r.med ? [r.med, ...r.line.meds.filter(m => m !== r.med)] : r.line.meds, crop: crops[r.key] })));
       addToast(t("✅ Sent to the computer", "✅ কম্পিউটারে পাঠানো হয়েছে"), 'success');
       setRxPhoto(null);
     } catch { addToast(t("Could not send. Check the internet.", "পাঠানো যায়নি। ইন্টারনেট দেখুন।"), 'error'); }
@@ -89,27 +90,30 @@ export default function PrescriptionWindow({ shop }: { shop: Shop }) {
           {!rows && !error && (
             <div className="flex flex-col items-center gap-3 py-8 font-bold" role="status">
               <span className="w-9 h-9 rounded-full border-4 border-indigo-500/20 border-t-indigo-500 animate-spin" />
-              {t("Reading the medicines...", "ওষুধের নাম পড়া হচ্ছে...")}
+              {stage === "zoom" ? t("Enlarging unclear lines and reading again...", "অস্পষ্ট লেখা বড় করে আবার পড়া হচ্ছে...") : t("Reading the handwriting...", "হাতের লেখা পড়া হচ্ছে...")}
             </div>
           )}
           {error && <p className="py-6 text-center font-bold text-red-500" role="alert">{t(msg[0], msg[1])}</p>}
 
           {rows && <p className={soft}>{rxJob
-            ? t("Check every name against the paper. Doubtful ones are not ticked. Press Enter to add.", "কাগজের সাথে প্রতিটি নাম মিলিয়ে নিন। সন্দেহ থাকলে টিক দেওয়া হয়নি। Enter চাপলে কার্টে যাবে।")
+            ? t("Check every name against the handwriting. Doubtful ones are not ticked. Press Enter to add.", "হাতের লেখার সাথে প্রতিটি নাম মিলিয়ে নিন। সন্দেহ থাকলে টিক দেওয়া হয়নি। Enter চাপলে কার্টে যাবে।")
             : t("Tap the photo to enlarge it. Check every name; doubtful ones are not ticked.", "ছবিতে চাপলে বড় হবে। প্রতিটি নাম মিলিয়ে নিন; সন্দেহ থাকলে টিক দেওয়া হয়নি।")}</p>}
+          {rows && isHardPage(rows.map(r => r.line)) && <p className="font-bold text-amber-600">⚠️ {t("This handwriting is very hard to read, so nothing was ticked. Please choose each one yourself.", "এই হাতের লেখা খুব অস্পষ্ট, তাই কিছুই টিক দেওয়া হয়নি। প্রতিটি নিজে দেখে বাছুন।")}</p>}
           {rows && cart.length > 0 && <p className="font-bold text-amber-600">⚠️ {t(`The cart already has ${cart.length} items. These will be added to them.`, `কার্টে আগে থেকেই ${cart.length} টি ওষুধ আছে। এগুলো তার সাথে যোগ হবে।`)}</p>}
           {rows?.map(row => {
-            const { med, item } = row, gone = med && !(med.stock > 0), expired = med && new Date(med.expire) < new Date();
+            const { med, line } = row, gone = med && !(med.stock > 0), expired = med && new Date(med.expire) < new Date();
             const tone = row.ticked ? 'border-emerald-500/50 bg-emerald-500/5' : med || row.options.length ? 'border-amber-500/50 bg-amber-500/5' : 'border-red-500/40 bg-red-500/5';
             return (
               <div key={row.key} className={`rounded-xl border p-3 flex flex-col gap-2 ${tone}`}>
                 <div className="flex items-start gap-3">
-                  <input type="checkbox" aria-label={item.written} className="w-6 h-6 mt-0.5 accent-emerald-600 shrink-0" checked={row.ticked} disabled={!med || gone || expired} onChange={e => change(row.key, { ticked: e.target.checked })} />
+                  <input type="checkbox" aria-label={line.written} className="w-6 h-6 mt-0.5 accent-emerald-600 shrink-0" checked={row.ticked} disabled={!med || gone || expired} onChange={e => change(row.key, { ticked: e.target.checked, byHand: e.target.checked })} />
                   <div className="min-w-0 flex-1">
-                    <div className={soft}>{t("Written:", "লেখা আছে:")} <b>{item.written} {item.strength}</b>{item.perDay > 0 && item.days > 0 ? ` · ${t(`${item.perDay} a day, ${item.days} days`, `দিনে ${item.perDay} টি, ${item.days} দিন`)}` : ''}</div>
+                    {crops[row.key] && <img src={crops[row.key]!} alt={t("Handwriting", "হাতের লেখা")} className="mb-2 max-h-20 max-w-full rounded-lg border border-slate-500/20 bg-white" />}
+                    <div className={soft}>{t("Written:", "লেখা আছে:")} <b>{/[\u0985-\u09B9]/.test(line.original) ? line.original : `${line.written} ${line.strength}`}</b>{line.perDay > 0 && line.days > 0 ? ` · ${t(`${line.perDay} a day, ${line.days} days`, `দিনে ${line.perDay} টি, ${line.days} দিন`)}` : ''}</div>
                     {med
                       ? <div className="font-black text-base break-words">{med.name} <span className="font-bold text-sm text-indigo-500">{med.price} {currencySymbol}</span></div>
                       : <div className="font-black text-red-500">{row.options.length ? t("Which one is it?", "কোনটি হবে?") : t("Not found in the shop", "দোকানে পাওয়া যায়নি")}</div>}
+                    {line.doseDoubt && <div className="font-bold text-amber-600">⚠️ {t("Dose not clear: check the quantity", "ডোজ স্পষ্ট নয়: পরিমাণ দেখে নিন")}</div>}
                     {med && <div className={gone || expired ? 'font-bold text-red-500' : soft}>{expired ? t("Expired", "মেয়াদ শেষ") : gone ? t("Out of stock", "স্টক নেই") : `${t("Stock:", "স্টক:")} ${med.stock}`}</div>}
                   </div>
                   {med && !gone && !expired && (

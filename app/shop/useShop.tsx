@@ -4,7 +4,7 @@ import { useState, useCallback, useRef, useEffect, useMemo, startTransition } fr
 import { DEV_BYPASS_LOGIN, saveListeners, isFirebaseConfigured, fetchWithTimeout, cloudSet, getSetting, putBackup, DATA_ROOT, BACKUP_SCHEMA_VERSION, MIN_RESTORE_SCHEMA_VERSION } from '../../lib/cloud';
 import { shopDay, totals, makeOp, cashAtSale, cashRefundOf, r2, recordDay, applyAudit, buildSale, quoteReturn, supplierDue, emptyBooks } from '../../lib/accounting';
 import { start, transact, dispatch, getBooks, forgetDevice, exportAll, importAll, waitingCount } from '../../lib/store';
-import { finishRx, type Rx } from '../../lib/inbox';
+import { answerPhone, finishRx, type Rx } from '../../lib/inbox';
 import { authCall, wasSecure, whoAmI } from '../../lib/auth';
 import { getSharedAudioContext, createSound, initialMedicineCompanies, initialMedicineNamesList, genId, txId, themeStyles } from './shared';
 import { AiToolbox, aiRefFor, aiResolveMed } from './ai';
@@ -386,6 +386,7 @@ export function useShop() {
   const [rxInbox, setRxInbox] = useState<Rx[]>([]);
   const [rxHere, setRxHereState] = useState(false);
   const rxNewRef = useRef<() => void>(() => { });
+  const rxPingRef = useRef<(ping: string) => void>(() => { });
   useEffect(() => {
     const kept = localStorage.getItem('madina_rx_here');
     setRxHereState(kept ? kept === '1' : window.matchMedia('(pointer: fine) and (min-width: 900px)').matches);
@@ -769,6 +770,7 @@ export function useShop() {
         wasOffline = offline;
       },
       onInbox: list => setRxInbox(old => { if (list.some(x => !old.some(o => o.id === x.id))) rxNewRef.current(); return list; }),
+      onPhone: ping => rxPingRef.current(ping),
       onSettings: (values, fresh) => {
         for (const k of Object.keys(values)) {
           try { APPLY[k.replace('madina_v7_', '')]?.(values[k]); } catch { /* unreadable value: keep the one on the screen */ }
@@ -1849,7 +1851,10 @@ export function useShop() {
     setTimeout(() => document.getElementById('pos-cart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 100);
   };
 
-  useEffect(() => { rxNewRef.current = () => { if (rxHere) playSound('success'); }; });
+  useEffect(() => {
+    rxNewRef.current = () => { if (rxHere) playSound('success'); };
+    rxPingRef.current = ping => { if (rxHere && isLoggedIn) answerPhone(ping); };
+  });
   // Never on top of another window: it waits until that one is closed.
   const rxJob = rxHere && isLoggedIn && !rxPhoto && !showConfirmModal && !showReturnModal && !showReceipt && !duePaymentModal && !dueAdd && !supplierPay ? rxInbox[0] ?? null : null;
 

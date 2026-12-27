@@ -57,6 +57,8 @@ interface Handlers {
   onStage: (stage: Stage, empty: boolean) => void;
   /** Prescriptions sent by the phone app that nobody has taken yet. */
   onInbox: (list: Rx[]) => void;
+  /** The phone app asks whether a computer is listening. */
+  onPhone: (ping: string) => void;
 }
 let on: Handlers | null = null;
 
@@ -493,6 +495,7 @@ export const start = (h: Handlers): (() => void) => {
     stop = listenRevs((revs, every) => {
       const inbox = inboxFrom(revs, every);
       if (inbox) on?.onInbox(inbox);
+      if (revs.rxPing && !every) on?.onPhone(revs.rxPing);
       if (revs.bv && revs.bv !== baseV && !ownRevs.has(revs.bv)) follow(300);
       const old = revs[OLD_KEY.invoices];
       if (old && !oldFormat && (!every || (revs.b_old && old !== revs.b_old))) { oldPageWrote = true; wake(3000); }
