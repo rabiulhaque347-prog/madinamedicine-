@@ -1,0 +1,16 @@
+{
+  "id": "/scan",
+  "name": "Madina Camera",
+  "short_name": "Madina Camera",
+  "description": "Prescription photo to the shop computer",
+  "start_url": "/scan",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#064e3b",
+  "theme_color": "#064e3b",
+  "orientation": "portrait-primary",
+  "icons": [
+    { "src": "/scan-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/scan-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -5,15 +5,16 @@ import { More, PrintRows } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function DueList({ shop }: { shop: Shop }) {
-  const { isDarkMode, t, totalDueFromCustomers, currencySymbol, dueSearch, dueList, posPrintReport, setDueSearch, setDuePaymentModal, setDuePayAmount, openEdit, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress } = shop;
+  const { openNewDue, isDarkMode, t, totalDueFromCustomers, currencySymbol, dueSearch, dueList, posPrintReport, setDueSearch, setDuePaymentModal, setDuePayAmount, setDueAdd, setDueAddAmount, setDueAddNote, openEdit, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress } = shop;
   return (
     <div className={`ccard cc-rose p-4 rounded-xl border shadow-sm print:p-0 print:border-none print:shadow-none print:bg-transparent print:rounded-none ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2 print:hidden">
         <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500">💳 {t("Customer Due List", "গ্রাহকের বাকি তালিকা")}</h3>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
           <div className={`text-sm font-bold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
             {t("Total Outstanding:", "মোট বাকি:")} <span className="text-red-500 font-mono font-black">{totalDueFromCustomers.toFixed(1)} {currencySymbol}</span>
           </div>
+          <button onClick={openNewDue} className="bg-orange-500 hover:bg-orange-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition">➕ {t("New customer due", "নতুন গ্রাহকের বাকি")}</button>
           <button onClick={() => window.print()} className="bg-indigo-500 hover:bg-indigo-600 text-white font-bold text-sm px-3 py-1.5 rounded-xl transition uppercase tracking-wider">🖨️ {t("Print", "প্রিন্ট")}</button>
           <button onClick={() => {
             const filtered = dueSearch.trim()
@@ -74,11 +75,16 @@ export default function DueList({ shop }: { shop: Shop }) {
                     <More list={filtered} row>{(due, idx) => (
                       <tr key={due.id} className="hover:bg-slate-500/5 transition-colors">
                         <td className="p-2.5 text-slate-400">{idx + 1}</td>
-                        <td className="p-2.5 font-black">{due.customerName}</td>
+                        <td className="p-2.5 font-black">
+                          {due.customerName}
+                          <button onClick={() => { setDueAdd(due); setDueAddAmount(""); setDueAddNote(""); openEdit(() => setDueAdd(null)); }} className="ml-2 whitespace-nowrap bg-orange-500/10 text-orange-500 hover:bg-orange-500 hover:text-white font-bold text-sm px-2 py-1 rounded-lg transition">
+                            ➕ {t("Add due", "বাকি যোগ")}
+                          </button>
+                        </td>
                         <td className="p-2.5 font-mono text-slate-400">{due.phone}</td>
                         <td className="p-2.5 text-slate-400 text-sm">
                           {due.invoices.map((inv: any) => (
-                            <span key={inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)})</span>
+                            <span key={inv.transactionId || inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)})</span>
                           ))}
                         </td>
                         <td className="p-2.5 text-right font-mono font-black text-red-500 text-sm">{due.totalDue.toFixed(1)} {currencySymbol}</td>
@@ -139,7 +145,7 @@ export default function DueList({ shop }: { shop: Shop }) {
                           <td className="py-1.5 px-2 border-b border-rose-100 font-mono text-slate-600">{due.phone}</td>
                           <td className="py-1.5 px-2 border-b border-rose-100 text-sm text-violet-600">
                             {due.invoices.map((inv: any) => (
-                              <span key={inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)})</span>
+                              <span key={inv.transactionId || inv.invoiceId} className="mr-2">{inv.invoiceId} ({inv.amount.toFixed(1)})</span>
                             ))}
                           </td>
                           <td className="py-1.5 px-2 font-mono text-right border-b border-rose-100 font-bold text-red-600">{due.totalDue.toFixed(1)} {currencySymbol}</td>

@@ -1,8 +1,8 @@
 // Opens the app fast and also without internet. Shop data never goes through here.
-const CACHE = 'madina-v3';
+const CACHE = 'madina-v4';
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.json'])).catch(() => {}));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/scan', '/manifest.json'])).catch(() => {}));
   self.skipWaiting();
 });
 self.addEventListener('activate', (event) => {

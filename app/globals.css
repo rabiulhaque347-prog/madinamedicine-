@@ -155,3 +155,7 @@ kbd {
 
 /* Dashboard: parts below the screen are laid out only when they come near it. */
 @media screen { .dash > :nth-child(n+4) { content-visibility: auto; contain-intrinsic-size: auto 360px; } }
+
+/* Windows over the page are solid, so the text in them is easy to read. */
+.fixed.inset-0.z-50 > .bg-white { background: #ffffff !important; }
+.fixed.inset-0.z-50 > [class*="bg-slate-800"], .fixed.inset-0.z-50 > .bg-slate-900 { background: #0f172a !important; }

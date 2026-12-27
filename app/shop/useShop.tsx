@@ -4,6 +4,7 @@ import { useState, useCallback, useRef, useEffect, useMemo, startTransition } fr
 import { DEV_BYPASS_LOGIN, saveListeners, isFirebaseConfigured, fetchWithTimeout, cloudSet, getSetting, putBackup, DATA_ROOT, BACKUP_SCHEMA_VERSION, MIN_RESTORE_SCHEMA_VERSION } from '../../lib/cloud';
 import { shopDay, totals, makeOp, cashAtSale, cashRefundOf, r2, recordDay, applyAudit, buildSale, quoteReturn, supplierDue, emptyBooks } from '../../lib/accounting';
 import { start, transact, dispatch, getBooks, forgetDevice, exportAll, importAll, waitingCount } from '../../lib/store';
+import { finishRx, type Rx } from '../../lib/inbox';
 import { authCall, wasSecure, whoAmI } from '../../lib/auth';
 import { getSharedAudioContext, createSound, initialMedicineCompanies, initialMedicineNamesList, genId, txId, themeStyles } from './shared';
 import { AiToolbox, aiRefFor, aiResolveMed } from './ai';
@@ -379,6 +380,22 @@ export function useShop() {
   const dueListRef = useRef<any[]>([]);
   useEffect(() => { dueListRef.current = dueList; }, [dueList]);
   const [duePaymentModal, setDuePaymentModal] = useState<any>(null);
+  // Photo of a prescription that is being read (PrescriptionWindow)
+  const [rxPhoto, setRxPhoto] = useState<File | null>(null);
+  // Prescriptions from the phone app (/scan). They open by themselves on a computer, not on a phone.
+  const [rxInbox, setRxInbox] = useState<Rx[]>([]);
+  const [rxHere, setRxHereState] = useState(false);
+  const rxNewRef = useRef<() => void>(() => { });
+  useEffect(() => {
+    const kept = localStorage.getItem('madina_rx_here');
+    setRxHereState(kept ? kept === '1' : window.matchMedia('(pointer: fine) and (min-width: 900px)').matches);
+  }, []);
+  const setRxHere = (yes: boolean) => { localStorage.setItem('madina_rx_here', yes ? '1' : '0'); setRxHereState(yes); };
+  const closeRx = (id: string) => { finishRx(id); setRxInbox(list => list.filter(x => x.id !== id)); };
+  // Adding a due that was only written in the paper book
+  const [dueAdd, setDueAdd] = useState<{ id: number; customerName: string; phone: string; totalDue: number; isNew?: boolean } | null>(null);
+  const [dueAddAmount, setDueAddAmount] = useState("");
+  const [dueAddNote, setDueAddNote] = useState("");
   const [duePayAmount, setDuePayAmount] = useState("");
   // Paying a company what the shop owes for purchases
   const [supplierPay, setSupplierPay] = useState<{ company: string; due: number } | null>(null);
@@ -751,6 +768,7 @@ export function useShop() {
         } else setSyncStatus(waiting ? 'syncing' : 'synced');
         wasOffline = offline;
       },
+      onInbox: list => setRxInbox(old => { if (list.some(x => !old.some(o => o.id === x.id))) rxNewRef.current(); return list; }),
       onSettings: (values, fresh) => {
         for (const k of Object.keys(values)) {
           try { APPLY[k.replace('madina_v7_', '')]?.(values[k]); } catch { /* unreadable value: keep the one on the screen */ }
@@ -784,9 +802,12 @@ export function useShop() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The phone app sent the user here only to sign in.
+  useEffect(() => { if (isMounted && isLoggedIn && new URLSearchParams(window.location.search).get('next') === 'scan') window.location.replace('/scan'); }, [isMounted, isLoggedIn]);
+
   // A newer version is online: take it at a quiet moment. An old page must not stay open for days.
   const quietRef = useRef(true);
-  useEffect(() => { quietRef.current = cart.length === 0 && purchaseCart.length === 0 && !showConfirmModal && !showReturnModal && !duePaymentModal && !supplierPay && !isCredentialsFormUnlocked && editingId === null; });
+  useEffect(() => { quietRef.current = cart.length === 0 && purchaseCart.length === 0 && !showConfirmModal && !showReturnModal && !duePaymentModal && !dueAdd && !rxPhoto && rxInbox.length === 0 && !supplierPay && !isCredentialsFormUnlocked && editingId === null; });
   useEffect(() => {
     const look = async () => {
       try {
@@ -1807,6 +1828,31 @@ export function useShop() {
     setMedicines(prevMeds => prevMeds.map(item => item.id === med.id ? { ...item, stock: item.stock - 1 } : item));
   }, []);
 
+  /** Several medicines at once, never more than what is on the shelf. */
+  const addManyToCart = (list: { id: any; qty: number }[]) => {
+    const take = new Map<any, number>();
+    for (const { id, qty } of list) {
+      const med = medicinesRef.current.find(m => m.id === id);
+      if (!med || new Date(med.expire) < new Date()) continue;
+      const n = Math.min(qty, med.stock - (take.get(id) || 0));
+      if (n > 0) take.set(id, (take.get(id) || 0) + n);
+    }
+    if (!take.size) { playSound('error'); return; }
+    const meds = medicinesRef.current;
+    setCart(prev => [
+      ...prev.map(item => take.has(item.id) ? { ...item, qty: (parseInt(item.qty) || 0) + take.get(item.id)! } : item),
+      ...meds.filter(m => take.has(m.id) && !prev.some(item => item.id === m.id)).map(m => ({ ...m, qty: take.get(m.id)! })),
+    ]);
+    setMedicines(prev => prev.map(m => take.has(m.id) ? { ...m, stock: m.stock - take.get(m.id)! } : m));
+    playSound('add');
+    addToast(t(`✅ ${take.size} medicines added to the cart`, `✅ ${take.size} টি ওষুধ কার্টে যোগ হয়েছে`), 'success');
+    setTimeout(() => document.getElementById('pos-cart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 100);
+  };
+
+  useEffect(() => { rxNewRef.current = () => { if (rxHere) playSound('success'); }; });
+  // Never on top of another window: it waits until that one is closed.
+  const rxJob = rxHere && isLoggedIn && !rxPhoto && !showConfirmModal && !showReturnModal && !showReceipt && !duePaymentModal && !dueAdd && !supplierPay ? rxInbox[0] ?? null : null;
+
   const removeFromCart = useCallback((itemToRemove: any) => {
     const currentCartQty = parseInt(itemToRemove.qty) || 0;
     setCart(prevCart => prevCart.filter(item => item.id !== itemToRemove.id));
@@ -1983,6 +2029,23 @@ export function useShop() {
   // ============================================================
   // EXPENSE TRACKER — add / edit / delete
   // ============================================================
+  /** Someone who is not in the due list yet. */
+  const openNewDue = () => {
+    setDueAdd({ id: genId(), customerName: "", phone: "", totalDue: 0, isNew: true });
+    setDueAddAmount(""); setDueAddNote("");
+    openEdit(() => setDueAdd(null));
+  };
+  const handleAddDue = () => {
+    if (!dueAdd) return;
+    const amount = r2(dueAddAmount), customer = dueAdd.customerName.trim(), phone = dueAdd.phone.trim() || "N/A";
+    if (!customer) { alert(t("Please write the customer's name!", "গ্রাহকের নাম লিখুন!")); return; }
+    if (amount <= 0) { alert(t("Please enter a valid amount!", "সঠিক পরিমাণ দিন!")); return; }
+    dispatch(makeOp('addDue', { dueId: dueAdd.id, customer, phone, amount, note: dueAddNote, transactionId: txId('KHATA-') }));
+    playSound('save');
+    addToast(t(`✅ ${amount.toFixed(2)} ${currencySymbol} added to ${customer}'s due`, `✅ ${customer}-এর বাকিতে ${amount.toFixed(2)} ${currencySymbol} যোগ হয়েছে`), 'success');
+    setDueAdd(null); setDueAddAmount(""); setDueAddNote("");
+  };
+
   const handleSupplierPayment = () => {
     if (!supplierPay) return;
     const amount = parseFloat(supplierPayAmount) || 0, due = supplierDue(getBooks(), supplierPay.company);
@@ -3421,7 +3484,7 @@ export function useShop() {
   };
   aiToolsRef.current = buildAiTools();
   return {
-    historyReady, isDarkMode, t, filteredMedicines, cart, setSearchTerm, selectedCategory, setSelectedCategory, posDisplayedMedicines, addToCart, currencySymbol, activeThreshold, searchTerm, setShowCustomerPanel, selectedExistingDue, customerName, showCustomerPanel, setCustomerName, setShowCustomerSuggestions, setSelectedExistingDue, customerNameSuggestions, dueList, setCustomerPhone, customerPhone, setShowPhoneSuggestions, customerPhoneSuggestions, handleQuantityChange, removeFromCart, checkShouldRenderTabOption, discountType, setDiscountType, discountValue, setDiscountValue, currentSubTotal, activeDiscountAmount, vatPercentage, calculatedVatAmount, creditUsed, currentPayable, handleCheckoutIntent, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, expiredMedicines, expiringSoonMedicines, countStockByCategory, language, aiToolsRef, currentUserRole, pagedMedicines, invPage, INV_PAGE_SIZE, editingId, editFormData, handleEditFormChange, saveEditedMedicine, closeEdit, setEditingId, startEditing, deleteMedicine, invTotalPages, setInvPage, suggestionRef, pCompanyName, handleCompanyInputChange, showSuggestions, companySuggestions, setPCompanyName, setShowSuggestions, deleteCompanySuggestion, addItemToPurchaseCart, medicineSuggestRef, pMedicineName, handleMedicineNameInputChange, showMedicineSuggestions, pMedicineSuggestions, setPMedicineName, setPUnitPriceBox, setPRetailPrice, setPCategory, setShowMedicineSuggestions, deleteMedicineNameSuggestion, pCategory, pGenericName, setPGenericName, pBatchNo, setPBatchNo, pQuantity, handleQuantityInputChange, pUnitPriceBox, handleUnitPriceInputChange, pTotalCost, handleTotalCostInputChange, pRetailPrice, pExpireDate, setPExpireDate, pRackLocation, setPRackLocation, pLowStockAlert, setPLowStockAlert, lowStockThreshold, purchaseCart, removeItemFromPurchaseCart, bulkCartTotalCost, pAmountPaid, setPAmountPaid, paidFromDrawer, setPaidFromDrawer, bulkCartCalculatedDue, handleBulkPurchaseMasterSubmit, grandTotalPurchaseCost, grandTotalPurchaseDue, purchaseList, handleSaveNewProduct, npCompanyRef, npCompanyName, handleNpCompanyChange, showNpCompanySuggestions, npCompanySuggestions, setNpCompanyName, setShowNpCompanySuggestions, npMedRef, npMedicineName, handleNpMedNameChange, showNpMedSuggestions, npMedSuggestions, handleNpMedSelect, npGenericName, setNpGenericName, npCategory, setNpCategory, npBuyPrice, setNpBuyPrice, npSalePrice, setNpSalePrice, setNpMedicineName, navigateTab, playSound, addToast, setSelectedVoucher, selectedVoucher, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress, posPrintPurchaseVoucher, companyPurchaseSearch, companyPurchaseSummary, posPrintReport, setCompanyPurchaseSearch, setSupplierPay, setSupplierPayAmount, openEdit, searchInvoiceQuery, setSearchInvoiceQuery, pagedInvoices, viewInvoiceLog, setLastInvoice, setShowReceipt, posPrintInvoice, openReturnInterface, deleteInvoice, filteredInvoices, INVOICE_PAGE_SIZE, invoicePage, invoiceTotalPages, setInvoicePage, totalDueFromCustomers, dueSearch, setDueSearch, setDuePaymentModal, setDuePayAmount, monthlyDueMonth, setMonthlyDueMonth, monthlyDueSearch, setMonthlyDueSearch, dueCollectionLog, dueCollectionSearch, setDueCollectionSearch, expenseList, expenseFilter, editingExpenseId, expenseCategory, setExpenseCategory, EXPENSE_PRESET_CATEGORIES, expenseCustomCategory, setExpenseCustomCategory, expenseAmount, setExpenseAmount, expensePaymentMethod, setExpensePaymentMethod, expenseNote, setExpenseNote, resetExpenseForm, handleSaveExpense, setExpenseFilter, startEditExpense, deleteExpenseEntry, medicines, totalStockRetailValue, computedDailyCashInHand, posShopHeader, computedDailyBkash, computedDailyDiscount, computedDailyExpense, posShopFooter, posPrint, drawerToday, dailyReportDate, setDailyReportDate, monthlyReportMonth, setMonthlyReportMonth, settingsName, setSettingsName, settingsSlogan, setSettingsSlogan, settingsAddress, setSettingsAddress, settingsLogo, setSettingsLogo, handleSaveWebsiteConfig, handleUpdateAdvancedConfig, receiptFooterMsg, handleSetTheme, themeMode, isCustomTheme, activeThemeStyle, handleLanguageChange, toggleSystemLock, systemLocked, creatorNoticeInput, setCreatorNoticeInput, creatorNotice, setCreatorNotice, saveCreatorNotice, isCredentialsFormUnlocked, handleVerifyCurrentPassword, currentPassCheck, setCurrentPassCheck, credentialsUnlockError, setCredentialsUnlockError, handleSaveAllCredentialsCombined, newUsernameInput, setNewUsernameInput, newPasswordInput, setNewPasswordInput, newStaffUsernameInput, setNewStaffUsernameInput, newStaffPasswordInput, setNewStaffPasswordInput, newTelegramBotTokenInput, setNewTelegramBotTokenInput, newTelegramChatIdInput, setNewTelegramChatIdInput, setIsCredentialsFormUnlocked, lastBackupTime, handleDownloadBackup, isBackingUp, handleFirebaseBackup, restoreFileRef, isRestoring, handleRestoreFromFile, resetDatabase, staffVisibleModules, toggleStaffPermissionField, reconReport, reconTab, computeEOD, reconDate, fixDuplicateInvoices, autoFixAndCheck, reconRunning, autoFixed, setReconTab, setReconDate, auditLog, setShowConfirmModal, calculatorInput, setCalculatorInput, setCashReceived, setInvoiceDue, paymentMethod, setPaymentMethod, invoiceDue, executeFinalCheckout, setShowReturnModal, setSelectedInvoiceForReturn, selectedInvoiceForReturn, returnItemsQuantities, handleReturnItemQtyChange, returnActionType, setReturnActionType, returnReason, setReturnReason, processInvoiceMedicineReturn, triggerPrintReceipt, lastInvoice, duePaymentModal, duePayAmount, handleDuePayment, supplierPay, supplierPayAmount, handleSupplierPayment, forgotStep, handleLogoSecretTap, logoTapCount, showForgotPass, loginRole, setLoginRole, loginShake, loginUsername, setLoginUsername, handleLogin, setShowForgotPass, setForgotStep, setForgotError, setForgotCodeInput, setForgotNewUsername, setForgotNewPass, showLoginPass, loginPassword, setLoginPassword, setShowLoginPass, loginError, loginLoading, forgotError, handleSendResetCode, forgotSending, forgotCodeInput, handleVerifyResetCode, forgotNewUsername, forgotNewPass, handleResetCredentials, isLoggedIn, loadFailed, isMounted, handleLogout, toastQueue, showSuccessAlert, setShowSuccessAlert, syncStatus, handleToggleTheme, activeTab, openGroups, toggleGroup, mobileMenuOpen, setMobileMenuOpen, showConfirmModal, showReturnModal, showReceipt,
+    historyReady, rxJob, rxHere, setRxHere, closeRx, rxPhoto, setRxPhoto, addManyToCart, openNewDue, dueAdd, setDueAdd, dueAddAmount, setDueAddAmount, dueAddNote, setDueAddNote, handleAddDue, isDarkMode, t, filteredMedicines, cart, setSearchTerm, selectedCategory, setSelectedCategory, posDisplayedMedicines, addToCart, currencySymbol, activeThreshold, searchTerm, setShowCustomerPanel, selectedExistingDue, customerName, showCustomerPanel, setCustomerName, setShowCustomerSuggestions, setSelectedExistingDue, customerNameSuggestions, dueList, setCustomerPhone, customerPhone, setShowPhoneSuggestions, customerPhoneSuggestions, handleQuantityChange, removeFromCart, checkShouldRenderTabOption, discountType, setDiscountType, discountValue, setDiscountValue, currentSubTotal, activeDiscountAmount, vatPercentage, calculatedVatAmount, creditUsed, currentPayable, handleCheckoutIntent, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, expiredMedicines, expiringSoonMedicines, countStockByCategory, language, aiToolsRef, currentUserRole, pagedMedicines, invPage, INV_PAGE_SIZE, editingId, editFormData, handleEditFormChange, saveEditedMedicine, closeEdit, setEditingId, startEditing, deleteMedicine, invTotalPages, setInvPage, suggestionRef, pCompanyName, handleCompanyInputChange, showSuggestions, companySuggestions, setPCompanyName, setShowSuggestions, deleteCompanySuggestion, addItemToPurchaseCart, medicineSuggestRef, pMedicineName, handleMedicineNameInputChange, showMedicineSuggestions, pMedicineSuggestions, setPMedicineName, setPUnitPriceBox, setPRetailPrice, setPCategory, setShowMedicineSuggestions, deleteMedicineNameSuggestion, pCategory, pGenericName, setPGenericName, pBatchNo, setPBatchNo, pQuantity, handleQuantityInputChange, pUnitPriceBox, handleUnitPriceInputChange, pTotalCost, handleTotalCostInputChange, pRetailPrice, pExpireDate, setPExpireDate, pRackLocation, setPRackLocation, pLowStockAlert, setPLowStockAlert, lowStockThreshold, purchaseCart, removeItemFromPurchaseCart, bulkCartTotalCost, pAmountPaid, setPAmountPaid, paidFromDrawer, setPaidFromDrawer, bulkCartCalculatedDue, handleBulkPurchaseMasterSubmit, grandTotalPurchaseCost, grandTotalPurchaseDue, purchaseList, handleSaveNewProduct, npCompanyRef, npCompanyName, handleNpCompanyChange, showNpCompanySuggestions, npCompanySuggestions, setNpCompanyName, setShowNpCompanySuggestions, npMedRef, npMedicineName, handleNpMedNameChange, showNpMedSuggestions, npMedSuggestions, handleNpMedSelect, npGenericName, setNpGenericName, npCategory, setNpCategory, npBuyPrice, setNpBuyPrice, npSalePrice, setNpSalePrice, setNpMedicineName, navigateTab, playSound, addToast, setSelectedVoucher, selectedVoucher, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress, posPrintPurchaseVoucher, companyPurchaseSearch, companyPurchaseSummary, posPrintReport, setCompanyPurchaseSearch, setSupplierPay, setSupplierPayAmount, openEdit, searchInvoiceQuery, setSearchInvoiceQuery, pagedInvoices, viewInvoiceLog, setLastInvoice, setShowReceipt, posPrintInvoice, openReturnInterface, deleteInvoice, filteredInvoices, INVOICE_PAGE_SIZE, invoicePage, invoiceTotalPages, setInvoicePage, totalDueFromCustomers, dueSearch, setDueSearch, setDuePaymentModal, setDuePayAmount, monthlyDueMonth, setMonthlyDueMonth, monthlyDueSearch, setMonthlyDueSearch, dueCollectionLog, dueCollectionSearch, setDueCollectionSearch, expenseList, expenseFilter, editingExpenseId, expenseCategory, setExpenseCategory, EXPENSE_PRESET_CATEGORIES, expenseCustomCategory, setExpenseCustomCategory, expenseAmount, setExpenseAmount, expensePaymentMethod, setExpensePaymentMethod, expenseNote, setExpenseNote, resetExpenseForm, handleSaveExpense, setExpenseFilter, startEditExpense, deleteExpenseEntry, medicines, totalStockRetailValue, computedDailyCashInHand, posShopHeader, computedDailyBkash, computedDailyDiscount, computedDailyExpense, posShopFooter, posPrint, drawerToday, dailyReportDate, setDailyReportDate, monthlyReportMonth, setMonthlyReportMonth, settingsName, setSettingsName, settingsSlogan, setSettingsSlogan, settingsAddress, setSettingsAddress, settingsLogo, setSettingsLogo, handleSaveWebsiteConfig, handleUpdateAdvancedConfig, receiptFooterMsg, handleSetTheme, themeMode, isCustomTheme, activeThemeStyle, handleLanguageChange, toggleSystemLock, systemLocked, creatorNoticeInput, setCreatorNoticeInput, creatorNotice, setCreatorNotice, saveCreatorNotice, isCredentialsFormUnlocked, handleVerifyCurrentPassword, currentPassCheck, setCurrentPassCheck, credentialsUnlockError, setCredentialsUnlockError, handleSaveAllCredentialsCombined, newUsernameInput, setNewUsernameInput, newPasswordInput, setNewPasswordInput, newStaffUsernameInput, setNewStaffUsernameInput, newStaffPasswordInput, setNewStaffPasswordInput, newTelegramBotTokenInput, setNewTelegramBotTokenInput, newTelegramChatIdInput, setNewTelegramChatIdInput, setIsCredentialsFormUnlocked, lastBackupTime, handleDownloadBackup, isBackingUp, handleFirebaseBackup, restoreFileRef, isRestoring, handleRestoreFromFile, resetDatabase, staffVisibleModules, toggleStaffPermissionField, reconReport, reconTab, computeEOD, reconDate, fixDuplicateInvoices, autoFixAndCheck, reconRunning, autoFixed, setReconTab, setReconDate, auditLog, setShowConfirmModal, calculatorInput, setCalculatorInput, setCashReceived, setInvoiceDue, paymentMethod, setPaymentMethod, invoiceDue, executeFinalCheckout, setShowReturnModal, setSelectedInvoiceForReturn, selectedInvoiceForReturn, returnItemsQuantities, handleReturnItemQtyChange, returnActionType, setReturnActionType, returnReason, setReturnReason, processInvoiceMedicineReturn, triggerPrintReceipt, lastInvoice, duePaymentModal, duePayAmount, handleDuePayment, supplierPay, supplierPayAmount, handleSupplierPayment, forgotStep, handleLogoSecretTap, logoTapCount, showForgotPass, loginRole, setLoginRole, loginShake, loginUsername, setLoginUsername, handleLogin, setShowForgotPass, setForgotStep, setForgotError, setForgotCodeInput, setForgotNewUsername, setForgotNewPass, showLoginPass, loginPassword, setLoginPassword, setShowLoginPass, loginError, loginLoading, forgotError, handleSendResetCode, forgotSending, forgotCodeInput, handleVerifyResetCode, forgotNewUsername, forgotNewPass, handleResetCredentials, isLoggedIn, loadFailed, isMounted, handleLogout, toastQueue, showSuccessAlert, setShowSuccessAlert, syncStatus, handleToggleTheme, activeTab, openGroups, toggleGroup, mobileMenuOpen, setMobileMenuOpen, showConfirmModal, showReturnModal, showReceipt,
   };
 }
 export type Shop = ReturnType<typeof useShop>;

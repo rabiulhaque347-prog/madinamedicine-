@@ -143,3 +143,25 @@ test('purchase from the drawer, paying the company later, deleting it', () => {
   b = A.applyDeletePurchases(b, b.purchases.map(p => p.id), true); balanced(b);
   assert.equal(A.checkBooks(b).ledgerCash, 0);
 });
+
+test('paper book due: 100 + 200 = 300, then it is collected like any other due', () => {
+  let b: A.Books = A.applyAddDue(A.emptyBooks(), { dueId: 7, customer: 'Karim', phone: '017', amount: 100, transactionId: 'K1' }); balanced(b);
+  const op = A.makeOp('addDue', { dueId: 7, customer: 'Karim', phone: '017', amount: 200, note: 'page 12', transactionId: 'K2' });
+  b = A.applyOp(b, op); balanced(b);
+  assert.equal(b.dueList.length, 1); assert.equal(b.dueList[0].totalDue, 300); assert.equal(b.cash.length, 0); assert.equal(b.invoices.length, 0);
+  assert.equal(A.applyOp(b, op), b); // saved twice changes nothing
+  b = A.applyDuePayment(b, { dueId: 7, amount: 250, transactionId: 'D1', at: later() }); balanced(b);
+  assert.equal(b.dueList[0].totalDue, 50); assert.equal(A.r2(b.dueList[0].invoices.reduce((s: number, i: any) => s + i.amount, 0)), 50);
+  b = A.applyDuePayment(b, { dueId: 7, amount: 50, transactionId: 'D2', at: later() });
+  b = A.applyOp(b, A.makeOp('addDue', { dueId: 7, customer: 'Karim', phone: '017', amount: 30, transactionId: 'K3' })); balanced(b);
+  assert.equal(b.dueList[0].totalDue, 30);
+});
+
+test('new customer due: a new line, and the same name and phone joins the old line', () => {
+  const add = (b: A.Books, id: number, customer: string, phone: string, amount: number, tx: string) => A.applyOp(b, A.makeOp('addDue', { dueId: id, customer, phone, amount, transactionId: tx }));
+  let b = add(A.emptyBooks(), 1, 'Rahim', 'N/A', 200, 'N1'); balanced(b);
+  b = add(b, 2, ' rahim', 'N/A', 50, 'N2'); balanced(b);
+  assert.equal(b.dueList.length, 1); assert.equal(b.dueList[0].totalDue, 250);
+  b = add(b, 3, 'Rahim', '018', 10, 'N3'); balanced(b);
+  assert.equal(b.dueList.length, 2);
+});

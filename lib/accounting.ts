@@ -293,6 +293,25 @@ export const applyDuePayment = (b: Books, x: { dueId: any; amount: number; trans
     cash: [{ ...row, ledgerId: `CASH-DUE-${x.transactionId}`, type: 'DUE_COLLECTION', direction: 'IN' }, ...b.cash],
   };
 };
+/**
+ * A due that was only written in the paper book: the customer owes more, but no
+ * goods, cash or sale are recorded for it now.
+ */
+export const applyAddDue = (b: Books, x: { dueId: any; customer: string; phone: string; amount: number; note?: string; transactionId: string; at?: string }): Books => {
+  if (b.payments.some(p => p.transactionId === x.transactionId)) return b;
+  const amount = r2(x.amount), at = x.at || new Date().toISOString();
+  if (amount <= 0) throw new Error('BAD_AMOUNT');
+  const row = { invoiceId: x.note?.trim() || 'খাতা', transactionId: x.transactionId, amount, date: displayDate(new Date(at)) };
+  // If another device just collected everything, the customer is no longer listed and starts again.
+  const known = b.dueList.find(d => d.id === x.dueId) || b.dueList.find(d => sameCustomer(d, x.customer, x.phone));
+  return {
+    ...b,
+    dueList: known
+      ? b.dueList.map(d => d === known ? { ...d, totalDue: r2(d.totalDue + amount), invoices: [...openRows(d), row] } : d)
+      : [...b.dueList, { id: x.dueId, customerName: x.customer, phone: x.phone || 'N/A', totalDue: amount, invoices: [row] }],
+    payments: [{ ...dueAdjustment(x.customer, x.phone || 'N/A', amount, `Paper book due${x.note?.trim() ? `: ${x.note.trim()}` : ''}`, at), transactionId: x.transactionId }, ...b.payments],
+  };
+};
 export const applyDueCorrection = (b: Books, dueId: any, correctTotal: number, at = new Date().toISOString()): Books => {
   const d = b.dueList.find(e => e.id === dueId);
   if (!d) throw new Error('DUE_ALREADY_PAID');
@@ -445,6 +464,7 @@ const APPLY: Record<string, (b: Books, x: any, at: string) => Books> = {
   return: (b, x, at) => applyReturn(b, { ...x, at }),
   deleteInvoice: (b, x, at) => applyDeleteInvoice(b, x.invoiceId, at),
   duePayment: (b, x, at) => applyDuePayment(b, { ...x, at }),
+  addDue: (b, x, at) => applyAddDue(b, { ...x, at }),
   dueCorrection: (b, x, at) => applyDueCorrection(b, x.dueId, x.total, at),
   expense: (b, x, at) => applyExpense(b, { ...x, at }),
   deleteExpense: (b, x) => applyDeleteExpense(b, x.id),

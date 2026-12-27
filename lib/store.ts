@@ -24,6 +24,7 @@
 // backup of the day of the move.
 // ============================================================
 import { applyOp, emptyBooks, newId, totals, type Books, type Op } from './accounting';
+import { inboxFrom, type Rx } from './inbox';
 import { cutAll, join, recut, sortPieces, type Name, type Piece } from './chunks';
 import { DATA_ROOT, PRIVATE, SETTING_KEYS, fetchWithTimeout, getJson, listenRevs, newRev, ownRevs, patch, saveSettings, url } from './cloud';
 
@@ -54,6 +55,8 @@ interface Handlers {
   /** `fresh`: straight from the cloud, passwords included. */
   onSettings: (values: Raws, fresh: boolean) => void;
   onStage: (stage: Stage, empty: boolean) => void;
+  /** Prescriptions sent by the phone app that nobody has taken yet. */
+  onInbox: (list: Rx[]) => void;
 }
 let on: Handlers | null = null;
 
@@ -488,6 +491,8 @@ export const start = (h: Handlers): (() => void) => {
     }
     if (stopped) return;
     stop = listenRevs((revs, every) => {
+      const inbox = inboxFrom(revs, every);
+      if (inbox) on?.onInbox(inbox);
       if (revs.bv && revs.bv !== baseV && !ownRevs.has(revs.bv)) follow(300);
       const old = revs[OLD_KEY.invoices];
       if (old && !oldFormat && (!every || (revs.b_old && old !== revs.b_old))) { oldPageWrote = true; wake(3000); }

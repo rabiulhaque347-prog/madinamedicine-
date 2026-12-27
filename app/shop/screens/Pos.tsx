@@ -5,7 +5,12 @@ import { SearchBox, allCategories, ProductCard, CartRow } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function Pos({ shop }: { shop: Shop }) {
-  const { isDarkMode, t, filteredMedicines, cart, setSearchTerm, selectedCategory, setSelectedCategory, posDisplayedMedicines, addToCart, currencySymbol, activeThreshold, searchTerm, setShowCustomerPanel, selectedExistingDue, customerName, showCustomerPanel, setCustomerName, setShowCustomerSuggestions, setSelectedExistingDue, customerNameSuggestions, dueList, setCustomerPhone, customerPhone, setShowPhoneSuggestions, customerPhoneSuggestions, handleQuantityChange, removeFromCart, checkShouldRenderTabOption, discountType, setDiscountType, discountValue, setDiscountValue, currentSubTotal, activeDiscountAmount, vatPercentage, calculatedVatAmount, creditUsed, currentPayable, handleCheckoutIntent } = shop;
+  const { rxHere, setRxHere, setRxPhoto, openEdit, isDarkMode, t, filteredMedicines, cart, setSearchTerm, selectedCategory, setSelectedCategory, posDisplayedMedicines, addToCart, currencySymbol, activeThreshold, searchTerm, setShowCustomerPanel, selectedExistingDue, customerName, showCustomerPanel, setCustomerName, setShowCustomerSuggestions, setSelectedExistingDue, customerNameSuggestions, dueList, setCustomerPhone, customerPhone, setShowPhoneSuggestions, customerPhoneSuggestions, handleQuantityChange, removeFromCart, checkShouldRenderTabOption, discountType, setDiscountType, discountValue, setDiscountValue, currentSubTotal, activeDiscountAmount, vatPercentage, calculatedVatAmount, creditUsed, currentPayable, handleCheckoutIntent } = shop;
+  const pickPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // the same photo can be chosen again
+    if (file) { setRxPhoto(file); openEdit(() => setRxPhoto(null)); }
+  };
   return (
     <div key="pos-tab" className="animate-tab-content flex flex-col lg:grid lg:grid-cols-12 gap-3">
 
@@ -39,6 +44,20 @@ export default function Pos({ shop }: { shop: Shop }) {
               {allCategories.map(cat => <option key={cat} value={cat}>{cat}</option>)}
             </select>
           </div>
+          <div className="flex gap-2 mt-2">
+            <label className="flex-1 cursor-pointer text-center bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm px-3 py-2.5 rounded-xl transition focus-within:ring-2 ring-emerald-300">
+              📷 {t("Photo of prescription", "প্রেসক্রিপশনের ছবি তুলুন")}
+              <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={pickPhoto} />
+            </label>
+            <label className={`cursor-pointer font-bold text-sm px-3 py-2.5 rounded-xl transition focus-within:ring-2 ring-emerald-300 ${isDarkMode ? 'bg-slate-700 text-slate-200' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+              🖼️ {t("Gallery", "গ্যালারি")}
+              <input type="file" accept="image/*" className="sr-only" onChange={pickPhoto} />
+            </label>
+          </div>
+          <label className={`mt-2 flex items-center gap-2 text-sm font-bold cursor-pointer ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+            <input type="checkbox" className="w-4 h-4 accent-emerald-600" checked={rxHere} onChange={e => setRxHere(e.target.checked)} />
+            📱 {t("Open prescriptions from the phone app here", "মোবাইল অ্যাপের প্রেসক্রিপশন এখানে খুলবে")}
+          </label>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-[55vh] sm:max-h-[55vh] md:max-h-[60vh] overflow-y-auto">
