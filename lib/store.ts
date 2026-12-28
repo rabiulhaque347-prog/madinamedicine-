@@ -119,6 +119,7 @@ const pullPieces = async (tree: RevTree, names: Name[]) => {
     }
     revOf[name] = new Map(Object.entries(want));
     setPieces(name, sortPieces(name, next));
+    if (!complete) void remember(); // a page closed in the middle of the first download goes on from here next time
   }));
 };
 /** Bring `base` up to date. Throws if anything cannot be read. */
@@ -378,9 +379,10 @@ const readKept = async (prefix: string): Promise<[string, any][]> => {
   } catch { return []; }
 };
 const settings: Record<string, { rev: string; value: string }> = {};
+let marked = false; // the copy on this device is known to be whole
 const remember = async () => {
-  if (oldFormat || !complete) return;
-  const puts: [string, any][] = [], alive = new Set<string>();
+  if (oldFormat) return;
+  const puts: [string, any][] = [], alive = new Set<string>(), whole = complete;
   const now = NAMES.map(n => [n, pieces[n], revOf[n]] as const), v = baseV; // one consistent picture
   for (const [n, list, revs] of now) for (const p of list) {
     const key = `b/${n}/${p.id}`, rev = revs.get(p.id)!;
@@ -388,13 +390,13 @@ const remember = async () => {
     if (keptRev.get(key) !== rev) { puts.push([key, { rev, value: JSON.stringify(p.items) }]); if (puts.length % 10 === 0) await breathe(); }
   }
   for (const k of Object.keys(settings)) if (!PRIVATE.test(k) && keptRev.get(`s/${k}`) !== settings[k].rev) puts.push([`s/${k}`, settings[k]]);
-  const drops = [...keptRev.keys()].filter(k => k.startsWith('b/') && !alive.has(k));
-  if (!puts.length && !drops.length) return;
+  const drops = whole ? [...keptRev.keys()].filter(k => k.startsWith('b/') && !alive.has(k)) : [];
+  if (!puts.length && !drops.length && (!whole || marked)) return;
   try {
     const db = await openDb(), tx = db.transaction('kv', 'readwrite'), s = tx.objectStore('kv');
     for (const [k, x] of puts) s.put(x, k);
     for (const k of drops) s.delete(k);
-    s.put({ v }, 'm/all');
+    if (whole) { s.put({ v }, 'm/all'); marked = true; }
     tx.oncomplete = () => { for (const [k, x] of puts) keptRev.set(k, x.rev); for (const k of drops) keptRev.delete(k); db.close(); };
     tx.onerror = tx.onabort = () => db.close();
   } catch { /* private window or no space: only the next open is slower */ }
@@ -454,7 +456,7 @@ export const start = (h: Handlers): (() => void) => {
       h.onSettings(Object.fromEntries(Object.keys(settings).map(k => [k, settings[k].value])), false);
       await loadKept(FIRST);
       if (base.meds.length) { refresh(); stage('sell'); }
-    }
+    } else await loadKept(NAMES); // what an interrupted first download left
     const revsNow = getJson(url('_rev'), 30000).then(r => r.value || {});
     revsNow.catch(() => { }); // handled below
     if (full) {

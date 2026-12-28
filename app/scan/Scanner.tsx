@@ -3,7 +3,8 @@
 // The camera app for the phone: photo -> read -> on the shop computer.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { whoAmI } from '../../lib/auth';
-import { DEV_BYPASS_LOGIN, getJson, url } from '../../lib/cloud';
+import { DEV_BYPASS_LOGIN } from '../../lib/cloud';
+import { loadMeds } from '../../lib/medsCopy';
 import { findComputer, isTaken, loadLearned, loadLearnedBuys, sendBill, sendRx } from '../../lib/inbox';
 import { planCart, type Learned } from '../../lib/prescription';
 import type { LearnedBuys } from '../../lib/purchase';
@@ -20,8 +21,7 @@ type Mode = 'sell' | 'buy';
 const digits = (n: number) => n.toLocaleString('bn-BD');
 const HISTORY = 'madina_camera_history';
 const load = async (): Promise<Shop> => {
-  const [valid, pieces, learned, buys] = await Promise.all([getJson(url('_rev/b/meds')), getJson(url('books/meds'), 60000), loadLearned(), loadLearnedBuys()]);
-  const meds = Object.keys(valid.value || {}).sort().flatMap(id => JSON.parse(pieces.value?.[id] ?? '[]') as any[]);
+  const [meds, learned, buys] = await Promise.all([loadMeds(), loadLearned(), loadLearnedBuys()]);
   if (!meds.length) throw new Error('NO_MEDS');
   return { meds, learned, buys };
 };
