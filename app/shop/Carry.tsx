@@ -6,7 +6,7 @@ import React, { useMemo, useState } from 'react';
 import { shopDay, displayTime, recordDay } from '../../lib/accounting';
 import { boxOf, companyPage, customerPage, debtsOf, duesOf, stockOf, type Box, type Statement } from '../../lib/carry';
 import { Icon } from './icons';
-import { DRAWER_LINES } from './shared';
+import { DRAWER_LINES, redIf, redIfMinus } from './shared';
 import type { Shop } from './useShop';
 
 export const BF: [string, string] = ['Brought forward (B/F)', 'আগের জের (B/F)'], CF: [string, string] = ['Carried forward (C/F)', 'পরের দিনের জের (C/F)'];
@@ -46,8 +46,8 @@ export function CashBox({ shop }: { shop: Shop }) {
         <div className="divide-y divide-line">
           {boxLines(box, t).map((x, i, all) => (
             <div key={x.label} className={`flex items-baseline justify-between gap-3 py-2.5 ${x.strong ? 'font-semibold' : ''}`}>
-              <span className={x.strong ? '' : 'text-mute'}>{i === all.length - 1 && now ? t('Should be in the box now (C/F)', 'এখন বাক্সে থাকার কথা (C/F)') : x.label}</span>
-              <span className={`tnum whitespace-nowrap ${i === all.length - 1 ? 'display text-[34px]' : ''} ${!x.strong && x.value < 0 ? 'text-bad' : ''}`}>{!x.strong && x.value > 0 ? '+' : ''}{money(x.value)} {tk}</span>
+              <span className={x.value < 0 ? 'text-bad' : x.strong ? '' : 'text-mute'}>{i === all.length - 1 && now ? t('Should be in the box now (C/F)', 'এখন বাক্সে থাকার কথা (C/F)') : x.label}</span>
+              <span className={`tnum whitespace-nowrap ${i === all.length - 1 ? 'display text-[34px]' : ''} ${x.value < 0 ? 'text-bad' : ''}`}>{!x.strong && x.value > 0 ? '+' : ''}{money(x.value)} {tk}</span>
             </div>
           ))}
         </div>
@@ -103,15 +103,15 @@ export function CarryTable({ shop, from, to }: { shop: Shop; from: string; to: s
   const { t, invoices, dueCollectionLog, paymentLedger, dueList, purchaseList, cashLedger, medicines, stockMovements, currentUserRole, checkShouldRenderTabOption: may, currencySymbol: tk } = shop;
   const admin = currentUserRole === 'ADMIN', seeBox = may('cash_box'), seeDue = may('due_list_view');
   const rows = useMemo(() => {
-    const out: { name: string; bf: number; up: number; down: number; cf: number }[] = [];
+    const out: { name: string; owed?: boolean; bf: number; up: number; down: number; cf: number }[] = [];
     const box = seeBox ? boxOf(cashLedger, from, to) : null;
     if (box) {
       const all = [...Object.values(box.lines), box.diff], up = all.reduce((s, v) => s + Math.max(0, v), 0), down = all.reduce((s, v) => s + Math.max(0, -v), 0);
       out.push({ name: t('Cash box', 'ক্যাশ বাক্স'), bf: box.bf, up, down, cf: box.cf });
     }
-    if (seeDue) out.push({ name: t('Customers owe us', 'গ্রাহকের কাছে পাওনা'), ...duesOf({ invoices, dueLog: dueCollectionLog, payments: paymentLedger, dueList }, from, to) });
+    if (seeDue) out.push({ name: t('Customers owe us', 'গ্রাহকের কাছে পাওনা'), owed: true, ...duesOf({ invoices, dueLog: dueCollectionLog, payments: paymentLedger, dueList }, from, to) });
     if (admin) {
-      out.push({ name: t('We owe companies', 'কোম্পানির দেনা'), ...debtsOf({ purchases: purchaseList, payments: paymentLedger }, from, to) });
+      out.push({ name: t('We owe companies', 'কোম্পানির দেনা'), owed: true, ...debtsOf({ purchases: purchaseList, payments: paymentLedger }, from, to) });
       const sum = { bf: 0, up: 0, down: 0, cf: 0 };
       for (const x of stockOf({ meds: medicines, movements: stockMovements }, from, to)) for (const k of ['bf', 'up', 'down', 'cf'] as const) sum[k] += x[k] * (x.med.buyPrice || 0);
       out.push({ name: t('Stock, at buying price', 'স্টক (ক্রয় মূল্যে)'), ...sum });
@@ -127,10 +127,10 @@ export function CarryTable({ shop, from, to }: { shop: Shop; from: string; to: s
         <tbody>{rows.out.map(x => (
           <tr key={x.name} className="border-b border-line">
             <td className="p-2 font-semibold k-name">{x.name}</td>
-            <td data-l={t('B/F', 'আগের জের (B/F)')} className="p-2 text-right tnum">{money(x.bf)}</td>
+            <td data-l={t('B/F', 'আগের জের (B/F)')} className={`p-2 text-right tnum ${redIfMinus(x.bf)}`}>{money(x.bf)}</td>
             <td data-l={t('Added', 'যোগ')} className="p-2 text-right tnum text-mute">{x.up ? '+' : ''}{money(x.up)}</td>
             <td data-l={t('Taken off', 'বিয়োগ')} className="p-2 text-right tnum text-mute">{x.down ? '−' : ''}{money(x.down)}</td>
-            <td data-l={t('C/F', 'শেষ জের (C/F)')} className="p-2 text-right tnum font-semibold">{money(x.cf)} {tk}</td>
+            <td data-l={t('C/F', 'শেষ জের (C/F)')} className={`p-2 text-right tnum font-semibold ${x.owed ? redIf(x.cf) : redIfMinus(x.cf)}`}>{money(x.cf)} {tk}</td>
           </tr>
         ))}</tbody>
       </table>
@@ -174,7 +174,7 @@ export function AccountPage({ shop, customer, company, close }: { shop: Shop; cu
             </div>
           ))}
           {!page.rows.length && <p className="py-6 text-center text-mute">{t('Nothing in this period.', 'এই সময়ে কোনো লেনদেন নেই।')}</p>}
-          <div className="flex items-baseline justify-between pt-3 font-semibold"><span>{t('Balance now (C/F)', 'এখন মোট (C/F)')}</span><span className="display text-[34px]">{money(page.cf)} {tk}</span></div>
+          <div className="flex items-baseline justify-between pt-3 font-semibold"><span>{t('Balance now (C/F)', 'এখন মোট (C/F)')}</span><span className={`display text-[34px] ${redIf(page.cf)}`}>{money(page.cf)} {tk}</span></div>
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Icon } from '../icons';
 import React from 'react';
-import { allCategories, More } from '../shared';
+import { allCategories, More, redIf } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function Procurement({ shop }: { shop: Shop }) {
@@ -193,7 +193,7 @@ export default function Procurement({ shop }: { shop: Shop }) {
                     <option value="cash">{t("From cash drawer", "ক্যাশ বাক্স থেকে")}</option>
                     <option value="other">{t("bKash / bank / own money", "বিকাশ / ব্যাংক / নিজের টাকা")}</option>
                   </select>
-                {currentUserRole === "ADMIN" && <span className="text-bad font-medium tnum">{t("Due:", "বাকি:")} {bulkCartCalculatedDue.toFixed(1)}</span>}
+                {currentUserRole === "ADMIN" && <span className={`font-medium tnum ${redIf(bulkCartCalculatedDue, "text-mute")}`}>{t("Due:", "বাকি:")} {bulkCartCalculatedDue.toFixed(1)}</span>}
               </div>
               <button onClick={handleBulkPurchaseMasterSubmit} className="btn btn-primary">
                 <Icon name="stockIn" /> {t("Save Purchase", "ক্রয় সংরক্ষণ")}
@@ -211,7 +211,7 @@ export default function Procurement({ shop }: { shop: Shop }) {
             {currentUserRole === "ADMIN" && (
               <div className="mb-2 text-sm flex justify-between">
                 <span className="text-mute">{t("Total:", "মোট:")} <strong className="text-ink tnum">{grandTotalPurchaseCost.toFixed(1)} {currencySymbol}</strong></span>
-                <span className="text-bad font-medium">{t("Due:", "বাকি:")} <strong className="tnum">{grandTotalPurchaseDue.toFixed(1)}</strong></span>
+                <span className={`font-medium ${redIf(grandTotalPurchaseDue, "text-mute")}`}>{t("Due:", "বাকি:")} <strong className="tnum">{grandTotalPurchaseDue.toFixed(1)}</strong></span>
               </div>
             )}
             <div className="flex flex-col gap-2 max-h-[500px] overflow-y-auto">

@@ -4,7 +4,7 @@ import { Icon } from '../icons';
 import React from 'react';
 import { recordDay, returnDay } from '../../../lib/accounting';
 import { CarryTable } from '../Carry';
-import { More } from '../shared';
+import { More, redIf, redIfMinus } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function DailyReport({ shop }: { shop: Shop }) {
@@ -35,14 +35,8 @@ export default function DailyReport({ shop }: { shop: Shop }) {
     { key: "expense_view_profit", label: t("Net Profit", "নিট লাভ"), value: dayNetProfit, icon: <Icon name="calc" />, color: "teal" },
   ].filter(s => checkShouldRenderTabOption(s.key));
 
-  const colorMap: Record<string, string> = {
-    teal: 'bg-surface border-line text-ink',
-    emerald: 'bg-surface border-line text-ink',
-    red: 'bg-surface border-line text-bad',
-    blue: 'bg-surface border-line text-ink',
-    amber: 'bg-surface border-line text-ink',
-    rose: 'bg-surface border-line text-ink',
-  };
+  // Money out and dues are red, a loss too.
+  const look = (s: { color: string; value: number }) => s.color === 'red' || s.color === 'rose' ? redIf(s.value) : redIfMinus(s.value);
 
   return (
     <div className="p-4 rounded-xl border bg-surface border-line">
@@ -62,7 +56,7 @@ export default function DailyReport({ shop }: { shop: Shop }) {
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-5">
         {stats.map(s => (
-          <div key={s.label} className={`rounded-xl border p-4 ${colorMap[s.color]}`}>
+          <div key={s.label} className={`rounded-xl border p-4 bg-surface border-line ${look(s)}`}>
             <p className="text-mute">{s.label}</p>
             <p className="text-lg font-semibold tnum mt-0.5">{s.value.toFixed(1)} {currencySymbol}</p>
           </div>
@@ -97,7 +91,7 @@ export default function DailyReport({ shop }: { shop: Shop }) {
                   <td className="p-2 font-medium text-ink k-name">{inv.invoiceId}</td>
                   <td data-l={t("Customer", "গ্রাহক")} className="p-2">{inv.customer}</td>
                   <td data-l={t("Sell", "বিক্রয়")} className="p-2 text-right tnum font-medium">{(inv.finalBill || 0).toFixed(1)}</td>
-                  <td data-l={t("Profit", "লাভ")} className="p-2 text-right tnum text-ink">{(inv.profit || 0).toFixed(1)}</td>
+                  <td data-l={t("Profit", "লাভ")} className={`p-2 text-right tnum ${redIfMinus(inv.profit || 0)}`}>{(inv.profit || 0).toFixed(1)}</td>
                   <td data-l={t("Due", "বাকি")} className={`p-2 text-right tnum  ${inv.due > 0 ? "text-bad" : "text-faint"}`}>{(inv.due || 0).toFixed(1)}</td>
                   <td data-l={t("Status", "অবস্থা")} className="p-2">
                     {inv.isReturned
@@ -112,8 +106,8 @@ export default function DailyReport({ shop }: { shop: Shop }) {
               <tr className="font-semibold text-sm border-t border-line">
                 <td colSpan={2} className="p-2 text-right text-xs">{t("Total", "মোট")}</td>
                 <td className="p-2 text-right tnum text-ink">{daySell.toFixed(1)}</td>
-                <td className="p-2 text-right tnum text-ink">{dayProfit.toFixed(1)}</td>
-                <td className="p-2 text-right tnum text-bad">{dayDue.toFixed(1)}</td>
+                <td className={`p-2 text-right tnum ${redIfMinus(dayProfit)}`}>{dayProfit.toFixed(1)}</td>
+                <td className={`p-2 text-right tnum ${redIf(dayDue)}`}>{dayDue.toFixed(1)}</td>
                 <td></td>
               </tr>
             </tfoot>

@@ -3,7 +3,7 @@
 import { Icon } from '../icons';
 import React from 'react';
 import { StockBook } from '../Carry';
-import { More, PrintRows } from '../shared';
+import { More, PrintRows, expiryLook } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function Report({ shop }: { shop: Shop }) {
@@ -86,18 +86,20 @@ export default function Report({ shop }: { shop: Shop }) {
                   <td data-l={t("Category", "ধরন")} className="p-2.5 text-mute">{med.category}</td>
                   <td data-l={t("Generic", "জেনেরিক")} className="p-2.5 text-mute text-sm">{med.generic || '-'}</td>
                   <td data-l={t("Stock", "স্টক")} className="p-2.5 text-center tnum font-semibold">
-                    <span className={isLow ? 'text-bad' : 'text-ink'}>{med.stock}</span>
+                    <span className={med.stock <= 0 ? 'text-bad' : isLow ? 'text-warn' : 'text-ink'}>{med.stock}</span>
                   </td>
                   <td data-l={t("Buy Price", "ক্রয় মূল্য")} className="p-2.5 text-right tnum">{med.buyPrice.toFixed(1)}</td>
                   <td data-l={t("Sell Price", "বিক্রয় মূল্য")} className="p-2.5 text-right tnum font-semibold text-ink">{med.price.toFixed(1)}</td>
                   <td data-l={t("Buy Total", "ক্রয় মোট")} className="p-2.5 text-right tnum text-ink">{(med.buyPrice * med.stock).toFixed(1)}</td>
                   <td data-l={t("Sell Total", "বিক্রয় মোট")} className="p-2.5 text-right tnum text-ink">{(med.price * med.stock).toFixed(1)}</td>
-                  <td data-l={t("Expiry", "মেয়াদ")} className="p-2.5 tnum text-sm text-mute">{med.expire}</td>
+                  <td data-l={t("Expiry", "মেয়াদ")} className={`p-2.5 tnum text-sm ${expiryLook(med.expire)}`}>{med.expire}</td>
                   <td data-l={t("Status", "অবস্থা")} className="p-2.5 text-center">
                     {isExpired
                       ? <span className="text-xs bg-bad-soft text-bad font-semibold px-1.5 py-0.5 rounded-md">{t("Expired", "মেয়াদ শেষ")}</span>
+                      : med.stock <= 0
+                        ? <span className="text-xs bg-bad-soft text-bad font-semibold px-1.5 py-0.5 rounded-md">{t("Out", "শেষ")}</span>
                       : isLow
-                        ? <span className="text-xs bg-warn-soft text-ink font-semibold px-1.5 py-0.5 rounded-md"><Icon name="alert" /> {t("Low", "কম")}</span>
+                        ? <span className="text-xs bg-warn-soft text-warn font-semibold px-1.5 py-0.5 rounded-md"><Icon name="alert" /> {t("Low", "কম")}</span>
                         : <span className="text-xs bg-good-soft text-ink font-semibold px-1.5 py-0.5 rounded-md"><Icon name="check" /> {t("OK", "ঠিক আছে")}</span>
                     }
                   </td>
@@ -186,7 +188,7 @@ export default function Report({ shop }: { shop: Shop }) {
                       </td>
                       <td className="py-1.5 px-2 border-b border-line text-mute">{med.generic || '-'}</td>
                       <td className="py-1.5 px-2 tnum text-center border-b border-line font-medium">
-                        <span className={isLow ? 'text-bad' : 'text-good'}>{med.stock}</span>
+                        <span className={med.stock <= 0 ? 'text-bad' : isLow ? 'text-warn' : 'text-ink'}>{med.stock}</span>
                       </td>
                       <td className="py-1.5 px-2 tnum text-right border-b border-line text-mute">{med.buyPrice.toFixed(1)}</td>
                       <td className="py-1.5 px-2 tnum text-right border-b border-line font-medium text-ink">{med.price.toFixed(1)}</td>

@@ -5,7 +5,7 @@ import React from 'react';
 import { CashBox, boxLines } from '../Carry';
 import { boxOf } from '../../../lib/carry';
 import { shopDay } from '../../../lib/accounting';
-import { DRAWER_LINES } from '../shared';
+import { DRAWER_LINES, redIf, redIfMinus } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function ClosingReport({ shop }: { shop: Shop }) {
@@ -47,7 +47,7 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
             <div class="line"></div>
             <div class="sm">
               ${drawer.map(x => `<div class="row"><span>${x.label}</span><span>${x.value.toFixed(1)} ${currencySymbol}</span></div>`).join('')}
-              <div class="row bold" style="font-size:12px;"><span>${t('Cash in Hand (C/F):', 'মোট নগদ হাতে (C/F):')}</span><span>${cashInHand.toFixed(1)} ${currencySymbol}</span></div>
+              <div class="row bold" style="font-size:12px;"><span>${box ? t('Cash in Hand (C/F):', 'মোট নগদ হাতে (C/F):') : t('Cash of today only:', 'শুধু আজকের নগদ:')}</span><span>${cashInHand.toFixed(1)} ${currencySymbol}</span></div>
               <div class="row"><span>${t('Net Profit Today:', 'আজকের নিট লাভ:')}</span><span>${(computedDailyProfitAmount - computedDailyExpense).toFixed(1)} ${currencySymbol}</span></div>
             </div>
             ${posShopFooter(t('End of Report', 'প্রতিবেদনের সমাপ্তি'))}
@@ -83,7 +83,7 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
         )}
         {checkShouldRenderTabOption("closing_due") && (
           <div className="p-4 rounded-xl border bg-surface border-line flex flex-col-reverse">
-            <div className="text-lg font-semibold text-bad tnum">{computedDailyDue.toFixed(0)} {currencySymbol}</div>
+            <div className={`text-lg font-semibold tnum ${redIf(computedDailyDue)}`}>{computedDailyDue.toFixed(0)} {currencySymbol}</div>
             <div className="text-mute">{t("Today's Due", "আজকের বাকি")}</div>
           </div>
         )}
@@ -100,11 +100,11 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
           </div>
         )}
         <div className="p-4 rounded-xl border bg-surface border-line flex flex-col-reverse">
-          <div className="text-lg font-semibold text-bad tnum">{computedDailyExpense.toFixed(0)} {currencySymbol}</div>
+          <div className={`text-lg font-semibold tnum ${redIf(computedDailyExpense)}`}>{computedDailyExpense.toFixed(0)} {currencySymbol}</div>
           <div className="text-mute">{t("Today's Expense", "আজকের খরচ")}</div>
         </div>
         <div className="p-4 rounded-xl border bg-surface border-line flex flex-col-reverse">
-          <div className="text-lg font-semibold text-ink tnum">{(computedDailyProfitAmount - computedDailyExpense).toFixed(0)} {currencySymbol}</div>
+          <div className={`text-lg font-semibold tnum ${redIfMinus(computedDailyProfitAmount - computedDailyExpense)}`}>{(computedDailyProfitAmount - computedDailyExpense).toFixed(0)} {currencySymbol}</div>
           <div className="text-mute">{t("Net Profit", "নিট লাভ")}</div>
         </div>
       </div>
@@ -132,7 +132,7 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
             </div>
             <div className="flex justify-between">
               <span className="text-mute">{t("Due Created:", "নতুন বাকি:")}</span>
-              <span className="font-medium tnum text-bad">- {computedDailyDue.toFixed(1)} {currencySymbol}</span>
+              <span className={`font-medium tnum ${redIf(computedDailyDue)}`}>{computedDailyDue > 0 ? "- " : ""}{computedDailyDue.toFixed(1)} {currencySymbol}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-mute">{t("Due Collected:", "বাকি আদায়:")}</span>
@@ -140,19 +140,19 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
             </div>
             <div className="flex justify-between">
               <span className="text-mute">{t("Expense:", "খরচ:")}</span>
-              <span className="font-medium tnum text-bad">- {computedDailyExpense.toFixed(1)} {currencySymbol}</span>
+              <span className={`font-medium tnum ${redIf(computedDailyExpense)}`}>{computedDailyExpense > 0 ? "- " : ""}{computedDailyExpense.toFixed(1)} {currencySymbol}</span>
             </div>
             <div className="mt-1 pt-2 border-t flex flex-col gap-1 border-line">
               <span className="text-sm font-semibold text-ink">{t("Cash drawer today", "আজকের ক্যাশ বাক্স")}</span>
               {drawer.map(x => (
                 <div key={x.label} className="flex justify-between">
-                  <span className={x.strong ? 'font-semibold' : 'text-mute'}>{x.label}</span>
-                  <span className="font-medium tnum">{x.value.toFixed(1)} {currencySymbol}</span>
+                  <span className={x.value < 0 ? 'text-bad' : x.strong ? 'font-semibold' : 'text-mute'}>{x.label}</span>
+                  <span className={`font-medium tnum ${redIfMinus(x.value)}`}>{x.value.toFixed(1)} {currencySymbol}</span>
                 </div>
               ))}
             </div>
             <div className="flex justify-between pt-2 border-t font-semibold text-base border-line">
-              <span className="text-ink"><Icon name="cash" /> {t("Cash in Hand (C/F):", "মোট নগদ হাতে (C/F):")}</span>
+              <span className="text-ink"><Icon name="cash" /> {box ? t("Cash in Hand (C/F):", "মোট নগদ হাতে (C/F):") : t("Cash of today only (box not counted yet):", "শুধু আজকের নগদ (বাক্স এখনো গোনা হয়নি):")}</span>
               <span className="tnum text-ink">{computedDailyCashInHand.toFixed(1)} {currencySymbol}</span>
             </div>
             <div className="flex justify-between font-medium text-sm text-mute">
@@ -249,10 +249,10 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
                 <div className="flex justify-between"><span className="text-ink">{t("Expense:", "খরচ:")}</span><span className="tnum text-bad">- {computedDailyExpense.toFixed(1)} {currencySymbol}</span></div>
                 <div className="border-t border-line mt-1 pt-1" />
                 {drawer.map(x => (
-                  <div key={x.label} className="flex justify-between"><span className="text-ink">{x.label}</span><span className="tnum">{x.value.toFixed(1)} {currencySymbol}</span></div>
+                  <div key={x.label} className="flex justify-between"><span className="text-ink">{x.label}</span><span className={`tnum ${redIfMinus(x.value)}`}>{x.value.toFixed(1)} {currencySymbol}</span></div>
                 ))}
                 <div className="flex justify-between items-center text-ink rounded-xl px-3 py-2 mt-0.5">
-                  <span className="text-sm font-semibold">{t("Cash in Hand (C/F)", "মোট নগদ হাতে (C/F)")}</span>
+                  <span className="text-sm font-semibold">{box ? t("Cash in Hand (C/F)", "মোট নগদ হাতে (C/F)") : t("Cash of today only", "শুধু আজকের নগদ")}</span>
                   <span className="tnum text-base font-semibold">{computedDailyCashInHand.toFixed(1)} {currencySymbol}</span>
                 </div>
                 <div className="flex justify-between text-sm"><span className="text-ink">{t("Net Profit Today:", "আজকের নিট লাভ:")}</span><span className="tnum text-good font-semibold">{(computedDailyProfitAmount - computedDailyExpense).toFixed(1)} {currencySymbol}</span></div>

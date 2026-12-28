@@ -304,6 +304,17 @@ export const DRAWER_LINES = [
 ] as const;
 
 
+// ── Colours of numbers ───────────────────────────────────────
+// Red: money that is owed or went out, a loss, nothing left, expired.
+// Orange: look at this soon (low stock, expiry coming). Zero has no colour.
+export const redIf = (n: number, otherwise = 'text-ink'): string => n > 0.005 ? 'text-bad' : otherwise;
+export const redIfMinus = (n: number, otherwise = 'text-ink'): string => n < -0.005 ? 'text-bad' : otherwise;
+/** Colour of an expiry date: over, within 30 days, or fine. */
+export const expiryLook = (day: string): string => {
+  const left = new Date(day).getTime() - Date.now();
+  return left < 0 ? 'text-bad font-semibold' : left < 30 * 864e5 ? 'text-warn font-semibold' : 'text-mute';
+};
+
 // ── Long lists ───────────────────────────────────────────────
 // Only the first rows are drawn; "Show more" adds the next ones. Drawing
 // thousands of rows at once is what used to freeze the page.

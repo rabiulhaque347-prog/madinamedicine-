@@ -3,7 +3,7 @@
 import { Icon } from '../icons';
 import React from 'react';
 import { shopDay, recordDay } from '../../../lib/accounting';
-import { More } from '../shared';
+import { More, redIf } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function ExpenseTracker({ shop }: { shop: Shop }) {
@@ -30,15 +30,15 @@ export default function ExpenseTracker({ shop }: { shop: Shop }) {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="p-4 rounded-xl border bg-surface border-line">
           <p className="text-sm font-medium text-mute">{t("Today's Expense", "আজকের খরচ")}</p>
-          <p className="text-base font-semibold text-ink tnum mt-1">{totalToday.toFixed(1)} {currencySymbol}</p>
+          <p className={`text-base font-semibold tnum mt-1 ${redIf(totalToday)}`}>{totalToday.toFixed(1)} {currencySymbol}</p>
         </div>
         <div className="p-4 rounded-xl border bg-surface border-line">
           <p className="text-sm font-medium text-mute">{t("This Month", "এই মাসে")}</p>
-          <p className="text-base font-semibold text-ink tnum mt-1">{totalMonth.toFixed(1)} {currencySymbol}</p>
+          <p className={`text-base font-semibold tnum mt-1 ${redIf(totalMonth)}`}>{totalMonth.toFixed(1)} {currencySymbol}</p>
         </div>
         <div className="p-4 rounded-xl border bg-surface border-line">
           <p className="text-sm font-medium text-mute">{t("All Time", "সর্বমোট")}</p>
-          <p className="text-base font-semibold text-ink tnum mt-1">{totalAll.toFixed(1)} {currencySymbol}</p>
+          <p className={`text-base font-semibold tnum mt-1 ${redIf(totalAll)}`}>{totalAll.toFixed(1)} {currencySymbol}</p>
         </div>
       </div>
 
@@ -114,7 +114,7 @@ export default function ExpenseTracker({ shop }: { shop: Shop }) {
             {Object.entries(categoryBreakdown).sort((a, b) => b[1] - a[1]).map(([cat, amt]) => (
               <div key={cat} className="flex justify-between text-sm">
                 <span className="text-mute">{cat}</span>
-                <span className="tnum font-medium">{amt.toFixed(1)} {currencySymbol}</span>
+                <span className="tnum font-medium text-bad">{amt.toFixed(1)} {currencySymbol}</span>
               </div>
             ))}
           </div>
@@ -146,7 +146,7 @@ export default function ExpenseTracker({ shop }: { shop: Shop }) {
                     <span className="text-sm text-mute">{entry.dateString} · {entry.paymentMethod}{entry.note ? ` · ${entry.note}` : ''}</span>
                   </div>
                   <div className="flex items-center gap-3">
-                    <span className="tnum font-semibold text-ink">{entry.amount.toFixed(1)} {currencySymbol}</span>
+                    <span className="tnum font-semibold text-bad">{entry.amount.toFixed(1)} {currencySymbol}</span>
                     {checkShouldRenderTabOption("expense_edit") && (
                       <button onClick={() => startEditExpense(entry)} className="text-brand hover:text-ink text-sm font-medium"><Icon name="edit" /></button>
                     )}

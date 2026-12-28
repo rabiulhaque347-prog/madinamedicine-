@@ -12,7 +12,7 @@
   --brand: #2a50f5;   --brand-hover: #1b3ed6; --brand-soft: #e6ebff; --brand-ink: #2146e0; --on-brand: #ffffff;
   --good: #0f6fae;    --good-soft: #e3f1fb;
   --bad: #d1242f;     --bad-soft: #fdeaea;  --bad-line: #f3c5c7;
-  --warn: #8a5800;    --warn-soft: #fdf1d8; --warn-line: #eed6a0;
+  --warn: #c25700;    --warn-soft: #ffe9cc; --warn-line: #f9c88a;
   --button: #ffffff;  --shade: rgb(13 16 32 / .45);
   --lift: 0 1px 2px rgb(13 16 32 / .05), 0 8px 24px -14px rgb(13 16 32 / .22);
   --pop: 0 0 0 1px rgb(13 16 32 / .06), 0 22px 56px -12px rgb(13 16 32 / .35);
@@ -24,7 +24,7 @@
   --brand: #3f66ff;   --brand-hover: #5c7dff; --brand-soft: #18224d; --brand-ink: #8fa6ff; --on-brand: #ffffff;
   --good: #6cc3ff;    --good-soft: #0f283b;
   --bad: #ff7a80;     --bad-soft: #391519;  --bad-line: #672a30;
-  --warn: #f5c65a;    --warn-soft: #33270d; --warn-line: #5f4a1a;
+  --warn: #ff9f45;    --warn-soft: #38220c; --warn-line: #6b4115;
   --button: #232735;  --shade: rgb(3 4 8 / .74);
   --lift: none;
   --pop: 0 0 0 1px rgb(255 255 255 / .09), 0 24px 64px -8px #000;

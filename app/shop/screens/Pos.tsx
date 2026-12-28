@@ -62,7 +62,7 @@ export default function Pos({ shop }: { shop: Shop }) {
                       <button key={med.id} type="button" className="quick" disabled={out || new Date(med.expire) < new Date()} onClick={() => addToCart(med)}>
                         <span className="block font-semibold leading-snug line-clamp-2">{name}</span>
                         <span className="block text-[13px] text-mute">{strength || med.category}</span>
-                        <span className="mt-auto pt-3 flex items-end justify-between gap-1 tnum"><b className="text-[17px] leading-none">{med.price} {currencySymbol}</b><span className={`text-[12.5px] leading-none ${out ? 'text-bad' : 'text-faint'}`}>{out ? t('Out', 'শেষ') : <>{med.stock}<span className="max-sm:hidden"> {t('left', 'আছে')}</span></>}</span></span>
+                        <span className="mt-auto pt-3 flex items-end justify-between gap-1 tnum"><b className="text-[17px] leading-none">{med.price} {currencySymbol}</b><span className={`text-[12.5px] leading-none ${out ? 'text-bad font-semibold' : med.stock <= (med.lowStockAlert || activeThreshold) ? 'text-warn font-semibold' : 'text-faint'}`}>{out ? t('Out', 'শেষ') : <>{med.stock}<span className="max-sm:hidden"> {t('left', 'আছে')}</span></>}</span></span>
                       </button>
                     );
                   })}

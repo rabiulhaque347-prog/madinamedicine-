@@ -3,7 +3,7 @@
 import React from 'react';
 import { shopDay, recordDay } from '../../../lib/accounting';
 import { Icon, type IconName } from '../icons';
-import { LiveDateText, More, allCategories } from '../shared';
+import { LiveDateText, More, allCategories, redIf, redIfMinus } from '../shared';
 import { useTopSellers } from '../topSellers';
 import type { Shop } from '../useShop';
 
@@ -48,19 +48,19 @@ export default function Analytics({ shop }: { shop: Shop }) {
   const dayName = (d: Date) => t(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()], ['রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহঃ', 'শুক্র', 'শনি'][d.getDay()]);
 
   const stats = ([
-    ['monthly_profit_view', t('Monthly profit', 'মাসিক লাভ'), tk(computedMonthlyProfitAmount)],
+    ['monthly_profit_view', t('Monthly profit', 'মাসিক লাভ'), tk(computedMonthlyProfitAmount), redIfMinus(computedMonthlyProfitAmount)],
     ['monthly_sale_view', t("Today's invoices", 'আজকের রশিদ'), today.length],
-    ['daily_due_view', t("Today's due", 'আজকের বাকি'), tk(computedDailyDue)],
-    ['monthly_due_view', t('Monthly due', 'মাসিক বাকি'), tk(computedMonthlyDue)],
+    ['daily_due_view', t("Today's due", 'আজকের বাকি'), tk(computedDailyDue), redIf(computedDailyDue)],
+    ['monthly_due_view', t('Monthly due', 'মাসিক বাকি'), tk(computedMonthlyDue), redIf(computedMonthlyDue)],
     ['daily_purchases_view', t("Today's purchase", 'আজকের ক্রয়'), tk(computedDailyPurchaseAmount)],
     ['stock_value_calculator', t('Stock value', 'স্টকের মূল্য'), tk(totalStockValue)],
-  ] as [string, string, string | number][]).filter(x => may(x[0]));
+  ] as [string, string, string | number, string?][]).filter(x => may(x[0]));
 
-  const panel = (key: string, icon: IconName, title: string, note: string, list: any[], side: (m: any) => React.ReactNode, print: () => void, fine: string) => may(key) && (
+  const panel = (key: string, icon: IconName, title: string, note: string, list: any[], side: (m: any) => React.ReactNode, print: () => void, fine: string, tone = 'text-warn') => may(key) && (
     <section className="card flex flex-col min-w-0">
       <div className="flex items-center gap-3 pl-5 pr-3 py-3 border-b border-line">
-        <Icon name={icon} size={19} className="text-mute" />
-        <div className="flex-1 min-w-0"><h3>{title} <span className="ml-1 text-mute font-normal tnum">{list.length}</span></h3><p className="text-[13px] text-mute">{note}</p></div>
+        <Icon name={icon} size={19} className={list.length ? tone : 'text-mute'} />
+        <div className="flex-1 min-w-0"><h3>{title} <span className={`ml-1 tnum ${list.length ? tone : 'text-mute font-normal'}`}>{list.length}</span></h3><p className="text-[13px] text-mute">{note}</p></div>
         {list.length > 0 && <button type="button" className="btn btn-icon" aria-label={`${t('Print', 'প্রিন্ট')}: ${title}`} onClick={print}><Icon name="print" size={18} /></button>}
       </div>
       <div className="max-h-[300px] overflow-y-auto px-5">
@@ -124,7 +124,7 @@ export default function Analytics({ shop }: { shop: Shop }) {
 
       {stats.length > 0 && (
         <dl className="card grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-px bg-line overflow-hidden">
-          {stats.map(([k, label, value]) => <div key={k} className="bg-surface px-5 py-4 min-w-0"><dt className="text-[13px] text-mute">{label}</dt><dd className="mt-0.5 text-lg font-semibold tnum truncate">{value}</dd></div>)}
+          {stats.map(([k, label, value, look]) => <div key={k} className="bg-surface px-5 py-4 min-w-0"><dt className="text-[13px] text-mute">{label}</dt><dd className={`mt-0.5 text-lg font-semibold tnum truncate ${look || ""}`}>{value}</dd></div>)}
         </dl>
       )}
 
@@ -136,12 +136,12 @@ export default function Analytics({ shop }: { shop: Shop }) {
           <div className="flex gap-0.5 h-2.5 my-4 rounded-full overflow-hidden bg-tint">{ways.map(([l, n, c]) => n > 0 && <span key={l} className={c} style={{ flex: n }} />)}</div>
           <div className="divide-y divide-line">{ways.map(([l, n, c]) => <div key={l} className="flex items-center gap-2.5 py-2.5"><span className={`w-2.5 h-2.5 rounded-[3px] ${c}`} /><span className="flex-1">{l}</span><span className="font-medium tnum">{n}</span><span className="w-11 text-right text-mute tnum">{today.length ? Math.round((n / today.length) * 100) : 0}%</span></div>)}</div>
         </section>
-        {panel('low_stock_alerts', 'alert', t('Low stock', 'কম স্টক'), t('Needs reorder', 'আবার কিনতে হবে'), lowStockMedicines, m => <span className="chip chip-warn tnum">{m.stock}</span>,
+        {panel('low_stock_alerts', 'alert', t('Low stock', 'কম স্টক'), t('Needs reorder', 'আবার কিনতে হবে'), lowStockMedicines, m => <span className={`chip tnum ${m.stock <= 0 ? 'chip-bad' : 'chip-warn'}`}>{m.stock}</span>,
           () => printList(t('Low Stock Report', 'কম স্টক রিপোর্ট'), total(lowStockMedicines.length), [...heads, t('Stock', 'স্টক'), t('Alert Level', 'সতর্ক সীমা')], lowStockMedicines.map((m: any) => [m.name, m.category, m.stock, m.lowStockAlert || activeThreshold])), t('All levels OK', 'সব ঠিক আছে'))}
-        {panel('stock_out_view', 'out', t('Out of stock', 'স্টক শেষ'), t('Nothing left to sell', 'বিক্রির জন্য নেই'), stockOutMedicines, m => <span className="text-[13px] text-mute">{m.rack || m.category}</span>,
-          () => printList(t('Out of Stock Report', 'স্টক আউট রিপোর্ট'), total(stockOutMedicines.length), [...heads, t('Rack', 'র‍্যাক')], stockOutMedicines.map((m: any) => [m.name, m.category, m.rack || '-'])), t('No stock-out', 'স্টক আউট নেই'))}
+        {panel('stock_out_view', 'out', t('Out of stock', 'স্টক শেষ'), t('Nothing left to sell', 'বিক্রির জন্য নেই'), stockOutMedicines, () => <span className="chip chip-bad">{t('Out', 'শেষ')}</span>,
+          () => printList(t('Out of Stock Report', 'স্টক আউট রিপোর্ট'), total(stockOutMedicines.length), [...heads, t('Rack', 'র‍্যাক')], stockOutMedicines.map((m: any) => [m.name, m.category, m.rack || '-'])), t('No stock-out', 'স্টক আউট নেই'), 'text-bad')}
         {panel('expired_meds_view', 'clock', t('Expiry', 'মেয়াদ'), t('Expired or within 30 days', 'শেষ বা ৩০ দিনের মধ্যে শেষ'), expiry, m => <span className={`chip tnum ${m.gone ? 'chip-bad' : 'chip-warn'}`}>{m.expire}</span>,
-          () => printList(t('Expiry Alert Report', 'মেয়াদ সতর্কতা রিপোর্ট'), `${t('Expired', 'মেয়াদ শেষ')}: ${expiredMedicines.length} | ${t('Expiring Soon', 'শীঘ্রই শেষ')}: ${expiringSoonMedicines.length}`, [...heads, t('Expiry Date', 'মেয়াদ তারিখ'), t('Status', 'অবস্থা')], expiry.map((m: any) => [m.name, m.category, m.expire, m.gone ? t('EXPIRED', 'মেয়াদ শেষ') : t('SOON', 'শীঘ্রই')])), t('No expiry issues', 'মেয়াদ ঠিক আছে'))}
+          () => printList(t('Expiry Alert Report', 'মেয়াদ সতর্কতা রিপোর্ট'), `${t('Expired', 'মেয়াদ শেষ')}: ${expiredMedicines.length} | ${t('Expiring Soon', 'শীঘ্রই শেষ')}: ${expiringSoonMedicines.length}`, [...heads, t('Expiry Date', 'মেয়াদ তারিখ'), t('Status', 'অবস্থা')], expiry.map((m: any) => [m.name, m.category, m.expire, m.gone ? t('EXPIRED', 'মেয়াদ শেষ') : t('SOON', 'শীঘ্রই')])), t('No expiry issues', 'মেয়াদ ঠিক আছে'), expiredMedicines.length ? 'text-bad' : 'text-warn')}
       </div>
 
       {may('category_wise_stock') && (

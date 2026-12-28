@@ -227,7 +227,7 @@ export function useShop() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({ inventory: false, purchases: false, sales: false, reports: false, admin: false });
   const toggleGroup = (g: string) => setOpenGroups(prev => ({ ...prev, [g]: !prev[g] }));
-  const [toastQueue, setToastQueue] = useState<{ id: number, msg: string, type: 'success' | 'error' | 'info' }[]>([]);
+  const [toastQueue, setToastQueue] = useState<{ id: number, msg: string, type: 'success' | 'error' | 'warn' | 'info' }[]>([]);
   const toastIdRef = useRef(0);
 
   // Only play sound for a small set of IMPORTANT actions (login, errors,
@@ -239,7 +239,7 @@ export function useShop() {
     if (soundEnabled && IMPORTANT_SOUNDS.has(type)) createSound(type);
   }, [soundEnabled, IMPORTANT_SOUNDS]);
 
-  const addToast = useCallback((msg: string, type: 'success' | 'error' | 'info' = 'success') => {
+  const addToast = useCallback((msg: string, type: 'success' | 'error' | 'warn' | 'info' = 'success') => {
     const id = ++toastIdRef.current;
     setToastQueue(q => [...q, { id, msg, type }]);
     setTimeout(() => setToastQueue(q => q.filter(t => t.id !== id)), 3500);
@@ -2740,7 +2740,7 @@ export function useShop() {
             addToast(
               t(`"${m.name}" expires on ${m.expire} — only 1 month left!`,
                 `"${m.name}" এর মেয়াদ শেষ ${m.expire} — মাত্র ১ মাস বাকি!`),
-              'error'
+              'warn'
             );
           }, i * 1200);
         });

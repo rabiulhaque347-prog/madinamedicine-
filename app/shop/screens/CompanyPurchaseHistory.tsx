@@ -4,7 +4,7 @@ import { Icon } from '../icons';
 import React from 'react';
 import { AccountPage } from '../Carry';
 import { r2 } from '../../../lib/accounting';
-import { More, PrintRows } from '../shared';
+import { More, PrintRows, redIf } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function CompanyPurchaseHistory({ shop }: { shop: Shop }) {
@@ -104,7 +104,7 @@ export default function CompanyPurchaseHistory({ shop }: { shop: Shop }) {
                       <td className="px-2.5 py-2 text-right tnum text-mute">{grandQty} {t("pcs", "টি")}</td>
                       <td className="px-2.5 py-2 text-right tnum text-ink">{grandCost.toFixed(1)} {currencySymbol}</td>
                       <td className="px-2.5 py-2 text-center tnum text-mute">{grandCount}</td>
-                      {currentUserRole === "ADMIN" && <td className="px-2.5 py-2 text-right tnum text-bad">{filtered.reduce((s: number, c: any) => s + c.totalDue, 0).toFixed(1)} {currencySymbol}</td>}
+                      {currentUserRole === "ADMIN" && <td className={`px-2.5 py-2 text-right tnum ${redIf(filtered.reduce((s: number, c: any) => s + c.totalDue, 0), "text-mute")}`}>{filtered.reduce((s: number, c: any) => s + c.totalDue, 0).toFixed(1)} {currencySymbol}</td>}
                       {currentUserRole === "ADMIN" && <td></td>}
                     </tr>
                   </tfoot>

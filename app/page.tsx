@@ -94,6 +94,7 @@ export default function Home() {
     const id = setTimeout(async () => { for (const name of ['CheckoutWindow', 'ReceiptWindow', ...Object.keys(load)] as (keyof typeof load)[]) { if (stop) return; try { await bring(name); } catch { return; } } }, 300);
     return () => { stop = true; clearTimeout(id); };
   }, [isMounted]);
+  React.useEffect(() => { window.scrollTo(0, 0); }, [activeTab]); // a new page starts at its top
   React.useEffect(() => { document.documentElement.dataset.theme = isDarkMode ? 'dark' : 'light'; }, [isDarkMode]);
   React.useEffect(() => {
     if (!isLoggedIn) return;

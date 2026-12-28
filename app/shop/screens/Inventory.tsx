@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import React from 'react';
 import { Icon } from '../icons';
-import { SearchBox, allCategories } from '../shared';
+import { SearchBox, allCategories, expiryLook } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function Inventory({ shop }: { shop: Shop }) {
@@ -156,7 +156,7 @@ export default function Inventory({ shop }: { shop: Shop }) {
                       {isEditing ? (
                         <input type="date" value={editFormData.expire} onChange={e => handleEditFormChange("expire", e.target.value)} />
                       ) : (
-                        <span className={expiredFlag ? 'text-bad font-semibold' : 'text-mute'}>{med.expire}</span>
+                        <span className={expiryLook(med.expire)}>{med.expire}</span>
                       )}
                     </td>
 

@@ -112,7 +112,7 @@ export default function MonthlyDue({ shop }: { shop: Shop }) {
                     ))}
                   </td>
                   <td data-l={t("Month Due", "মাসের বাকি")} className="p-2.5 text-right tnum font-semibold text-bad text-sm">{r.monthDue.toFixed(1)} {currencySymbol}</td>
-                  <td data-l={t("Still Unpaid", "এখনো বাকি")} className={`p-2.5 text-right tnum font-semibold text-sm ${r.remaining > 0 ? 'text-warn' : 'text-good'}`}>
+                  <td data-l={t("Still Unpaid", "এখনো বাকি")} className={`p-2.5 text-right tnum font-semibold text-sm ${r.remaining > 0 ? 'text-bad' : 'text-good'}`}>
                     {r.remaining > 0 ? `${r.remaining.toFixed(1)} ${currencySymbol}` : ` ${t("Cleared", "পরিশোধিত")}`}
                   </td>
                   <td className="p-2.5 text-center print:hidden k-act">

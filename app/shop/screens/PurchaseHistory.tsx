@@ -4,7 +4,7 @@ import { Icon } from '../icons';
 import React from 'react';
 import { dispatch } from '../../../lib/store';
 import { makeOp } from '../../../lib/accounting';
-import { More } from '../shared';
+import { More, expiryLook } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function PurchaseHistory({ shop }: { shop: Shop }) {
@@ -216,7 +216,7 @@ export default function PurchaseHistory({ shop }: { shop: Shop }) {
                           {checkShouldRenderTabOption("batch_tracking") && <td data-l={t("Batch", "ব্যাচ")} className="px-4 py-2 tnum text-mute">{item.batchNo || '-'}</td>}
                           {checkShouldRenderTabOption("expiry_tracker") && (
                             <td data-l={t("Expiry", "মেয়াদ")} className="px-4 py-2 tnum">
-                              <span className={`text-sm font-medium ${new Date(item.expireDate) < new Date() ? 'text-bad' : 'text-mute'}`}>{item.expireDate || '-'}</span>
+                              <span className={`text-sm font-medium ${item.expireDate ? expiryLook(item.expireDate) : 'text-mute'}`}>{item.expireDate || '-'}</span>
                             </td>
                           )}
                           <td data-l={t("Qty", "পরিমাণ")} className="px-4 py-2 text-center tnum font-semibold text-ink">{item.quantity}</td>

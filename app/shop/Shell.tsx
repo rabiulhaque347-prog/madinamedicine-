@@ -137,7 +137,7 @@ export function PhoneBar({ shop, groups }: { shop: Shop; groups: Group[] }) {
 
 export function Messages({ shop }: { shop: Shop }) {
   const { t, toastQueue, showSuccessAlert, setShowSuccessAlert, viewInvoiceLog, invoices } = shop;
-  const look = { success: ['ok', 'text-good'], error: ['error', 'text-bad'], info: ['info', 'text-mute'] } as const;
+  const look = { success: ['ok', 'text-good'], error: ['error', 'text-bad'], warn: ['alert', 'text-warn'], info: ['info', 'text-mute'] } as const;
   return (
     <div className="fixed z-[9999] top-[70px] right-4 left-4 sm:top-auto sm:bottom-5 sm:right-5 sm:left-auto sm:w-[380px] flex flex-col gap-2 pointer-events-none print:hidden" aria-live="polite">
       {showSuccessAlert && (

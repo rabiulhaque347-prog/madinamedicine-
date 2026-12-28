@@ -4,6 +4,7 @@ import { Icon } from '../icons';
 import React from 'react';
 import { CarryTable } from '../Carry';
 import { shopDay, recordDay, returnDay } from '../../../lib/accounting';
+import { redIf, redIfMinus } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function MonthlyReport({ shop }: { shop: Shop }) {
@@ -69,14 +70,8 @@ export default function MonthlyReport({ shop }: { shop: Shop }) {
     { key: "expense_view_profit", label: t("Net Profit", "নিট লাভ"), value: mNetProfit, icon: <Icon name="calc" />, color: "teal" },
   ].filter(s => checkShouldRenderTabOption(s.key));
 
-  const colorMap: Record<string, string> = {
-    teal: 'bg-surface border-line text-ink',
-    emerald: 'bg-surface border-line text-ink',
-    red: 'bg-surface border-line text-bad',
-    blue: 'bg-surface border-line text-ink',
-    amber: 'bg-surface border-line text-ink',
-    rose: 'bg-surface border-line text-ink',
-  };
+  // Money out and dues are red, a loss too.
+  const look = (s: { color: string; value: number }) => s.color === 'red' || s.color === 'rose' ? redIf(s.value) : redIfMinus(s.value);
 
   return (
     <div className="p-4 rounded-xl border bg-surface border-line">
@@ -98,7 +93,7 @@ export default function MonthlyReport({ shop }: { shop: Shop }) {
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-4">
         {stats.map(s => (
-          <div key={s.label} className={`rounded-xl border p-4 ${colorMap[s.color]}`}>
+          <div key={s.label} className={`rounded-xl border p-4 bg-surface border-line ${look(s)}`}>
             <p className="text-mute">{s.label}</p>
             <p className="text-lg font-semibold tnum mt-0.5">{s.value.toFixed(1)} {currencySymbol}</p>
           </div>
@@ -140,8 +135,8 @@ export default function MonthlyReport({ shop }: { shop: Shop }) {
                     <td className="p-2 font-medium text-ink k-name">{label}</td>
                     <td data-l={t("Invoices", "রশিদ")} className="p-2 text-center tnum k-wide">{r.count}</td>
                     <td data-l={t("Sell", "বিক্রয়")} className="p-2 text-right tnum font-medium text-ink">{r.sell.toFixed(1)}</td>
-                    <td data-l={t("Profit", "লাভ")} className="p-2 text-right tnum text-ink">{r.profit.toFixed(1)}</td>
-                    <td data-l={t("Due", "বাকি")} className="p-2 text-right tnum text-bad">{r.due.toFixed(1)}</td>
+                    <td data-l={t("Profit", "লাভ")} className={`p-2 text-right tnum ${redIfMinus(r.profit)}`}>{r.profit.toFixed(1)}</td>
+                    <td data-l={t("Due", "বাকি")} className={`p-2 text-right tnum ${redIf(r.due, "text-faint")}`}>{r.due.toFixed(1)}</td>
                     <td data-l={t("Due Collect", "বাকি আদায়")} className="p-2 text-right tnum text-ink">{r.dueCol.toFixed(1)}</td>
                     <td data-l={t("Purchase", "ক্রয়")} className="p-2 text-right tnum text-ink">{r.purchase.toFixed(1)}</td>
                   </tr>
@@ -153,8 +148,8 @@ export default function MonthlyReport({ shop }: { shop: Shop }) {
                 <td className="p-2 text-xs">{t("Total", "মোট")}</td>
                 <td className="p-2 text-center tnum">{mInvoiceCount}</td>
                 <td className="p-2 text-right tnum text-ink">{mSell.toFixed(1)}</td>
-                <td className="p-2 text-right tnum text-ink">{mProfit.toFixed(1)}</td>
-                <td className="p-2 text-right tnum text-bad">{mDue.toFixed(1)}</td>
+                <td className={`p-2 text-right tnum ${redIfMinus(mProfit)}`}>{mProfit.toFixed(1)}</td>
+                <td className={`p-2 text-right tnum ${redIf(mDue)}`}>{mDue.toFixed(1)}</td>
                 <td className="p-2 text-right tnum text-ink">{mDueCollection.toFixed(1)}</td>
                 <td className="p-2 text-right tnum text-ink">{mPurchase.toFixed(1)}</td>
               </tr>
