@@ -16,7 +16,8 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
   const drawer = box ? boxLines(box, t).slice(0, -1) : DRAWER_LINES.filter(([type]) => type !== 'BOX_MOVE' || drawerToday[type]).map(([type, en, bn]) => ({ label: t(en, bn), value: drawerToday[type] || 0, strong: false }));
   return (
     <div className="flex flex-col gap-4">
-    {checkShouldRenderTabOption("closing_final_summary") && <CashBox shop={shop} />}
+    {checkShouldRenderTabOption("cash_box") && <CashBox shop={shop} />}
+    {checkShouldRenderTabOption("closing_report") && (
     <div className="p-4 rounded-xl border bg-surface border-line">
       {/* Header */}
       <div className="flex items-center justify-between mb-4 flex-wrap gap-2 print:hidden">
@@ -269,6 +270,7 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
         </div>
       </div>
     </div>
+    )}
     </div>
   );
 }

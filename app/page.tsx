@@ -149,7 +149,7 @@ export default function Home() {
             {activeTab === 'returns' && historyReady && checkShouldRenderTabOption('returns') && <Returns shop={shop} />}
             {activeTab === 'expense_tracker' && historyReady && checkShouldRenderTabOption('expense_tracker') && <ExpenseTracker shop={shop} />}
             {activeTab === 'report' && historyReady && checkShouldRenderTabOption('report_view') && <Report shop={shop} />}
-            {activeTab === 'closing_report' && historyReady && checkShouldRenderTabOption('closing_report') && <ClosingReport shop={shop} />}
+            {activeTab === 'closing_report' && historyReady && checkShouldRenderTabOption('closing_page') && <ClosingReport shop={shop} />}
             {activeTab === 'daily_report' && historyReady && checkShouldRenderTabOption('daily_report') && <DailyReport shop={shop} />}
             {activeTab === 'monthly_report' && historyReady && checkShouldRenderTabOption('monthly_report') && <MonthlyReport shop={shop} />}
             {activeTab === 'settings' && checkShouldRenderTabOption('settings') && <Settings shop={shop} />}

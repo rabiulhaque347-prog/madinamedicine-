@@ -23,6 +23,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
         { key: "due_collection_view", label: t("Due Collection List", "বাকি আদায় তালিকা") },
         { key: "report_view", label: t("Report", "রিপোর্ট") },
         { key: "closing_report", label: t("Closing Report", "ক্লোজিং রিপোর্ট") },
+        { key: "cash_box", label: t("Cash box (count, B/F)", "ক্যাশ বাক্স (গোনা, B/F)") },
         { key: "returns", label: t("Returns", "ফেরত") },
         { key: "expense_tracker", label: t("Expense Tracker (Tab Access)", "খরচ ট্র্যাকার (ট্যাব এক্সেস)") },
         { key: "expense_add", label: t("↳ Can Add Expense", "↳ খরচ যোগ করতে পারবে") },

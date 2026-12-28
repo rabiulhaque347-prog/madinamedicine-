@@ -35,7 +35,7 @@ export const useMenu = (shop: Shop): Group[] => {
       { id: 'expense_tracker', icon: 'expense', en: 'Expenses', bn: 'খরচ', may: 'expense_tracker' },
     ] },
     { en: 'Reports', bn: 'রিপোর্ট', items: [
-      { id: 'closing_report', icon: 'closing', en: 'Day closing', bn: 'দিনের ক্লোজিং', may: 'closing_report' },
+      { id: 'closing_report', icon: 'closing', en: 'Day closing', bn: 'দিনের ক্লোজিং', may: 'closing_page' },
       { id: 'daily_report', icon: 'day', en: 'Daily', bn: 'দৈনিক', may: 'daily_report' },
       { id: 'monthly_report', icon: 'line', en: 'Monthly', bn: 'মাসিক', may: 'monthly_report' },
       { id: 'report', icon: 'file', en: 'Stock report', bn: 'স্টক রিপোর্ট', may: 'report_view' },

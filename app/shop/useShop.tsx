@@ -152,7 +152,7 @@ export function useShop() {
     closing_bkash: true,
     closing_discount: true,
     closing_due_collection: true,
-    closing_final_summary: true,
+    closing_final_summary: true, cash_box: true,
     // Daily / Monthly Report permissions
     daily_report: true,
     daily_report_sell: true,
@@ -193,7 +193,7 @@ export function useShop() {
     daily_due_collection_view: true, monthly_discount_view: true, yearly_discount_view: true,
     closing_report: true, closing_total_sales: true, closing_cash_received: true, closing_profit: true,
     closing_due: true, closing_bkash: true, closing_discount: true, closing_due_collection: true,
-    closing_final_summary: true,
+    closing_final_summary: true, cash_box: true,
     daily_report: true, daily_report_sell: true, daily_report_profit: true, daily_report_due: true,
     daily_report_due_collection: true, daily_report_purchase: true, daily_report_returns: true,
     monthly_report: true, monthly_report_sell: true, monthly_report_profit: true, monthly_report_due: true,
@@ -1101,7 +1101,9 @@ export function useShop() {
     }
   };
 
-  const checkShouldRenderTabOption = (tabKey: string) => {
+  const checkShouldRenderTabOption = (tabKey: string): boolean => {
+    // The Day closing page opens for the report, for the cash box, or for both.
+    if (tabKey === "closing_page") return checkShouldRenderTabOption("closing_report") || checkShouldRenderTabOption("cash_box");
     if (currentUserRole === "ADMIN") return !!adminVisibleModules[tabKey];
     return !!staffVisibleModules[tabKey];
   };

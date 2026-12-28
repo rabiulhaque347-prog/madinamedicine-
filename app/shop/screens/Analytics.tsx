@@ -83,7 +83,7 @@ export default function Analytics({ shop }: { shop: Shop }) {
             <div className="[&_*]:!text-white text-white"><Change now={weekSales[6] ?? 0} before={weekSales[5] ?? 0} note={t('vs yesterday', 'গতকালের তুলনায়')} /></div>
             <div className="flex flex-wrap gap-3 mt-6">
               {may('pos') && <button type="button" className="btn btn-white btn-lg" onClick={() => navigateTab('pos')}><Icon name="cart" size={20} />{t('New bill', 'নতুন বিল')}</button>}
-              {may('closing_report') && <button type="button" className="btn btn-glass btn-lg" onClick={() => navigateTab('closing_report')}><Icon name="closing" size={20} />{t('Day closing', 'দিনের ক্লোজিং')}</button>}
+              {may('closing_page') && <button type="button" className="btn btn-glass btn-lg" onClick={() => navigateTab('closing_report')}><Icon name="closing" size={20} />{t('Day closing', 'দিনের ক্লোজিং')}</button>}
             </div>
           </div>
           <div aria-label={t('Sales, last 7 days', 'গত ৭ দিনের বিক্রয়')}>

@@ -88,7 +88,7 @@ export function CashBox({ shop }: { shop: Shop }) {
           {box.entries.map(e => (
             <li key={e.ledgerId} className="flex items-center gap-3 py-2 text-[13.5px]">
               <span className="text-faint tnum">{displayTime(new Date(e.timestamp)).replace(/:\d\d(?= )/, '')}</span>
-              <span className="flex-1 min-w-0 text-mute">{e.type === 'CASH_COUNT' ? <>{t('Counted', 'গোনা')} <b className="text-ink tnum">{money(e.balance)}</b>{e.difference ? <span className={e.difference < 0 ? 'text-bad' : 'text-warn'}> ({e.difference > 0 ? '+' : ''}{money(e.difference)})</span> : ''}</> : <>{e.direction === 'OUT' ? t('Took out', 'নেওয়া') : t('Put in', 'রাখা')} <b className="text-ink tnum">{money(e.amount)}</b>{e.note ? ` · ${e.note}` : ''}</>}</span>
+              <span className="flex-1 min-w-0 text-mute">{e.type === 'CASH_COUNT' ? <>{t('Counted', 'গোনা')} <b className="text-ink tnum">{money(e.balance)}</b>{e.difference ? <span className={e.difference < 0 ? 'text-bad' : 'text-warn'}> ({e.difference > 0 ? '+' : ''}{money(e.difference)})</span> : ''}</> : <>{e.direction === 'OUT' ? t('Took out', 'নেওয়া') : t('Put in', 'রাখা')} <b className="text-ink tnum">{money(e.amount)}</b>{e.note ? ` · ${e.note}` : ''}</>}{e.by ? ` · ${e.by === 'STAFF' ? t('Staff', 'স্টাফ') : t('Admin', 'অ্যাডমিন')}` : ''}</span>
               {currentUserRole === 'ADMIN' && <button type="button" className="btn btn-icon btn-sm hover:!text-bad" aria-label={t('Delete', 'মুছুন')} onClick={() => boxRemove(e.ledgerId)}><Icon name="trash" size={15} /></button>}
             </li>
           ))}
@@ -101,7 +101,7 @@ export function CashBox({ shop }: { shop: Shop }) {
 /** B/F, what was added, what was taken off, C/F: of everything, for one period. */
 export function CarryTable({ shop, from, to }: { shop: Shop; from: string; to: string }) {
   const { t, invoices, dueCollectionLog, paymentLedger, dueList, purchaseList, cashLedger, medicines, stockMovements, currentUserRole, checkShouldRenderTabOption: may, currencySymbol: tk } = shop;
-  const admin = currentUserRole === 'ADMIN', seeBox = may('closing_final_summary'), seeDue = may('due_list_view');
+  const admin = currentUserRole === 'ADMIN', seeBox = may('cash_box'), seeDue = may('due_list_view');
   const rows = useMemo(() => {
     const out: { name: string; bf: number; up: number; down: number; cf: number }[] = [];
     const box = seeBox ? boxOf(cashLedger, from, to) : null;
