@@ -5,24 +5,32 @@
 // /_rev/rx/<id>. Every open shop page already listens to /_rev, so it is
 // there within a second. The computer that takes it removes it. Sent are the
 // medicines and a small picture of each medicine line (/rx/<id>), never the
-// whole photo.
+// whole photo. A supplier's bill for Stock In takes the same way.
 //   /_rev/rxPing, rxPong   "is a computer listening?" and its answer
 //   /rxLearn               how the pharmacist corrected readings
 // ============================================================
 import { fetchWithTimeout, getJson, patch, url } from './cloud';
 import type { Learned, Line } from './prescription';
+import type { BuyBill, BuyRow, LearnedBuys } from './purchase';
 
 /** A line that does not depend on the order of a list: `meds` are medicine ids. */
 export interface SentLine extends Omit<Line, 'meds'> { meds: any[] }
-export interface Rx { id: string; at: number; lines: SentLine[] }
+export type SentBill = Omit<BuyBill, 'rows'> & { rows: (Omit<BuyRow, 'med' | 'options'> & { med: any | null; options: any[] })[] };
+/** `lines`: a prescription to sell. `bill`: a supplier's bill for Stock In. */
+export interface Rx { id: string; at: number; lines?: SentLine[]; bill?: SentBill }
 const KEEP = 2 * 3600 * 1000;
 const newId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-export const sendRx = async (lines: (Line & { crop?: string | null })[]): Promise<string> => {
+const put = async (crops: (string | null)[], what: { lines: SentLine[] } | { bill: SentBill }): Promise<string> => {
   const id = newId();
-  const sent: SentLine[] = lines.map(({ crop: _crop, ...x }) => ({ ...x, meds: x.meds.map(m => m.id) }));
-  await patch({ [`rx/${id}`]: JSON.stringify(lines.map(x => x.crop ?? null)), [`_rev/rx/${id}`]: JSON.stringify({ at: Date.now(), lines: sent }) }, 20000);
+  await patch({ [`rx/${id}`]: JSON.stringify(crops), [`_rev/rx/${id}`]: JSON.stringify({ at: Date.now(), ...what }) }, 25000);
   return id;
+};
+export const sendBill = (bill: BuyBill, crops: (string | null)[]) =>
+  put(crops, { bill: { ...bill, rows: bill.rows.map(r => ({ ...r, med: r.med?.id ?? null, options: r.options.map(m => m.id) })) } });
+export const sendRx = (lines: (Line & { crop?: string | null })[]): Promise<string> => {
+  const sent: SentLine[] = lines.map(({ crop: _crop, ...x }) => ({ ...x, meds: x.meds.map(m => m.id) }));
+  return put(lines.map(x => x.crop ?? null), { lines: sent });
 };
 export const isTaken = async (id: string) => (await getJson(url(`_rev/rx/${id}`), 8000)).value === null;
 const dropRx = (id: string) => void patch({ [`rx/${id}`]: null, [`_rev/rx/${id}`]: null }, 15000).catch(() => { /* removed again the next time it is seen */ });
@@ -45,8 +53,8 @@ export const inboxFrom = (revs: Record<string, string | null>, every: boolean): 
     if (done.has(id)) { dropRx(id); continue; }
     try {
       const x = JSON.parse(text);
-      if (Date.now() - x.at > KEEP || !Array.isArray(x.lines)) { dropRx(id); continue; }
-      waiting.set(id, { id, at: x.at, lines: x.lines }); changed = true;
+      if (Date.now() - x.at > KEEP || !(Array.isArray(x.lines) || Array.isArray(x.bill?.rows))) { dropRx(id); continue; }
+      waiting.set(id, { id, at: x.at, lines: x.lines, bill: x.bill }); changed = true;
     } catch { dropRx(id); }
   }
   return changed ? [...waiting.values()].sort((a, b) => a.at - b.at) : null;
@@ -72,5 +80,14 @@ export const learn = async (lessons: { key: string; med: any; name: string }[]) 
   if (!lessons.length) return;
   const now = await loadLearned(), body: Record<string, unknown> = {};
   for (const l of lessons) body[`rxLearn/${l.key}`] = { med: l.med, name: l.name, n: now[l.key]?.med === l.med ? now[l.key].n + 1 : 1 }; // another choice starts again
+  await patch(body, 10000).catch(() => { /* next time */ });
+};
+
+/** How this shop named and packed products of earlier bills. */
+export const loadLearnedBuys = async (): Promise<LearnedBuys> => { try { return (await getJson(url('buyLearn'), 10000)).value ?? {}; } catch { return {}; } };
+export const learnBuys = async (lessons: { key: string; med: any; name: string; perPack: number }[]) => {
+  if (!lessons.length) return;
+  const now = await loadLearnedBuys(), body: Record<string, unknown> = {};
+  for (const { key, ...l } of lessons) body[`buyLearn/${key}`] = { ...l, n: now[key]?.med === l.med && now[key].perPack === l.perPack ? now[key].n + 1 : 1 };
   await patch(body, 10000).catch(() => { /* next time */ });
 };

@@ -6,7 +6,7 @@ import { isHardPage, lessonsFrom, planCart, quantityFor, type RxRow } from '../.
 import { photoError, readPhoto, type Stage } from '../../../lib/readPhoto';
 import type { Shop } from '../useShop';
 
-const fromPhone = (rx: Rx, meds: any[]) => planCart(rx.lines.map(x => ({ ...x, meds: x.meds.map(id => meds.find(m => m.id === id)).filter(Boolean) })), meds);
+const fromPhone = (rx: Rx, meds: any[]) => planCart((rx.lines ?? []).map(x => ({ ...x, meds: x.meds.map(id => meds.find(m => m.id === id)).filter(Boolean) })), meds);
 
 export default function PrescriptionWindow({ shop }: { shop: Shop }) {
   const { rxJob, closeRx, navigateTab, cart, addToast, rxPhoto, setRxPhoto, medicines, addManyToCart, isDarkMode, t, currencySymbol } = shop;

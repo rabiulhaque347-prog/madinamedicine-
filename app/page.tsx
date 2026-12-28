@@ -32,6 +32,7 @@ const load = {
   CheckoutWindow: () => import('./shop/screens/CheckoutWindow'),
   ReturnWindow: () => import('./shop/screens/ReturnWindow'),
   ReceiptWindow: () => import('./shop/screens/ReceiptWindow'),
+  BillWindow: () => import('./shop/screens/BillWindow'),
   PrescriptionWindow: () => import('./shop/screens/PrescriptionWindow'),
   AddDueWindow: () => import('./shop/screens/AddDueWindow'),
   DuePaymentWindow: () => import('./shop/screens/DuePaymentWindow'),
@@ -73,6 +74,7 @@ const Reconciliation = screen('Reconciliation');
 const CheckoutWindow = screen('CheckoutWindow');
 const ReturnWindow = screen('ReturnWindow');
 const ReceiptWindow = screen('ReceiptWindow');
+const BillWindow = screen('BillWindow');
 const PrescriptionWindow = screen('PrescriptionWindow');
 const AddDueWindow = screen('AddDueWindow');
 const DuePaymentWindow = screen('DuePaymentWindow');
@@ -87,7 +89,7 @@ export default function Home() {
     const id = setTimeout(async () => { for (const name of ['CheckoutWindow', 'ReceiptWindow', ...Object.keys(load)] as (keyof typeof load)[]) { if (stop) return; try { await bring(name); } catch { return; } } }, 300);
     return () => { stop = true; clearTimeout(id); };
   }, [shop.isMounted]);
-  const { historyReady, rxPhoto, rxJob, dueAdd, loadFailed, t, isMounted, isLoggedIn, currentUserRole, systemLocked, isDarkMode, pharmacyLogo, pharmacyName, handleLogout, creatorNotice, isCustomTheme, activeThemeStyle, toastQueue, showSuccessAlert, viewInvoiceLog, invoices, setShowSuccessAlert, pharmacySlogan, syncStatus, handleLanguageChange, language, handleToggleTheme, themeMode, activeTab, openGroups, checkShouldRenderTabOption, playSound, navigateTab, cart, toggleGroup, medicines, purchaseList, companyPurchaseSummary, dueList, dueCollectionLog, expenseList, resetDatabase, mobileMenuOpen, setMobileMenuOpen, showConfirmModal, showReturnModal, selectedInvoiceForReturn, showReceipt, lastInvoice, duePaymentModal, supplierPay } = shop;
+  const { historyReady, billPhoto, rxPhoto, rxJob, dueAdd, loadFailed, t, isMounted, isLoggedIn, currentUserRole, systemLocked, isDarkMode, pharmacyLogo, pharmacyName, handleLogout, creatorNotice, isCustomTheme, activeThemeStyle, toastQueue, showSuccessAlert, viewInvoiceLog, invoices, setShowSuccessAlert, pharmacySlogan, syncStatus, handleLanguageChange, language, handleToggleTheme, themeMode, activeTab, openGroups, checkShouldRenderTabOption, playSound, navigateTab, cart, toggleGroup, medicines, purchaseList, companyPurchaseSummary, dueList, dueCollectionLog, expenseList, resetDatabase, mobileMenuOpen, setMobileMenuOpen, showConfirmModal, showReturnModal, selectedInvoiceForReturn, showReceipt, lastInvoice, duePaymentModal, supplierPay } = shop;
 
   if (loadFailed) {
     return (
@@ -888,7 +890,8 @@ export default function Home() {
       ========================================================= */}
       {duePaymentModal && <DuePaymentWindow shop={shop} />}
       {dueAdd && <AddDueWindow shop={shop} />}
-      {(rxPhoto || rxJob) && <PrescriptionWindow key={rxJob?.id ?? 'photo'} shop={shop} />}
+      {(billPhoto || rxJob?.bill) && <BillWindow key={rxJob?.id ?? 'bill'} shop={shop} />}
+      {(rxPhoto || rxJob?.lines) && <PrescriptionWindow key={rxJob?.id ?? 'photo'} shop={shop} />}
 
       {/* MODAL 5: PAY A COMPANY */}
       {supplierPay && <SupplierPaymentWindow shop={shop} />}

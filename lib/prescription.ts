@@ -53,24 +53,26 @@ export const sameStrength = (strength: string, medName: string): boolean => {
 };
 
 // ── Comparing the readings ───────────────────────────────────
-const middle = (r: Reading) => r.box ? (r.box[0] + r.box[2]) / 2 : null;
+/** What is needed to find the same line in two readings (also used for supplier bills). */
+export interface Seen { written: string; shop: number[]; box: number[] | null }
+const middle = (r: Seen) => r.box ? (r.box[0] + r.box[2]) / 2 : null;
 /** How likely two readings are the same line of the paper. */
-const sameLine = (a: Reading, b: Reading): number => {
+const sameLine = (a: Seen, b: Seen): number => {
   const y = middle(a), z = middle(b);
   const near = y !== null && z !== null ? Math.max(0, 1 - Math.abs(y - z) / 45) : 0;
   const name = a.shop[0] !== undefined && a.shop[0] === b.shop[0] ? 1 : Math.max(alike(a.written, b.written), a.shop.some(n => b.shop.includes(n)) ? 0.7 : 0);
   return Math.max(name, near * 0.9);
 };
 /** Put the readings of each line together. Lines stay in the order of the paper; the first list leads. */
-export const alignReadings = (lists: Reading[][]): Reading[][] => {
-  let lines: Reading[][] = (lists[0] ?? []).map(r => [r]);
+export const alignReadings = <R extends Seen>(lists: R[][]): R[][] => {
+  let lines: R[][] = (lists[0] ?? []).map(r => [r]);
   for (const list of lists.slice(1)) {
     const n = lines.length, m = list.length;
     const score = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
     const fit = (i: number, j: number) => { const s = Math.max(...lines[i].map(r => sameLine(r, list[j]))); return s >= 0.5 ? s : -1; };
     for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) score[i][j] = Math.max(score[i + 1][j], score[i][j + 1], fit(i, j) + score[i + 1][j + 1]);
-    const out: Reading[][] = [];
-    let i = 0, j = 0, alone: Reading[][] = [], extra: Reading[] = [];
+    const out: R[][] = [];
+    let i = 0, j = 0, alone: R[][] = [], extra: R[] = [];
     // Between two matched lines: the same number left on both sides are the same lines, read very differently.
     const flush = () => { out.push(...(alone.length === extra.length ? alone.map((l, k) => [...l, extra[k]]) : [...alone, ...extra.map(r => [r])])); alone = []; extra = []; };
     while (i < n || j < m) {

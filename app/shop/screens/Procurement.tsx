@@ -5,7 +5,12 @@ import { allCategories, More } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function Procurement({ shop }: { shop: Shop }) {
-  const { isDarkMode, t, suggestionRef, pCompanyName, handleCompanyInputChange, showSuggestions, companySuggestions, setPCompanyName, setShowSuggestions, deleteCompanySuggestion, addItemToPurchaseCart, medicineSuggestRef, pMedicineName, handleMedicineNameInputChange, showMedicineSuggestions, pMedicineSuggestions, setPMedicineName, setPUnitPriceBox, setPRetailPrice, setPCategory, setShowMedicineSuggestions, deleteMedicineNameSuggestion, pCategory, pGenericName, setPGenericName, pBatchNo, setPBatchNo, pQuantity, handleQuantityInputChange, pUnitPriceBox, handleUnitPriceInputChange, pTotalCost, handleTotalCostInputChange, pRetailPrice, pExpireDate, setPExpireDate, pRackLocation, setPRackLocation, pLowStockAlert, setPLowStockAlert, lowStockThreshold, purchaseCart, removeItemFromPurchaseCart, bulkCartTotalCost, currencySymbol, pAmountPaid, setPAmountPaid, paidFromDrawer, setPaidFromDrawer, currentUserRole, bulkCartCalculatedDue, handleBulkPurchaseMasterSubmit, checkShouldRenderTabOption, grandTotalPurchaseCost, grandTotalPurchaseDue, purchaseList } = shop;
+  const { setBillPhoto, openEdit, pBillNo, setPBillNo, isDarkMode, t, suggestionRef, pCompanyName, handleCompanyInputChange, showSuggestions, companySuggestions, setPCompanyName, setShowSuggestions, deleteCompanySuggestion, addItemToPurchaseCart, medicineSuggestRef, pMedicineName, handleMedicineNameInputChange, showMedicineSuggestions, pMedicineSuggestions, setPMedicineName, setPUnitPriceBox, setPRetailPrice, setPCategory, setShowMedicineSuggestions, deleteMedicineNameSuggestion, pCategory, pGenericName, setPGenericName, pBatchNo, setPBatchNo, pQuantity, handleQuantityInputChange, pUnitPriceBox, handleUnitPriceInputChange, pTotalCost, handleTotalCostInputChange, pRetailPrice, pExpireDate, setPExpireDate, pRackLocation, setPRackLocation, pLowStockAlert, setPLowStockAlert, lowStockThreshold, purchaseCart, removeItemFromPurchaseCart, bulkCartTotalCost, currencySymbol, pAmountPaid, setPAmountPaid, paidFromDrawer, setPaidFromDrawer, currentUserRole, bulkCartCalculatedDue, handleBulkPurchaseMasterSubmit, checkShouldRenderTabOption, grandTotalPurchaseCost, grandTotalPurchaseDue, purchaseList } = shop;
+  const pickBill = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // the same photo can be chosen again
+    if (file) { setBillPhoto(file); openEdit(() => setBillPhoto(null)); }
+  };
   return (
     <div className="grid grid-cols-1 xl:grid-cols-8 gap-4">
 
@@ -13,6 +18,18 @@ export default function Procurement({ shop }: { shop: Shop }) {
       <div className="xl:col-span-5 flex flex-col gap-3">
         <div className={`ccard cc-orange p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
           <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-3">📥 {t("Add Medicine to Purchase", "ক্রয়ে ওষুধ যোগ করুন")}</h3>
+
+          {/* Photo of the supplier's bill */}
+          <div className="flex gap-2 mb-3">
+            <label className="flex-1 cursor-pointer text-center bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm px-3 py-2.5 rounded-xl transition focus-within:ring-2 ring-emerald-300">
+              📷 {t("Photo of the supplier's bill", "কেনার রিসিটের ছবি তুলুন")}
+              <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={pickBill} />
+            </label>
+            <label className={`cursor-pointer font-bold text-sm px-3 py-2.5 rounded-xl transition focus-within:ring-2 ring-emerald-300 ${isDarkMode ? 'bg-slate-700 text-slate-200' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+              🖼️ {t("Gallery", "গ্যালারি")}
+              <input type="file" accept="image/*" className="sr-only" onChange={pickBill} />
+            </label>
+          </div>
 
           {/* Company Name */}
           <div className="mb-3" ref={suggestionRef}>
@@ -164,12 +181,13 @@ export default function Procurement({ shop }: { shop: Shop }) {
             </div>
 
             <div className="mt-3 pt-3 border-t flex flex-col sm:flex-row items-center justify-between gap-3">
-              <div className="flex items-center gap-3 text-sm">
+              <div className="flex items-center gap-3 text-sm flex-wrap">
                 <span className={isDarkMode ? 'text-slate-400' : 'text-slate-500'}>{t("Total:", "মোট:")} <strong className="text-indigo-500 font-mono">{bulkCartTotalCost.toFixed(1)} {currencySymbol}</strong></span>
                 <div>
                   <label className={`text-sm font-bold mr-1 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{t("Paid:", "পরিশোধ:")}</label>
                   <input type="number" value={pAmountPaid} onChange={e => setPAmountPaid(e.target.value)} placeholder={t("Empty = full", "খালি = পুরো")} className={`px-2 py-1 rounded border text-sm outline-none font-mono w-28 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`} />
                 </div>
+                <input type="text" value={pBillNo} onChange={e => setPBillNo(e.target.value)} aria-label={t("Bill number", "রিসিট নম্বর")} placeholder={t("Bill no.", "রিসিট নং")} className={`px-2 py-1 rounded border text-sm outline-none w-28 ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`} />
                 <select value={paidFromDrawer ? "cash" : "other"} onChange={e => setPaidFromDrawer(e.target.value === "cash")} className={`px-2 py-1 rounded border text-sm outline-none ${isDarkMode ? 'bg-slate-900 border-slate-700 text-white' : 'bg-slate-50 border-slate-200'}`}>
                     <option value="cash">💵 {t("From cash drawer", "ক্যাশ বাক্স থেকে")}</option>
                     <option value="other">🏦 {t("bKash / bank / own money", "বিকাশ / ব্যাংক / নিজের টাকা")}</option>

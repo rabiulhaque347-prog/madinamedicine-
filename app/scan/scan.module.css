@@ -9,6 +9,10 @@
 .pc[data-on="no"] { color: #fde68a; } .pc[data-on="no"] i { background: var(--gold); }
 .pc[data-on="ask"] i { animation: blink 1s infinite alternate; }
 .install { margin-left: auto; min-height: 44px; padding: 0 16px; border-radius: 999px; background: #ecfdf5; color: var(--ink); font-weight: 700; font-size: 15px; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 20px 10px; padding: 6px; border-radius: 22px; background: #ffffff14; }
+.modes button { min-height: 58px; border-radius: 17px; font-size: 17px; font-weight: 700; line-height: 1.2; color: #d1fae5; }
+.modes small { display: block; font-size: 13px; font-weight: 500; opacity: .85; }
+.modes button[aria-pressed="true"] { background: linear-gradient(130deg, #f0fdfa, #99f6e4); color: var(--ink); box-shadow: 0 6px 18px #0005; }
 .body { flex: 1; padding: 8px 20px 20px; display: flex; flex-direction: column; gap: 18px; }
 
 .frame { position: relative; border-radius: 28px; overflow: hidden; background: #ffffff10; box-shadow: inset 0 0 0 1px #ffffff1f, 0 24px 50px -20px #000a; }

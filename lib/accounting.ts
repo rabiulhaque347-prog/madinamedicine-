@@ -352,7 +352,7 @@ const addName = (list: string[], name: string) => !name || list.some(n => n.toLo
 const addMeta = (list: Rec[], meta: Rec) => list.some(m => m.name.toLowerCase() === meta.name.toLowerCase())
   ? list.map(m => m.name.toLowerCase() === meta.name.toLowerCase() ? meta : m) : [...list, meta];
 
-export const applyPurchase = (b: Books, x: { company: string; items: Rec[]; paid: number | null; lowStockDefault: number; transactionId: string; fromCash?: boolean; at?: string }): Books => {
+export const applyPurchase = (b: Books, x: { company: string; items: Rec[]; paid: number | null; lowStockDefault: number; transactionId: string; fromCash?: boolean; billNo?: string; at?: string }): Books => {
   if (b.purchases.some(p => p.transactionId === x.transactionId)) return b;
   const at = x.at || new Date().toISOString(), when = new Date(at), company = x.company.trim();
   const cost = r2(sum(x.items, i => i.totalCost)), paid = x.paid === null ? cost : Math.min(cost, Math.max(0, r2(x.paid)));
@@ -378,7 +378,7 @@ export const applyPurchase = (b: Books, x: { company: string; items: Rec[]; paid
     return {
       id: newId(), transactionId: x.transactionId, voucherId, companyName: company, medicineName: item.medicineName, genericName: item.genericName,
       category: item.category, batchNo: item.batchNo, quantity: item.quantity, expireDate: item.expireDate, totalCost: r2(item.totalCost), unitPrice: item.unitPrice,
-      retailPrice: item.retailPrice, rackLocation: item.rackLocation, paid: rowPaid, due: r2(item.totalCost - rowPaid), cashPaid: x.fromCash ? rowPaid : 0,
+      retailPrice: item.retailPrice, rackLocation: item.rackLocation, paid: rowPaid, due: r2(item.totalCost - rowPaid), cashPaid: x.fromCash ? rowPaid : 0, ...(x.billNo ? { billNo: x.billNo } : {}),
       timestamp: at, dateString: `${displayDate(when)} | ${displayTime(when)}`,
     };
   });

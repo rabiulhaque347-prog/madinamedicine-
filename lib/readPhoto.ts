@@ -13,6 +13,7 @@ const ERRORS: Record<string, [string, string]> = {
   TOO_MANY: ['Too many photos at once. Wait a minute.', 'একসাথে অনেক ছবি হয়েছে। এক মিনিট অপেক্ষা করুন।'],
   NO_KEY: ['AI is not set up: GEMINI_API_KEY is missing on the server.', 'AI সেটআপ করা নেই: সার্ভারে GEMINI_API_KEY নেই।'],
   EMPTY: ['No medicine could be read. Take a closer, brighter photo.', 'কোনো ওষুধ পড়া যায়নি। কাছ থেকে, আলোতে পরিষ্কার ছবি তুলুন।'],
+  NO_BILL: ['No products could be read. Lay the bill flat and take the whole page.', 'কোনো ওষুধ পড়া যায়নি। রিসিটটি সমান করে রেখে পুরো পাতার ছবি তুলুন।'],
   SEND: ['Could not send to the computer. Check the internet and send again.', 'কম্পিউটারে পাঠানো যায়নি। ইন্টারনেট দেখে আবার পাঠান।'],
 };
 export const photoError = (code: string): [string, string] => ERRORS[code] || ['The photo could not be read. Please try again.', 'ছবিটি পড়া যায়নি। আবার চেষ্টা করুন।'];
@@ -21,9 +22,18 @@ export type Stage = 'photo' | 'reading' | 'zoom' | 'done';
 /** `crop`: that line of handwriting as a small picture, to compare with the medicine. */
 export interface ReadLine extends Line { crop: string | null }
 
-const draw = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
-const jpeg = (c: HTMLCanvasElement, q: number) => c.toDataURL('image/jpeg', q);
-const bare = (data: string) => data.slice(data.indexOf(',') + 1);
+export const draw = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+export const jpeg = (c: HTMLCanvasElement, q: number) => c.toDataURL('image/jpeg', q);
+export const bare = (data: string) => data.slice(data.indexOf(',') + 1);
+/** The photo turned upright, and a smaller JPEG of it to send. */
+export const openPhoto = async (file: File, max: number): Promise<{ photo: ImageBitmap; page: string }> => {
+  try {
+    const photo = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, max / Math.max(photo.width, photo.height)), c = draw(photo.width * scale, photo.height * scale);
+    c.getContext('2d')!.drawImage(photo, 0, 0, c.width, c.height);
+    return { photo, page: jpeg(c, 0.85) };
+  } catch { throw new Error('PHOTO'); }
+};
 /** Dark ink on white, whatever the light in the shop was. */
 const sharpen = (c: HTMLCanvasElement) => {
   const g = c.getContext('2d', { willReadFrequently: true })!, img = g.getImageData(0, 0, c.width, c.height), d = img.data;
@@ -47,13 +57,7 @@ const ask = async (body: object, signal?: AbortSignal): Promise<{ readings: Read
 
 /** Throws an Error whose message is one of the codes above. */
 export const readPhoto = async (file: File, meds: any[], learned: Learned, on: (stage: Stage, picture: string) => void, signal?: AbortSignal): Promise<ReadLine[]> => {
-  let photo: ImageBitmap, page: string;
-  try {
-    photo = await createImageBitmap(file, { imageOrientation: 'from-image' }); // turned upright
-    const scale = Math.min(1, 2000 / Math.max(photo.width, photo.height)), c = draw(photo.width * scale, photo.height * scale);
-    c.getContext('2d')!.drawImage(photo, 0, 0, c.width, c.height);
-    page = jpeg(c, 0.85);
-  } catch { throw new Error('PHOTO'); }
+  const { photo, page } = await openPhoto(file, 2000);
   try {
     on('reading', page);
     const names = meds.map(m => m.name), hints = Object.entries(learned).sort((a, b) => b[1].n - a[1].n).slice(0, 80).map(([k, v]) => `${k} = ${v.name}`);

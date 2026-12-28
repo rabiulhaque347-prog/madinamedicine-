@@ -4,22 +4,26 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { whoAmI } from '../../lib/auth';
 import { DEV_BYPASS_LOGIN, getJson, url } from '../../lib/cloud';
-import { findComputer, isTaken, loadLearned, sendRx } from '../../lib/inbox';
+import { findComputer, isTaken, loadLearned, loadLearnedBuys, sendBill, sendRx } from '../../lib/inbox';
 import { planCart, type Learned } from '../../lib/prescription';
+import type { LearnedBuys } from '../../lib/purchase';
+import { readBill, type ReadBill } from '../../lib/readBill';
 import { photoError, readPhoto, type ReadLine, type Stage } from '../../lib/readPhoto';
 import css from './scan.module.css';
 
 type Step = 'opening' | 'login' | 'home' | 'working' | 'sending' | 'sent' | 'taken' | 'error';
 interface Sent { id: string; at: number; names: string[]; taken: boolean }
-interface Shop { meds: any[]; learned: Learned }
+interface Shop { meds: any[]; learned: Learned; buys: LearnedBuys }
+/** What the photo is: a prescription to sell, or a supplier's bill for Stock In. */
+type Mode = 'sell' | 'buy';
 
 const digits = (n: number) => n.toLocaleString('bn-BD');
 const HISTORY = 'madina_camera_history';
 const load = async (): Promise<Shop> => {
-  const [valid, pieces, learned] = await Promise.all([getJson(url('_rev/b/meds')), getJson(url('books/meds'), 60000), loadLearned()]);
+  const [valid, pieces, learned, buys] = await Promise.all([getJson(url('_rev/b/meds')), getJson(url('books/meds'), 60000), loadLearned(), loadLearnedBuys()]);
   const meds = Object.keys(valid.value || {}).sort().flatMap(id => JSON.parse(pieces.value?.[id] ?? '[]') as any[]);
   if (!meds.length) throw new Error('NO_MEDS');
-  return { meds, learned };
+  return { meds, learned, buys };
 };
 const Icon = ({ d, fill }: { d: string; fill?: boolean }) => (
   <svg viewBox="0 0 24 24" fill={fill ? 'currentColor' : 'none'} stroke={fill ? 'none' : 'currentColor'} strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
@@ -35,6 +39,8 @@ export default function Scanner({ className }: { className: string }) {
   const [bn, setBn] = useState(true);
   const [picture, setPicture] = useState('');
   const [lines, setLines] = useState<ReadLine[]>([]);
+  const [mode, setModeState] = useState<Mode>('sell');
+  const [bill, setBill] = useState<ReadBill | null>(null);
   const [error, setError] = useState('');
   const [slow, setSlow] = useState(false);
   const [install, setInstall] = useState<any>(null);
@@ -67,6 +73,7 @@ export default function Scanner({ className }: { className: string }) {
       if (gone) return;
       setBn(localStorage.getItem('madina_v7_language') !== 'en');
       try { setPast(JSON.parse(localStorage.getItem(HISTORY) || '[]')); } catch { /* unreadable: start empty */ }
+      if (localStorage.getItem('madina_camera_mode') === 'buy') setModeState('buy');
       let today = DEV_BYPASS_LOGIN;
       try { today = today || JSON.parse(localStorage.getItem('madina_v7_session') || '{}').date === new Date().toDateString(); } catch { /* no session */ }
       const inside = who.secure && !who.offline ? who.role !== null : today;
@@ -100,11 +107,13 @@ export default function Scanner({ className }: { className: string }) {
       if (i === 9 && turn.current === mine) setSlow(true);
     }
   };
-  const send = async (list: ReadLine[], mine: number) => {
+  const setMode = (m: Mode) => { localStorage.setItem('madina_camera_mode', m); setModeState(m); setStep('home'); setShowPast(false); setLines([]); setBill(null); setPicture(''); turn.current++; };
+  const send = async (what: ReadLine[] | ReadBill, mine: number) => {
     setStep('sending'); setSlow(false);
     try {
-      const id = await sendRx(list);
-      remember(old => [{ id, at: Date.now(), names: list.map(l => l.meds[0]?.name ?? l.original), taken: false }, ...old]);
+      const id = await (Array.isArray(what) ? sendRx(what) : sendBill(what.bill, what.crops));
+      const names = Array.isArray(what) ? what.map(l => l.meds[0]?.name ?? l.original) : [`📥 ${what.bill.company}`, ...what.bill.rows.map(r => r.name)];
+      remember(old => [{ id, at: Date.now(), names, taken: false }, ...old]);
       void watch(id, mine);
       if (turn.current !== mine) return;
       setStep('sent'); navigator.vibrate?.(80);
@@ -115,11 +124,19 @@ export default function Scanner({ className }: { className: string }) {
     e.target.value = '';
     if (!file) return;
     const mine = ++turn.current, still = () => turn.current === mine;
-    setStep('working'); setStage('photo'); setLines([]); setPicture(''); setError(''); setShowPast(false);
+    setStep('working'); setStage('photo'); setLines([]); setBill(null); setPicture(''); setError(''); setShowPast(false);
     window.scrollTo({ top: 0 });
     try {
-      const { meds, learned } = await getShop().catch(() => { throw new Error(navigator.onLine ? 'AI_FAILED' : 'OFFLINE'); });
-      const read = await readPhoto(file, meds, learned, (now, page) => { if (still()) { setStage(now); setPicture(page); } });
+      const { meds, learned, buys } = await getShop().catch(() => { throw new Error(navigator.onLine ? 'AI_FAILED' : 'OFFLINE'); });
+      const show = (now: Stage, page: string) => { if (still()) { setStage(now); setPicture(page); } };
+      if (mode === 'buy') {
+        const got = await readBill(file, meds, buys, show);
+        if (!still()) return;
+        setBill(got);
+        await send(got, mine);
+        return;
+      }
+      const read = await readPhoto(file, meds, learned, show);
       if (!still()) return;
       setLines(read);
       await send(read, mine);
@@ -130,8 +147,8 @@ export default function Scanner({ className }: { className: string }) {
   const msg = photoError(error), rows = planCart(lines, lines.flatMap(l => l.meds));
   const steps: [string, boolean, boolean][] = [ // text, finished, now
     [t('Preparing the photo', 'ছবি তৈরি হচ্ছে'), stage !== 'photo', stage === 'photo'],
-    [t('Reading the handwriting', 'হাতের লেখা পড়া হচ্ছে'), stage === 'zoom' || stage === 'done', stage === 'reading'],
-    [t('Enlarging unclear lines', 'অস্পষ্ট লেখা বড় করে দেখা হচ্ছে'), stage === 'done', stage === 'zoom'],
+    [mode === 'buy' ? t('Reading the bill', 'রিসিট পড়া হচ্ছে') : t('Reading the handwriting', 'হাতের লেখা পড়া হচ্ছে'), stage === 'zoom' || stage === 'done', stage === 'reading'],
+    [mode === 'buy' ? t('Checking the sums', 'হিসাব মিলিয়ে দেখা হচ্ছে') : t('Enlarging unclear lines', 'অস্পষ্ট লেখা বড় করে দেখা হচ্ছে'), stage === 'done', stage === 'zoom'],
     [t('Sending to the computer', 'কম্পিউটারে পাঠানো হচ্ছে'), false, step === 'sending'],
   ];
   const time = (at: number) => new Date(at).toLocaleString(bn ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
@@ -159,6 +176,10 @@ export default function Scanner({ className }: { className: string }) {
         </div>
       ) : (
         <>
+          <div className={css.modes} role="group" aria-label={t('What is the photo?', 'কিসের ছবি?')}>
+            <button type="button" aria-pressed={mode === 'sell'} disabled={busy} onClick={() => setMode('sell')}>{t('Prescription', 'প্রেসক্রিপশন')}<small>{t('to sell', 'বিক্রির জন্য')}</small></button>
+            <button type="button" aria-pressed={mode === 'buy'} disabled={busy} onClick={() => setMode('buy')}>{t("Supplier's bill", 'কেনার রিসিট')}<small>{t('to stock in', 'স্টক ইন করতে')}</small></button>
+          </div>
           <section className={css.body} aria-live="polite">
             {showPast ? (
               <>
@@ -172,14 +193,14 @@ export default function Scanner({ className }: { className: string }) {
                   <div className={css.paper}>
                     <svg viewBox="0 0 176 208" aria-hidden="true">
                       <rect width="176" height="208" rx="12" fill="#fffdf5" /><rect x="18" y="18" width="78" height="9" rx="4.500" fill="#0f766e" /><rect x="18" y="33" width="52" height="6" rx="3" fill="#99f6e4" /><path d="M18 52h140" stroke="#cbd5e1" strokeWidth="2" />
-                      <text x="18" y="84" fontSize="26" fontWeight="700" fontFamily="Georgia, serif" fill="#0f766e">Rx</text>
+                      <text x="18" y="84" fontSize="26" fontWeight="700" fontFamily="Georgia, serif" fill="#0f766e">{mode === 'buy' ? 'Bill' : 'Rx'}</text>
                       <g fill="none" stroke="#1e3a8a" strokeWidth="2.600" strokeLinecap="round" strokeLinejoin="round"><path d="M22 106c5-14 9-14 8 0 4-10 9-10 9 0 5-12 10-8 8 0 6-9 12-9 11 0l9-14 1 14c8-10 14-8 13 0M106 100h8m-4-4v8m10-4c0-6 7-6 7 0s-7 6-7 0m14 0h8m-4-4v8" /><path d="M22 136c4-13 12-15 11-4s-9 7-7-1c6 9 12 7 14 1 1 8 6 7 8 0 2 9 9 7 10-1l7 7 5-13 3 13M104 131h7m-3.500-4v8m10-8v9m8-5h7m-3.500-4v8" /><path d="M22 166c8-17 13-15 11-2 5-11 11-9 9 0 7-13 12-9 10-1 6-8 13-8 12 1 5-7 9-7 14-1M100 162h8m9-6c7-2 8 4 2 9h8m8-10v10" /></g>
                     </svg>
                     <div className={css.beam} />
                     <div className={css.corners} />
                   </div>
-                  <h1>{t('Take a photo of the prescription', 'প্রেসক্রিপশনের ছবি তুলুন')}</h1>
-                  <p>{t('The medicines open on the shop computer.', 'ওষুধগুলো দোকানের কম্পিউটারে খুলে যাবে।')}</p>
+                  <h1>{mode === 'buy' ? t("Take a photo of the supplier's bill", 'কেনার রিসিটের ছবি তুলুন') : t('Take a photo of the prescription', 'প্রেসক্রিপশনের ছবি তুলুন')}</h1>
+                  <p>{mode === 'buy' ? t('Everything goes to Stock In on the computer.', 'সব ওষুধ কম্পিউটারের Stock In-এ চলে যাবে।') : t('The medicines open on the shop computer.', 'ওষুধগুলো দোকানের কম্পিউটারে খুলে যাবে।')}</p>
                 </div>
                 <ul className={css.tips}>
                   <li><Icon d={SUN} />{t('Bright light', 'ভালো আলোতে')}</li><li><Icon d={STEADY} />{t('Hold steady', 'হাত স্থির রেখে')}</li><li><Icon d={WHOLE} />{t('All the writing', 'পুরো লেখা নিয়ে')}</li>
@@ -190,11 +211,22 @@ export default function Scanner({ className }: { className: string }) {
                 {step === 'sent' && <div className={css.state}><Icon d={SCREEN} /><div>{t('Sent to the computer', 'কম্পিউটারে পাঠানো হয়েছে')}{slow && <small>{t('Not taken yet. Is the website open there?', 'এখনো নেওয়া হয়নি। সেখানে ওয়েবসাইট খোলা আছে তো?')}</small>}</div></div>}
                 {step === 'taken' && <div className={css.state} data-kind="taken"><Icon d={TICK} /><div>{t('Received on the computer', 'কম্পিউটারে নেওয়া হয়েছে')}</div></div>}
                 {step === 'error' && <div className={css.state} data-kind="error" role="alert"><Icon d={WARN} /><div>{t(msg[0], msg[1])}</div></div>}
-                {step === 'error' && error === 'SEND' && <button type="button" className={css.wide} onClick={() => void send(lines, turn.current)}>{t('Send again', 'আবার পাঠান')}</button>}
+                {step === 'error' && error === 'SEND' && <button type="button" className={css.wide} onClick={() => void send(bill ?? lines, turn.current)}>{t('Send again', 'আবার পাঠান')}</button>}
                 {(step === 'working' || step === 'sending') && (
                   <div className={css.frame}>
-                    <div style={{ position: 'relative', overflow: 'hidden' }}>{picture && <img src={picture} alt={t('Prescription photo', 'প্রেসক্রিপশনের ছবি')} className={css.shot} />}{picture && <div className={css.beam} />}</div>
+                    <div style={{ position: 'relative', overflow: 'hidden' }}>{picture && <img src={picture} alt={t('The photo', 'তোলা ছবি')} className={css.shot} />}{picture && <div className={css.beam} />}</div>
                     <ol className={css.steps}>{steps.map(([text, past_, now]) => <li key={text} data-s={past_ ? 'past' : now ? 'now' : 'next'}><span className={css.dot}>{past_ ? '✓' : ''}</span>{text}</li>)}</ol>
+                  </div>
+                )}
+                {step !== 'working' && bill && (
+                  <div className={css.list}>
+                    <div className={css.old}><b>{bill.bill.company || t('Company not read', 'কোম্পানির নাম পড়া যায়নি')}</b><span>{t('Total', 'মোট')} {digits(bill.bill.payable || bill.bill.sum)} ৳ · {bill.bill.sumOk ? t('sums match', 'হিসাব মিলেছে') : t('sums differ, check on the computer', 'হিসাব মেলেনি, কম্পিউটারে দেখুন')}</span></div>
+                    {bill.bill.rows.map(r => (
+                      <div key={r.key} className={css.med} data-ok={r.ticked ? 'yes' : r.med ? 'check' : 'none'}>
+                        <div className={css.row}><b>{r.name}</b><span className={css.tag}>{r.ticked ? t('Matched', 'মিলেছে') : r.med ? t('Check', 'দেখে নিন') : t('New', 'নতুন')}</span></div>
+                        <span className={css.dose}>{digits(r.qty)} {t('pcs', 'পিস')} · {digits(r.cost)} ৳</span>
+                      </div>
+                    ))}
                   </div>
                 )}
                 {step !== 'working' && rows.length > 0 && (
@@ -208,7 +240,7 @@ export default function Scanner({ className }: { className: string }) {
                     ))}
                   </div>
                 )}
-                {step !== 'working' && step !== 'sending' && picture && <div className={css.frame}><img src={picture} alt={t('Prescription photo', 'প্রেসক্রিপশনের ছবি')} style={{ width: '100%', display: 'block' }} /></div>}
+                {step !== 'working' && step !== 'sending' && picture && <div className={css.frame}><img src={picture} alt={t('The photo', 'তোলা ছবি')} style={{ width: '100%', display: 'block' }} /></div>}
               </>
             )}
           </section>
