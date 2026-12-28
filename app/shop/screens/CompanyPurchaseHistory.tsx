@@ -2,14 +2,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Icon } from '../icons';
 import React from 'react';
+import { AccountPage } from '../Carry';
 import { r2 } from '../../../lib/accounting';
 import { More, PrintRows } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function CompanyPurchaseHistory({ shop }: { shop: Shop }) {
   const { t, grandTotalPurchaseCost, currencySymbol, companyPurchaseSearch, companyPurchaseSummary, posPrintReport, setCompanyPurchaseSearch, currentUserRole, setSupplierPay, setSupplierPayAmount, openEdit, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress } = shop;
+  const [open, setOpen] = React.useState('');
   return (
     <div className="p-4 rounded-xl border print:p-0 print:border-none print:bg-transparent print:rounded-none bg-surface border-line">
+      {open && <AccountPage shop={shop} company={open} close={() => setOpen('')} />}
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2 print:hidden">
         <h3 className="text-base font-semibold text-ink">{t("Company Purchase History", "কোম্পানি ক্রয় ইতিহাস")}</h3>
         <div className="flex items-center gap-3">
@@ -87,11 +90,11 @@ export default function CompanyPurchaseHistory({ shop }: { shop: Shop }) {
                         <td data-l={t("Total Amount", "মোট টাকা")} className="p-2.5 text-right tnum font-semibold text-ink text-sm">{c.totalCost.toFixed(1)} {currencySymbol}</td>
                         <td data-l={t("Purchases", "ক্রয় সংখ্যা")} className="p-2.5 text-center tnum text-mute">{c.purchaseCount}</td>
                         {currentUserRole === "ADMIN" && <td data-l={t("We owe", "দেনা")} className={`p-2.5 text-right tnum font-semibold ${c.totalDue > 0.005 ? 'text-bad' : 'text-mute'}`}>{c.totalDue.toFixed(1)} {currencySymbol}</td>}
-                        {currentUserRole === "ADMIN" && <td className="p-2.5 text-center k-act">{c.totalDue > 0.005 && (
+                        {currentUserRole === "ADMIN" && <td className="p-2.5 text-center k-act"><div className="flex gap-1.5 justify-center"><button onClick={() => { setOpen(c.company); openEdit(() => setOpen('')); }} className="btn btn-sm"><Icon name="khata" /> {t("Account", "হিসাব")}</button>{c.totalDue > 0.005 && (
                           <button onClick={() => { setSupplierPay({ company: c.company, due: r2(c.totalDue) }); setSupplierPayAmount(String(r2(c.totalDue))); openEdit(() => setSupplierPay(null)); }} className="btn btn-primary">
                             <Icon name="expense" /> {t("Pay", "পরিশোধ")}
                           </button>
-                        )}</td>}
+                        )}</div></td>}
                       </tr>
                     )}</More>
                   </tbody>

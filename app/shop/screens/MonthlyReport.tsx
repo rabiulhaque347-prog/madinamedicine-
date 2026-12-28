@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Icon } from '../icons';
 import React from 'react';
+import { CarryTable } from '../Carry';
 import { shopDay, recordDay, returnDay } from '../../../lib/accounting';
 import type { Shop } from '../useShop';
 
@@ -103,6 +104,8 @@ export default function MonthlyReport({ shop }: { shop: Shop }) {
           </div>
         ))}
       </div>
+
+      <CarryTable shop={shop} from={`${selectedMonth}-01`} to={`${selectedMonth}-31`} />
 
       {/* Invoice count */}
       <div className="rounded-xl border px-4 py-2 mb-4 flex items-center justify-between text-sm font-medium bg-tint border-line text-mute">

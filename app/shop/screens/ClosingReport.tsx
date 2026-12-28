@@ -2,12 +2,21 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Icon } from '../icons';
 import React from 'react';
+import { CashBox, boxLines } from '../Carry';
+import { boxOf } from '../../../lib/carry';
+import { shopDay } from '../../../lib/accounting';
 import { DRAWER_LINES } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function ClosingReport({ shop }: { shop: Shop }) {
-  const { t, computedDailyCashInHand, posShopHeader, computedDailySalesAmount, currencySymbol, computedDailyDue, computedDailyProfitAmount, computedDailyBkash, computedDailyDiscount, computedDailyDueCollection, computedDailyExpense, posShopFooter, posPrint, checkShouldRenderTabOption, drawerToday, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress } = shop;
+  const { cashLedger, t, computedDailyCashInHand: cashToday, posShopHeader, computedDailySalesAmount, currencySymbol, computedDailyDue, computedDailyProfitAmount, computedDailyBkash, computedDailyDiscount, computedDailyDueCollection, computedDailyExpense, posShopFooter, posPrint, checkShouldRenderTabOption, drawerToday, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress } = shop;
+  const box = React.useMemo(() => boxOf(cashLedger, shopDay(), shopDay()), [cashLedger]);
+  // Until the money was counted once, only what came in and went out today is known.
+  const computedDailyCashInHand = box ? box.cf : cashToday;
+  const drawer = box ? boxLines(box, t).slice(0, -1) : DRAWER_LINES.filter(([type]) => type !== 'BOX_MOVE' || drawerToday[type]).map(([type, en, bn]) => ({ label: t(en, bn), value: drawerToday[type] || 0, strong: false }));
   return (
+    <div className="flex flex-col gap-4">
+    {checkShouldRenderTabOption("closing_final_summary") && <CashBox shop={shop} />}
     <div className="p-4 rounded-xl border bg-surface border-line">
       {/* Header */}
       <div className="flex items-center justify-between mb-4 flex-wrap gap-2 print:hidden">
@@ -36,7 +45,8 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
             </div>
             <div class="line"></div>
             <div class="sm">
-              <div class="row bold" style="font-size:12px;"><span>${t('Total Cash in Hand:', 'মোট নগদ হাতে:')}</span><span>${cashInHand.toFixed(1)} ${currencySymbol}</span></div>
+              ${drawer.map(x => `<div class="row"><span>${x.label}</span><span>${x.value.toFixed(1)} ${currencySymbol}</span></div>`).join('')}
+              <div class="row bold" style="font-size:12px;"><span>${t('Cash in Hand (C/F):', 'মোট নগদ হাতে (C/F):')}</span><span>${cashInHand.toFixed(1)} ${currencySymbol}</span></div>
               <div class="row"><span>${t('Net Profit Today:', 'আজকের নিট লাভ:')}</span><span>${(computedDailyProfitAmount - computedDailyExpense).toFixed(1)} ${currencySymbol}</span></div>
             </div>
             ${posShopFooter(t('End of Report', 'প্রতিবেদনের সমাপ্তি'))}
@@ -133,15 +143,15 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
             </div>
             <div className="mt-1 pt-2 border-t flex flex-col gap-1 border-line">
               <span className="text-sm font-semibold text-ink">{t("Cash drawer today", "আজকের ক্যাশ বাক্স")}</span>
-              {DRAWER_LINES.map(([type, en, bn]) => (
-                <div key={type} className="flex justify-between">
-                  <span className="text-mute">{t(en, bn)}</span>
-                  <span className="font-medium tnum">{(drawerToday[type] || 0).toFixed(1)} {currencySymbol}</span>
+              {drawer.map(x => (
+                <div key={x.label} className="flex justify-between">
+                  <span className={x.strong ? 'font-semibold' : 'text-mute'}>{x.label}</span>
+                  <span className="font-medium tnum">{x.value.toFixed(1)} {currencySymbol}</span>
                 </div>
               ))}
             </div>
             <div className="flex justify-between pt-2 border-t font-semibold text-base border-line">
-              <span className="text-ink"><Icon name="cash" /> {t("Total Cash in Hand:", "মোট নগদ হাতে:")}</span>
+              <span className="text-ink"><Icon name="cash" /> {t("Cash in Hand (C/F):", "মোট নগদ হাতে (C/F):")}</span>
               <span className="tnum text-ink">{computedDailyCashInHand.toFixed(1)} {currencySymbol}</span>
             </div>
             <div className="flex justify-between font-medium text-sm text-mute">
@@ -237,11 +247,11 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
                 <div className="flex justify-between"><span className="text-ink">{t("Due Collected:", "বাকি আদায়:")}</span><span className="tnum text-ink">+ {computedDailyDueCollection.toFixed(1)} {currencySymbol}</span></div>
                 <div className="flex justify-between"><span className="text-ink">{t("Expense:", "খরচ:")}</span><span className="tnum text-bad">- {computedDailyExpense.toFixed(1)} {currencySymbol}</span></div>
                 <div className="border-t border-line mt-1 pt-1" />
-                {DRAWER_LINES.map(([type, en, bn]) => (
-                  <div key={type} className="flex justify-between"><span className="text-ink">{t(en, bn)}</span><span className="tnum">{(drawerToday[type] || 0).toFixed(1)} {currencySymbol}</span></div>
+                {drawer.map(x => (
+                  <div key={x.label} className="flex justify-between"><span className="text-ink">{x.label}</span><span className="tnum">{x.value.toFixed(1)} {currencySymbol}</span></div>
                 ))}
                 <div className="flex justify-between items-center text-ink rounded-xl px-3 py-2 mt-0.5">
-                  <span className="text-sm font-semibold">{t("Cash in Hand", "মোট নগদ হাতে")}</span>
+                  <span className="text-sm font-semibold">{t("Cash in Hand (C/F)", "মোট নগদ হাতে (C/F)")}</span>
                   <span className="tnum text-base font-semibold">{computedDailyCashInHand.toFixed(1)} {currencySymbol}</span>
                 </div>
                 <div className="flex justify-between text-sm"><span className="text-ink">{t("Net Profit Today:", "আজকের নিট লাভ:")}</span><span className="tnum text-good font-semibold">{(computedDailyProfitAmount - computedDailyExpense).toFixed(1)} {currencySymbol}</span></div>
@@ -258,6 +268,7 @@ export default function ClosingReport({ shop }: { shop: Shop }) {
           </div>
         </div>
       </div>
+    </div>
     </div>
   );
 }

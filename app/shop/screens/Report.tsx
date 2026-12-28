@@ -2,11 +2,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Icon } from '../icons';
 import React from 'react';
+import { StockBook } from '../Carry';
 import { More, PrintRows } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function Report({ shop }: { shop: Shop }) {
   const { t, posPrintReport, medicines, totalStockValue, currencySymbol, totalStockRetailValue, activeThreshold, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress } = shop;
+  const [book, setBook] = React.useState(false);
   return (
     <div className="p-4 rounded-xl border bg-surface border-line">
       <div className="flex items-center justify-between mb-4 flex-wrap gap-2 print:hidden">
@@ -28,6 +30,13 @@ export default function Report({ shop }: { shop: Shop }) {
         )} className="btn"><Icon name="invoice" /> {t("POS Print", "POS প্রিন্ট")}</button>
       </div>
 
+      <div className="seg mb-4 print:!hidden" role="group">
+        <button type="button" aria-pressed={!book} onClick={() => setBook(false)}>{t("Stock and prices", "স্টক ও দাম")}</button>
+        <button type="button" aria-pressed={book} onClick={() => setBook(true)}>{t("Month B/F and C/F", "মাসের জের (B/F, C/F)")}</button>
+      </div>
+      {book && <StockBook shop={shop} />}
+
+      {!book && <>
       {/* Summary Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4 print:hidden">
         <div className="p-3 rounded-xl border text-center bg-surface border-line">
@@ -111,6 +120,8 @@ export default function Report({ shop }: { shop: Shop }) {
           </tfoot>
         </table>
       </div>
+
+      </>}
 
       {/* Colorful print-only report */}
       <div className="hidden print:block w-full p-0 cph-print-report">

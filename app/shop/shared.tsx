@@ -300,7 +300,7 @@ export const SearchBox = React.memo(function SearchBox({ onSearch, placeholder, 
 /** What went in and out of the cash drawer, line by line (they add up to "cash in hand"). */
 export const DRAWER_LINES = [
   ['CASH_SALE', 'Cash from sales:', 'বিক্রয়ের নগদ:'], ['DUE_COLLECTION', 'Old dues collected:', 'বাকি আদায়:'],
-  ['REFUND', 'Refunds paid:', 'ফেরত দেওয়া:'], ['EXPENSE', 'Expenses paid:', 'খরচ দেওয়া:'], ['PURCHASE_PAYMENT', 'Paid for purchases:', 'ক্রয়ের জন্য দেওয়া:'],
+  ['REFUND', 'Refunds paid:', 'ফেরত দেওয়া:'], ['EXPENSE', 'Expenses paid:', 'খরচ দেওয়া:'], ['BOX_MOVE', 'Taken out / put in:', 'নেওয়া / রাখা:'], ['PURCHASE_PAYMENT', 'Paid for purchases:', 'ক্রয়ের জন্য দেওয়া:'],
 ] as const;
 
 

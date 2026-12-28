@@ -3,6 +3,7 @@
 import { Icon } from '../icons';
 import React from 'react';
 import { recordDay, returnDay } from '../../../lib/accounting';
+import { CarryTable } from '../Carry';
 import { More } from '../shared';
 import type { Shop } from '../useShop';
 
@@ -67,6 +68,8 @@ export default function DailyReport({ shop }: { shop: Shop }) {
           </div>
         ))}
       </div>
+
+      <CarryTable shop={shop} from={selectedDate} to={selectedDate} />
 
       {/* Invoice count */}
       <div className="rounded-xl border px-4 py-2 mb-4 flex items-center justify-between text-sm font-medium bg-tint border-line text-mute">

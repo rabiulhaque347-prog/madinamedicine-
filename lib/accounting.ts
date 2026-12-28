@@ -7,6 +7,7 @@
 // Identities that must always hold (checked by lib/accounting.test.ts):
 //   cash ledger (IN - OUT) = cash at sale + due collected - cash refunds - expenses
 //                            - purchases paid from the drawer (purchase.cashPaid)
+//                            (without BOX_MOVE: the owner's own money in or out of the box)
 //   profit                 = bill - VAT - cost of the goods (VAT belongs to the government)
 //   sum(due list)          = sum(invoice.due) - due collected + due adjustments
 //   medicine.stock         = resultingStock of its newest stock movement
@@ -132,7 +133,7 @@ const reduceDue = (list: Rec[], id: any, amount: number, invoiceId?: string): Re
     : openRows(d);
   return [{ ...d, totalDue, invoices: openRows({ totalDue, invoices: rows }) }];
 });
-const sameCustomer = (d: Rec, name: string, phone: string) =>
+export const sameCustomer = (d: Rec, name: string, phone: string) =>
   (d.customerName || '').trim().toLowerCase() === (name || '').trim().toLowerCase() && (d.phone || 'N/A') === (phone || 'N/A');
 const openDueOf = (list: Rec[], inv: Rec): { entry?: Rec; open: number } => {
   const entry = list.find(d => (d.invoices || []).some((i: Rec) => i.invoiceId === inv.invoiceId))
@@ -347,6 +348,25 @@ export const applyDeleteExpense = (b: Books, id: any): Books => {
   return { ...b, expenses: b.expenses.filter(e => e !== old), cash: old.transactionId ? b.cash.filter(c => c.transactionId !== old.transactionId) : b.cash };
 };
 
+// ── CASH BOX ─────────────────────────────────────────────────
+/** Somebody counted the money: the box holds exactly this now (see lib/carry.ts). */
+export const applyCashCount = (b: Books, x: { counted: number; by?: string; at?: string }): Books => {
+  const at = x.at || new Date().toISOString(), balance = r2(x.counted);
+  if (!(balance >= 0)) throw new Error('BAD_AMOUNT');
+  return { ...b, cash: [{ ledgerId: `CASH-COUNT-${tag()}`, transactionId: `TXN-COUNT-${tag()}`, type: 'CASH_COUNT', direction: 'IN', amount: 0, balance, by: x.by || '', paymentMethod: 'Cash', timestamp: at, dateString: displayDate(new Date(at)) }, ...b.cash] };
+};
+/** The owner takes money home or to the bank, or puts change into the box. No income, no expense. */
+export const applyCashMove = (b: Books, x: { amount: number; direction: 'IN' | 'OUT'; note?: string; by?: string; at?: string }): Books => {
+  const at = x.at || new Date().toISOString(), amount = r2(x.amount);
+  if (amount <= 0) throw new Error('BAD_AMOUNT');
+  return { ...b, cash: [{ ledgerId: `CASH-MOVE-${tag()}`, transactionId: `TXN-MOVE-${tag()}`, type: 'BOX_MOVE', direction: x.direction, amount, note: x.note || '', by: x.by || '', paymentMethod: 'Cash', timestamp: at, dateString: displayDate(new Date(at)) }, ...b.cash] };
+};
+const BOX_ONLY = new Set(['CASH_COUNT', 'BOX_MOVE']);
+/** Records about the box itself; they do not belong to a sale, a payment or an expense. */
+export const isBoxOnly = (c: Rec): boolean => BOX_ONLY.has(c.type);
+export const applyDeleteBoxEntry = (b: Books, ledgerId: string): Books =>
+  b.cash.some(c => c.ledgerId === ledgerId && isBoxOnly(c)) ? { ...b, cash: b.cash.filter(c => c.ledgerId !== ledgerId || !isBoxOnly(c)) } : b;
+
 // ── STOCK IN / INVENTORY ─────────────────────────────────────
 const addName = (list: string[], name: string) => !name || list.some(n => n.toLowerCase() === name.toLowerCase()) ? list : [...list, name];
 const addMeta = (list: Rec[], meta: Rec) => list.some(m => m.name.toLowerCase() === meta.name.toLowerCase())
@@ -391,7 +411,7 @@ export const applyPurchase = (b: Books, x: { company: string; items: Rec[]; paid
 const purchaseCash = (transactionId: string, company: string, amount: number, at: string): Rec => ({
   ledgerId: `CASH-PUR-${tag()}`, transactionId, customer: company, amount, type: 'PURCHASE_PAYMENT', direction: 'OUT', paymentMethod: 'Cash', timestamp: at, dateString: displayDate(new Date(at)),
 });
-const sameName = (a: string, b: string) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+export const sameName = (a: string, b: string) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
 /** What the shop still owes to a company. */
 export const supplierDue = (b: Pick<Books, 'purchases'>, company: string): number =>
   r2(sum(b.purchases, p => sameName(p.companyName, company) ? p.due : 0));
@@ -408,7 +428,7 @@ export const applySupplierPayment = (b: Books, x: { company: string; amount: num
     if (!sameName(p.companyName, x.company) || !(p.due > 0)) continue;
     const cut = Math.min(left, p.due);
     left = r2(left - cut);
-    purchases[i] = { ...p, paid: r2((p.paid || 0) + cut), due: r2(p.due - cut), cashPaid: r2((p.cashPaid || 0) + (x.fromCash ? cut : 0)) };
+    purchases[i] = { ...p, paid: r2((p.paid || 0) + cut), due: r2(p.due - cut), cashPaid: r2((p.cashPaid || 0) + (x.fromCash ? cut : 0)), paidLater: r2((p.paidLater || 0) + cut) };
   }
   return {
     ...b, purchases,
@@ -471,6 +491,9 @@ const APPLY: Record<string, (b: Books, x: any, at: string) => Books> = {
   purchase: (b, x, at) => applyPurchase(b, { ...x, at }),
   deletePurchases: (b, x, at) => applyDeletePurchases(b, x.ids, x.takeBack, at),
   supplierPayment: (b, x, at) => applySupplierPayment(b, { ...x, at }),
+  cashCount: (b, x, at) => applyCashCount(b, { ...x, at }),
+  cashMove: (b, x, at) => applyCashMove(b, { ...x, at }),
+  deleteBoxEntry: (b, x) => applyDeleteBoxEntry(b, x.ledgerId),
   newProduct: (b, x) => applyNewProduct(b, x),
   editMedicines: (b, x, at) => applyMedicineEdits(b, x.edits, at, x.note),
   deleteMedicine: (b, x) => applyDeleteMedicine(b, x.id),
@@ -488,7 +511,7 @@ export const applyOp = (b: Books, op: Op): Books => {
 export const checkBooks = (b: Books) => {
   const saleCash = r2(sum(b.invoices, cashAtSale)), collected = r2(sum(b.dueLog, l => l.amount));
   const refunds = r2(sum(b.invoices, cashRefundOf)), expenses = r2(sum(b.expenses, e => e.amount)), bought = r2(sum(b.purchases, p => p.cashPaid));
-  const ledger = r2(sum(b.cash, c => c.direction === 'IN' ? c.amount : -c.amount));
+  const ledger = r2(sum(b.cash, c => isBoxOnly(c) ? 0 : c.direction === 'IN' ? c.amount : -c.amount));
   const created = r2(sum(b.invoices, i => Math.max(0, i.due || 0)));
   const adjusted = r2(sum(b.payments, p => p.paymentType === 'DUE_ADJUSTMENT' ? p.amount : 0));
   const listed = r2(sum(b.dueList, d => d.totalDue));

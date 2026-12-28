@@ -2,13 +2,17 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Icon } from '../icons';
 import React from 'react';
+import { AccountPage } from '../Carry';
 import { More, PrintRows } from '../shared';
 import type { Shop } from '../useShop';
 
 export default function DueList({ shop }: { shop: Shop }) {
   const { openNewDue, t, totalDueFromCustomers, currencySymbol, dueSearch, dueList, posPrintReport, setDueSearch, setDuePaymentModal, setDuePayAmount, setDueAdd, setDueAddAmount, setDueAddNote, openEdit, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress } = shop;
+  const [open, setOpen] = React.useState<any>(null);
+  const show = (due: any) => { setOpen(due); openEdit(() => setOpen(null)); };
   return (
     <div className="p-4 rounded-xl border print:p-0 print:border-none print:bg-transparent print:rounded-none bg-surface border-line">
+      {open && <AccountPage shop={shop} customer={open} close={() => setOpen(null)} />}
       <div className="flex items-center justify-between mb-3 flex-wrap gap-2 print:hidden">
         <h3 className="text-base font-semibold text-ink">{t("Customer Due List", "গ্রাহকের বাকি তালিকা")}</h3>
         <div className="flex items-center gap-3 flex-wrap">
@@ -90,9 +94,10 @@ export default function DueList({ shop }: { shop: Shop }) {
                         </td>
                         <td data-l={t("Total Due", "মোট বাকি")} className="p-2.5 text-right tnum font-semibold text-bad text-sm">{due.totalDue.toFixed(1)} {currencySymbol}</td>
                         <td className="p-2.5 text-center k-act">
+                          <div className="flex gap-1.5 justify-center"><button onClick={() => show(due)} className="btn btn-sm"><Icon name="khata" /> {t("Account", "হিসাব")}</button>
                           <button onClick={() => { setDuePaymentModal(due); setDuePayAmount(""); openEdit(() => setDuePaymentModal(null)); }} className="btn btn-sm">
                             <Icon name="collect" /> {t("Collect Payment", "পরিশোধ নিন")}
-                          </button>
+                          </button></div>
                         </td>
                       </tr>
                     )}</More>
