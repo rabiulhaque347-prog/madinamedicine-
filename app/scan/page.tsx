@@ -11,5 +11,5 @@ export const metadata: Metadata = {
   icons: { apple: '/scan-192.png' },
   appleWebApp: { capable: true, title: 'Madina Camera' },
 };
-export const viewport: Viewport = { themeColor: '#052e27', width: 'device-width', initialScale: 1, viewportFit: 'cover' };
+export const viewport: Viewport = { themeColor: '#090a10', width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 export default function Page() { return <Scanner className={font.className} />; }

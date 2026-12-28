@@ -6,7 +6,7 @@ import { shopDay, totals, makeOp, cashAtSale, cashRefundOf, r2, recordDay, apply
 import { start, transact, dispatch, getBooks, forgetDevice, exportAll, importAll, waitingCount } from '../../lib/store';
 import { answerPhone, finishRx, type Rx } from '../../lib/inbox';
 import { authCall, wasSecure, whoAmI } from '../../lib/auth';
-import { getSharedAudioContext, createSound, initialMedicineCompanies, initialMedicineNamesList, genId, txId, themeStyles } from './shared';
+import { getSharedAudioContext, createSound, initialMedicineCompanies, initialMedicineNamesList, genId, txId } from './shared';
 import { AiToolbox, aiRefFor, aiResolveMed } from './ai';
 
 /** All state and actions of the shop. The screens only draw what this returns. */
@@ -527,7 +527,7 @@ export function useShop() {
   // separate from the content-visibility paint optimization already in
   // place. Paging caps that to a fixed row count regardless of stock size.
   const [invPage, setInvPage] = useState(1);
-  const INV_PAGE_SIZE = 50;
+  const INV_PAGE_SIZE = 25;
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchInvoiceQuery, setSearchInvoiceQuery] = useState("");
 
@@ -652,7 +652,7 @@ export function useShop() {
     const listener = (_pending: number, hasFailure: boolean) => {
       if (hasFailure) {
         setSyncStatus('offline');
-        addToast(t("❌ Couldn't save — check your internet connection!", "❌ সেভ হয়নি — ইন্টারনেট সংযোগ চেক করুন!"), 'error');
+        addToast(t("Couldn't save — check your internet connection!", "সেভ হয়নি — ইন্টারনেট সংযোগ চেক করুন!"), 'error');
       }
     };
     saveListeners.add(listener);
@@ -689,12 +689,10 @@ export function useShop() {
     }
 
     // Device-local preferences (not synced across devices)
-    const savedDark = localStorage.getItem('madina_v7_dark');
-    const savedTheme = localStorage.getItem('madina_v7_theme');
+    const savedTheme = localStorage.getItem('madina_v8_theme');
     const savedSound = localStorage.getItem('madina_v7_sound');
     const savedLang = localStorage.getItem('madina_v7_language');
-    if (savedTheme) setThemeMode(savedTheme === 'dark' ? 'dark' : 'light');
-    else if (savedDark) setThemeMode(JSON.parse(savedDark) ? 'dark' : 'light');
+    setThemeMode(savedTheme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
     if (savedSound !== null) setSoundEnabled(JSON.parse(savedSound));
     if (savedLang) setLanguage(savedLang as any);
 
@@ -760,14 +758,14 @@ export function useShop() {
       onError: (op, message) => {
         playSound('error');
         addToast(op.kind === 'return' && message === 'ALREADY_RETURNED'
-          ? t("⚠️ That invoice was already returned on another device. Nothing was counted twice.", "⚠️ ওই রশিদটি অন্য ডিভাইসে আগেই ফেরত হয়েছে। দুইবার হিসাব হয়নি।")
-          : t(`⚠️ One change could not be saved because another device changed the same record (${op.kind}). Please check it.`, `⚠️ একটি পরিবর্তন সেভ হয়নি, কারণ অন্য ডিভাইসে একই তথ্য বদলেছে (${op.kind})। একবার দেখে নিন।`), 'error');
+          ? t("That invoice was already returned on another device. Nothing was counted twice.", "ওই রশিদটি অন্য ডিভাইসে আগেই ফেরত হয়েছে। দুইবার হিসাব হয়নি।")
+          : t(`One change could not be saved because another device changed the same record (${op.kind}). Please check it.`, `একটি পরিবর্তন সেভ হয়নি, কারণ অন্য ডিভাইসে একই তথ্য বদলেছে (${op.kind})। একবার দেখে নিন।`), 'error');
       },
       onStatus: (waiting, offline) => {
         setPendingSaveCount(waiting);
         if (offline) {
           setSyncStatus('offline');
-          if (!wasOffline) addToast(t("📴 No internet. Your work is kept on this device and will be saved by itself.", "📴 ইন্টারনেট নেই। আপনার কাজ এই ডিভাইসে জমা আছে, লাইন এলে নিজে নিজে সেভ হবে।"), 'info');
+          if (!wasOffline) addToast(t("No internet. Your work is kept on this device and will be saved by itself.", "ইন্টারনেট নেই। আপনার কাজ এই ডিভাইসে জমা আছে, লাইন এলে নিজে নিজে সেভ হবে।"), 'info');
         } else setSyncStatus(waiting ? 'syncing' : 'synced');
         wasOffline = offline;
       },
@@ -877,7 +875,7 @@ export function useShop() {
 
   useEffect(() => {
     if (showSuccessAlert) {
-      const timer = setTimeout(() => setShowSuccessAlert(false), 20000);
+      const timer = setTimeout(() => setShowSuccessAlert(false), 7000);
       return () => clearTimeout(timer);
     }
   }, [showSuccessAlert]);
@@ -966,7 +964,7 @@ export function useShop() {
       const code = String(Math.floor(100000 + Math.random() * 900000)); // 6-digit
       const expiresAt = Date.now() + 5 * 60 * 1000; // 5 minutes
       const roleLabel = loginRole === "admin" ? "Admin" : "Staff";
-      const text = `🔐 ${pharmacyName}\n${roleLabel} password reset code:\n${code}\n\nThis code expires in 5 minutes. If you didn't request this, ignore this message.`;
+      const text = ` ${pharmacyName}\n${roleLabel} password reset code:\n${code}\n\nThis code expires in 5 minutes. If you didn't request this, ignore this message.`;
 
       const tgRes = await fetchWithTimeout(
         `https://api.telegram.org/bot${telegramBotToken.trim()}/sendMessage`,
@@ -1089,7 +1087,7 @@ export function useShop() {
       // believe the app is locked for Admin/Staff when the cloud write never
       // actually went through (e.g. internet dropped at the wrong moment).
       setSystemLocked(!next);
-      alert(t("❌ Could not save — check your internet connection and try again.", "❌ সংরক্ষণ করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"));
+      alert(t("Could not save — check your internet connection and try again.", "সংরক্ষণ করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"));
     }
   };
 
@@ -1097,9 +1095,9 @@ export function useShop() {
     setCreatorNotice(creatorNoticeInput);
     const ok = await cloudSet('madina_v7_creator_notice', creatorNoticeInput);
     if (ok) {
-      alert(t("✅ Notice saved! Admin & Staff will see it.", "✅ নোটিশ সংরক্ষিত হয়েছে! অ্যাডমিন ও স্টাফ এটি দেখতে পাবে।"));
+      alert(t("Notice saved! Admin & Staff will see it.", "নোটিশ সংরক্ষিত হয়েছে! অ্যাডমিন ও স্টাফ এটি দেখতে পাবে।"));
     } else {
-      alert(t("❌ Could not save — check your internet connection and try again.", "❌ সংরক্ষণ করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"));
+      alert(t("Could not save — check your internet connection and try again.", "সংরক্ষণ করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।"));
     }
   };
 
@@ -1235,7 +1233,7 @@ export function useShop() {
     }));
     setPurchaseCart([]); setPCompanyName(""); setPAmountPaid(""); setPBillNo("");
     playSound('save');
-    addToast(t(`✅ Purchase saved! ${count} medicines added.`, `✅ ক্রয় সংরক্ষিত! ${count} টি ওষুধ যোগ হয়েছে।`), 'success');
+    addToast(t(`Purchase saved! ${count} medicines added.`, `ক্রয় সংরক্ষিত! ${count} টি ওষুধ যোগ হয়েছে।`), 'success');
   };
 
   // ============================================================
@@ -1292,7 +1290,7 @@ export function useShop() {
     setNpBuyPrice(""); setNpSalePrice(""); setNpCategory("Tablet");
 
     playSound('save');
-    addToast(t(`✅ "${trimmedMed}" added! Go to Stock In to add quantity.`, `✅ "${trimmedMed}" যোগ হয়েছে! স্টক ইন থেকে পরিমাণ যোগ করুন।`), 'success');
+    addToast(t(`"${trimmedMed}" added! Go to Stock In to add quantity.`, `"${trimmedMed}" যোগ হয়েছে! স্টক ইন থেকে পরিমাণ যোগ করুন।`), 'success');
   };
 
   // ============================================================
@@ -1326,7 +1324,7 @@ export function useShop() {
     closeEdit();
     setEditingId(null);
     playSound('save');
-    addToast(t("✅ Medicine updated!", "✅ ওষুধ আপডেট হয়েছে!"), 'success');
+    addToast(t("Medicine updated!", "ওষুধ আপডেট হয়েছে!"), 'success');
   };
 
   const deleteMedicine = (id: number) => {
@@ -1462,7 +1460,7 @@ export function useShop() {
           expectedOutstandingDue, dueListTotal, diff: dueDiff, totalDueCreated, totalDueCollected
         });
       else
-        addIssue('INFO', 'Due', `Due balance reconciled. Outstanding: ${dueListTotal.toFixed(2)} ✓`, { dueListTotal });
+        addIssue('INFO', 'Due', `Due balance reconciled. Outstanding: ${dueListTotal.toFixed(2)} `, { dueListTotal });
 
       // Due collection log entries with excessive amounts
       const excessiveDueCollections = dueCLog.filter((d: any) => d.amount < 0);
@@ -1496,7 +1494,7 @@ export function useShop() {
       if (stockIssues.length > 0)
         addIssue('WARNING', 'Stock', `${stockIssues.length} medicine(s) have stock mismatch (movement chain vs current stock)`, { medicines: stockIssues });
       else if (medsArr.length > 0 && stockMovArr.length > 0)
-        addIssue('INFO', 'Stock', `Stock reconciled for all medicines with movement records ✓`);
+        addIssue('INFO', 'Stock', `Stock reconciled for all medicines with movement records `);
 
       // Check for stock movements without valid transaction
       const allTxnIds = new Set([
@@ -1819,7 +1817,7 @@ export function useShop() {
     // it — losing a unit of qty/stock.
     const originalMed = medicinesRef.current.find(m => m.id === med.id);
     if (!originalMed || originalMed.stock === 0) { playSound('error'); return alert(t("Out of stock!", "স্টক নেই!")); }
-    if (new Date(originalMed.expire) < new Date()) { playSound('error'); return alert(t("⚠️ This medicine is expired!", "⚠️ এই ওষুধটির মেয়াদ শেষ!")); }
+    if (new Date(originalMed.expire) < new Date()) { playSound('error'); return alert(t("This medicine is expired!", "এই ওষুধটির মেয়াদ শেষ!")); }
     playSound('add');
 
     setCart(prevCart => {
@@ -1849,7 +1847,7 @@ export function useShop() {
     ]);
     setMedicines(prev => prev.map(m => take.has(m.id) ? { ...m, stock: m.stock - take.get(m.id)! } : m));
     playSound('add');
-    addToast(t(`✅ ${take.size} medicines added to the cart`, `✅ ${take.size} টি ওষুধ কার্টে যোগ হয়েছে`), 'success');
+    addToast(t(` ${take.size} medicines added to the cart`, ` ${take.size} টি ওষুধ কার্টে যোগ হয়েছে`), 'success');
     setTimeout(() => document.getElementById('pos-cart')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 100);
   };
 
@@ -1866,7 +1864,7 @@ export function useShop() {
     setPBillNo(billNo); setShowSuggestions(false);
     navigateTab('procurement');
     playSound('add');
-    addToast(t(`✅ ${items.length} medicines are in the list. Check and press Save Purchase.`, `✅ ${items.length} টি ওষুধ তালিকায় এসেছে। দেখে "ক্রয় সংরক্ষণ" চাপুন।`), 'success');
+    addToast(t(` ${items.length} medicines are in the list. Check and press Save Purchase.`, ` ${items.length} টি ওষুধ তালিকায় এসেছে। দেখে "ক্রয় সংরক্ষণ" চাপুন।`), 'success');
   };
 
   const removeFromCart = useCallback((itemToRemove: any) => {
@@ -1893,7 +1891,7 @@ export function useShop() {
     const currentCartQty = parseInt(existingCartItem.qty) || 0;
     const currentTotalAvailable = originalMed.stock + currentCartQty;
 
-    if (parsedQty > currentTotalAvailable) { alert(t(`⚠️ Max available: ${currentTotalAvailable} pcs`, `⚠️ সর্বোচ্চ ${currentTotalAvailable} টি পাওয়া যাবে`)); return; }
+    if (parsedQty > currentTotalAvailable) { alert(t(`Max available: ${currentTotalAvailable} pcs`, `সর্বোচ্চ ${currentTotalAvailable} টি পাওয়া যাবে`)); return; }
 
     const stockDifference = parsedQty - currentCartQty;
     setMedicines(prevMeds => prevMeds.map(m => m.id === itemId ? { ...m, stock: m.stock - stockDifference } : m));
@@ -1904,7 +1902,7 @@ export function useShop() {
   const handleCheckoutIntent = () => {
     if (cart.length === 0) return alert(t("Cart is empty!", "কার্ট খালি!"));
     const hasEmptyQty = cart.some(item => item.qty === "" || item.qty === 0);
-    if (hasEmptyQty) return alert(t("⚠️ Please enter valid quantities!", "⚠️ সঠিক পরিমাণ দিন!"));
+    if (hasEmptyQty) return alert(t("Please enter valid quantities!", "সঠিক পরিমাণ দিন!"));
     // FIX: reset Cash Given AND Due together when the checkout modal opens,
     // so an untouched (empty) Cash Given field always means "customer paid
     // nothing" and the Due field correctly shows the full grand total as
@@ -1934,8 +1932,8 @@ export function useShop() {
     const discountPercent = currentSubTotal > 0 ? (activeDiscountAmount / currentSubTotal) * 100 : 0;
     if (discountPercent > 10) {
       alert(t(
-        "❌ Discount cannot exceed 10%! Please reduce the discount to proceed.",
-        "❌ ছাড় সর্বোচ্চ ১০% এর বেশি দেওয়া যাবে না! বিক্রয় করতে ছাড় কমান।"
+        "Discount cannot exceed 10%! Please reduce the discount to proceed.",
+        "ছাড় সর্বোচ্চ ১০% এর বেশি দেওয়া যাবে না! বিক্রয় করতে ছাড় কমান।"
       ));
       return;
     }
@@ -1943,7 +1941,7 @@ export function useShop() {
     const short = cart.filter(item => (parseInt(item.qty) || 0) > (books.meds.find(m => m.id === item.id)?.stock ?? 0));
     if (short.length) {
       playSound('error');
-      alert(t(`⚠️ Not enough stock left:\n\n${short.map(i => i.name).join('\n')}`, `⚠️ পর্যাপ্ত স্টক নেই:\n\n${short.map(i => i.name).join('\n')}`));
+      alert(t(`Not enough stock left:\n\n${short.map(i => i.name).join('\n')}`, `পর্যাপ্ত স্টক নেই:\n\n${short.map(i => i.name).join('\n')}`));
       return;
     }
     const cash = parseFloat(cashReceived) || 0;
@@ -1987,7 +1985,7 @@ export function useShop() {
   const handleReturnItemQtyChange = (itemId: number, maxQty: number, value: string) => {
     const parsed = parseInt(value) || 0;
     if (parsed < 0) return;
-    if (parsed > maxQty) { alert(t(`⚠️ Cannot return more than ${maxQty} pcs!`, `⚠️ সর্বোচ্চ ${maxQty} টি ফেরত দেওয়া যাবে!`)); return; }
+    if (parsed > maxQty) { alert(t(`Cannot return more than ${maxQty} pcs!`, `সর্বোচ্চ ${maxQty} টি ফেরত দেওয়া যাবে!`)); return; }
     setReturnItemsQuantities({ ...returnItemsQuantities, [itemId]: parsed });
   };
 
@@ -1995,7 +1993,7 @@ export function useShop() {
     const inv = selectedInvoiceForReturn;
     if (!inv) return;
     if (!Object.values(returnItemsQuantities).some((q: any) => q > 0)) {
-      alert(t("⚠️ Please select at least 1 quantity to return!", "⚠️ কমপক্ষে ১টি পরিমাণ নির্বাচন করুন!"));
+      alert(t("Please select at least 1 quantity to return!", "কমপক্ষে ১টি পরিমাণ নির্বাচন করুন!"));
       return;
     }
     try {
@@ -2009,14 +2007,14 @@ export function useShop() {
         setStoreCredit({ customer: inv.customer, amount: toCustomer });
         setCustomerName(inv.customer);
         setCustomerPhone(inv.phone === "N/A" ? "" : inv.phone);
-        addToast(t(`💳 Store credit of ${toCustomer.toFixed(2)} ${currencySymbol} is ready for this customer's next bill.`, `💳 ${toCustomer.toFixed(2)} ${currencySymbol} স্টোর ক্রেডিট এই গ্রাহকের পরের বিলে কাটা যাবে।`) + dueText, 'success');
+        addToast(t(`Store credit of ${toCustomer.toFixed(2)} ${currencySymbol} is ready for this customer's next bill.`, ` ${toCustomer.toFixed(2)} ${currencySymbol} স্টোর ক্রেডিট এই গ্রাহকের পরের বিলে কাটা যাবে।`) + dueText, 'success');
         navigateTab("pos");
       } else {
-        addToast(t(`✅ Returned. Give back ${toCustomer.toFixed(2)} ${currencySymbol} cash.`, `✅ ফেরত হয়েছে। গ্রাহককে নগদ দিন ${toCustomer.toFixed(2)} ${currencySymbol}।`) + dueText, 'success');
+        addToast(t(`Returned. Give back ${toCustomer.toFixed(2)} ${currencySymbol} cash.`, `ফেরত হয়েছে। গ্রাহককে নগদ দিন ${toCustomer.toFixed(2)} ${currencySymbol}।`) + dueText, 'success');
       }
       playSound('success');
     } catch {
-      alert(t("⚠️ This invoice has already been marked as returned. No changes were made.", "⚠️ এই ইনভয়েসটি ইতিমধ্যে ফেরত হিসেবে চিহ্নিত করা হয়েছে। কোনো পরিবর্তন হয়নি।"));
+      alert(t("This invoice has already been marked as returned. No changes were made.", "এই ইনভয়েসটি ইতিমধ্যে ফেরত হিসেবে চিহ্নিত করা হয়েছে। কোনো পরিবর্তন হয়নি।"));
     }
     setShowReturnModal(false);
     setSelectedInvoiceForReturn(null);
@@ -2031,7 +2029,7 @@ export function useShop() {
     if (amount <= 0) { alert(t("Please enter a valid amount!", "সঠিক পরিমাণ দিন!")); return; }
     const total = getBooks().dueList.find(d => d.id === duePaymentModal.id)?.totalDue ?? 0;
     if (total <= 0) {
-      alert(t("⚠️ This due has already been fully paid (possibly on another device). No changes were made.", "⚠️ এই বাকি ইতিমধ্যে সম্পূর্ণ পরিশোধ করা হয়েছে (সম্ভবত অন্য ডিভাইসে)। কোনো পরিবর্তন হয়নি।"));
+      alert(t("This due has already been fully paid (possibly on another device). No changes were made.", "এই বাকি ইতিমধ্যে সম্পূর্ণ পরিশোধ করা হয়েছে (সম্ভবত অন্য ডিভাইসে)। কোনো পরিবর্তন হয়নি।"));
       setDuePaymentModal(null); setDuePayAmount("");
       return;
     }
@@ -2039,7 +2037,7 @@ export function useShop() {
     dispatch(makeOp('duePayment', { dueId: duePaymentModal.id, amount, transactionId: txId('DUE-') }));
     setDuePaymentModal(null); setDuePayAmount("");
     playSound('success');
-    addToast(t(`✅ Payment of ${amount.toFixed(2)} ${currencySymbol} recorded!`, `✅ ${amount.toFixed(2)} ${currencySymbol} পরিশোধ নথিভুক্ত হয়েছে!`), 'success');
+    addToast(t(`Payment of ${amount.toFixed(2)} ${currencySymbol} recorded!`, ` ${amount.toFixed(2)} ${currencySymbol} পরিশোধ নথিভুক্ত হয়েছে!`), 'success');
   };
 
   // ============================================================
@@ -2058,7 +2056,7 @@ export function useShop() {
     if (amount <= 0) { alert(t("Please enter a valid amount!", "সঠিক পরিমাণ দিন!")); return; }
     dispatch(makeOp('addDue', { dueId: dueAdd.id, customer, phone, amount, note: dueAddNote, transactionId: txId('KHATA-') }));
     playSound('save');
-    addToast(t(`✅ ${amount.toFixed(2)} ${currencySymbol} added to ${customer}'s due`, `✅ ${customer}-এর বাকিতে ${amount.toFixed(2)} ${currencySymbol} যোগ হয়েছে`), 'success');
+    addToast(t(` ${amount.toFixed(2)} ${currencySymbol} added to ${customer}'s due`, ` ${customer}-এর বাকিতে ${amount.toFixed(2)} ${currencySymbol} যোগ হয়েছে`), 'success');
     setDueAdd(null); setDueAddAmount(""); setDueAddNote("");
   };
 
@@ -2069,7 +2067,7 @@ export function useShop() {
     if (amount > due) return alert(t(`Only ${due.toFixed(2)} is owed to this company.`, `এই কোম্পানির দেনা ${due.toFixed(2)} টাকা।`));
     dispatch(makeOp('supplierPayment', { company: supplierPay.company, amount, fromCash: paidFromDrawer, transactionId: txId('SUP-') }));
     playSound('save');
-    addToast(t(`✅ Paid ${amount.toFixed(1)} to ${supplierPay.company}`, `✅ ${supplierPay.company}-কে ${amount.toFixed(1)} টাকা পরিশোধ`), 'success');
+    addToast(t(`Paid ${amount.toFixed(1)} to ${supplierPay.company}`, ` ${supplierPay.company}-কে ${amount.toFixed(1)} টাকা পরিশোধ`), 'success');
     setSupplierPay(null); setSupplierPayAmount("");
   };
 
@@ -2098,7 +2096,7 @@ export function useShop() {
 
     dispatch(makeOp('expense', { id: editingExpenseId ?? undefined, category: finalCategory, amount: amt, note: expenseNote, paymentMethod: expensePaymentMethod }));
     playSound(editingExpenseId !== null ? 'save' : 'add');
-    if (editingExpenseId !== null) addToast(t("✅ Expense updated!", "✅ খরচ আপডেট হয়েছে!"), 'success');
+    if (editingExpenseId !== null) addToast(t("Expense updated!", "খরচ আপডেট হয়েছে!"), 'success');
     resetExpenseForm();
   };
 
@@ -2136,7 +2134,7 @@ export function useShop() {
     e.preventDefault();
     setCredentialsUnlockError("");
     if (currentUserRole !== "ADMIN") {
-      const msg = t("❌ Only the Admin account can manage Admin & Staff credentials!", "❌ শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট অ্যাডমিন ও স্টাফের লগইন তথ্য পরিবর্তন করতে পারবে!");
+      const msg = t("Only the Admin account can manage Admin & Staff credentials!", "শুধুমাত্র অ্যাডমিন অ্যাকাউন্ট অ্যাডমিন ও স্টাফের লগইন তথ্য পরিবর্তন করতে পারবে!");
       setCredentialsUnlockError(msg);
       alert(msg);
       setCurrentPassCheck("");
@@ -2145,12 +2143,12 @@ export function useShop() {
     // Trim to avoid invisible leading/trailing spaces (common with mobile
     // keyboards / autofill) silently causing a mismatch.
     if (currentPassCheck.trim() === "") {
-      setCredentialsUnlockError(t("⚠️ Please type your Admin password first.", "⚠️ আগে আপনার অ্যাডমিন পাসওয়ার্ড টাইপ করুন।"));
+      setCredentialsUnlockError(t("Please type your Admin password first.", "আগে আপনার অ্যাডমিন পাসওয়ার্ড টাইপ করুন।"));
       return;
     }
     if (secureRef.current) {
       const x = await authCall('unlock', { password: currentPassCheck });
-      if (x.error) { setCredentialsUnlockError(x.error === 'WRONG' ? t("❌ Wrong current password!", "❌ ভুল পাসওয়ার্ড!") : t("Could not reach the server. Try again.", "সার্ভারে পৌঁছানো যায়নি। আবার চেষ্টা করুন।")); return; }
+      if (x.error) { setCredentialsUnlockError(x.error === 'WRONG' ? t("Wrong current password!", "ভুল পাসওয়ার্ড!") : t("Could not reach the server. Try again.", "সার্ভারে পৌঁছানো যায়নি। আবার চেষ্টা করুন।")); return; }
       // Passwords are only stored as hashes: the boxes stay empty, and an empty box keeps the old value.
       setNewUsernameInput(x.admin_user); setNewStaffUsernameInput(x.staff_user); setNewTelegramChatIdInput(x.telegram_chat_id);
       setNewPasswordInput(""); setNewStaffPasswordInput(""); setNewTelegramBotTokenInput("");
@@ -2172,7 +2170,7 @@ export function useShop() {
       setCurrentPassCheck("");
       setCredentialsUnlockError("");
     } else {
-      const msg = t("❌ Wrong current password!", "❌ ভুল পাসওয়ার্ড!");
+      const msg = t("Wrong current password!", "ভুল পাসওয়ার্ড!");
       setCredentialsUnlockError(msg);
       alert(msg);
       setCurrentPassCheck("");
@@ -2187,13 +2185,13 @@ export function useShop() {
         password: currentPassCheck, admin_user: newUsernameInput.trim(), admin_pass: newPasswordInput, staff_user: newStaffUsernameInput.trim(), staff_pass: newStaffPasswordInput,
         telegram_bot_token: newTelegramBotTokenInput.trim(), telegram_chat_id: newTelegramChatIdInput.trim(),
       });
-      if (x.error) { alert(t("❌ Could not save. Your old login still works.", "❌ সংরক্ষণ হয়নি। আগের লগইন চালু আছে।")); return; }
+      if (x.error) { alert(t("Could not save. Your old login still works.", "সংরক্ষণ হয়নি। আগের লগইন চালু আছে।")); return; }
       setCurrentPassCheck(""); setIsCredentialsFormUnlocked(false);
-      alert(t("✅ Saved! Other devices must sign in again if a password changed.", "✅ সংরক্ষিত! পাসওয়ার্ড বদলালে অন্য ডিভাইসে আবার লগইন করতে হবে।"));
+      alert(t("Saved! Other devices must sign in again if a password changed.", "সংরক্ষিত! পাসওয়ার্ড বদলালে অন্য ডিভাইসে আবার লগইন করতে হবে।"));
       return;
     }
     if (!newUsernameInput.trim() || !newPasswordInput.trim() || !newStaffUsernameInput.trim() || !newStaffPasswordInput.trim()) {
-      alert(t("⚠️ Fields cannot be empty!", "⚠️ ফিল্ড খালি রাখা যাবে না!"));
+      alert(t("Fields cannot be empty!", "ফিল্ড খালি রাখা যাবে না!"));
       return;
     }
     setAdminUsername(newUsernameInput);
@@ -2212,9 +2210,9 @@ export function useShop() {
     ]);
     if (results.every(ok => ok)) {
       setIsCredentialsFormUnlocked(false);
-      alert(t("✅ Credentials updated!", "✅ লগইন তথ্য আপডেট হয়েছে!"));
+      alert(t("Credentials updated!", "লগইন তথ্য আপডেট হয়েছে!"));
     } else {
-      alert(t("❌ Could not save — check your internet connection and try again. Your old credentials are still active.", "❌ সংরক্ষণ করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন। আপনার পুরাতন লগইন তথ্যই সক্রিয় আছে।"));
+      alert(t("Could not save — check your internet connection and try again. Your old credentials are still active.", "সংরক্ষণ করা যায়নি — ইন্টারনেট সংযোগ পরীক্ষা করে আবার চেষ্টা করুন। আপনার পুরাতন লগইন তথ্যই সক্রিয় আছে।"));
     }
   };
 
@@ -2235,19 +2233,19 @@ export function useShop() {
     if (typeof window !== 'undefined') {
       localStorage.setItem('madina_v7_logo', settingsLogo);
     }
-    alert(t("✅ Website info saved!", "✅ ওয়েবসাইট তথ্য সংরক্ষিত!"));
+    alert(t("Website info saved!", "ওয়েবসাইট তথ্য সংরক্ষিত!"));
   };
 
   const handleToggleTheme = (mode: boolean) => {
     // legacy boolean toggle kept for header button
     const newTheme = mode ? 'dark' : 'light';
     setThemeMode(newTheme);
-    localStorage.setItem('madina_v7_theme', newTheme);
+    localStorage.setItem('madina_v8_theme', newTheme);
   };
 
   const handleSetTheme = (theme: string) => {
     setThemeMode(theme);
-    localStorage.setItem('madina_v7_theme', theme);
+    localStorage.setItem('madina_v8_theme', theme);
   };
 
   const handleUpdateAdvancedConfig = (currency: string, vat: string, threshold: string, footer: string) => {
@@ -2267,22 +2265,22 @@ export function useShop() {
   };
 
   const resetDatabase = async () => {
-    const confirmPass = prompt(t("⚠️ Enter Admin Password to Factory Reset:", "⚠️ ফ্যাক্টরি রিসেটের জন্য পাসওয়ার্ড দিন:"));
-    if (secureRef.current ? !confirmPass || (await authCall('unlock', { password: confirmPass })).error : confirmPass !== adminPassword) return alert(t("❌ Authentication Failed!", "❌ পাসওয়ার্ড ভুল!"));
+    const confirmPass = prompt(t("Enter Admin Password to Factory Reset:", "ফ্যাক্টরি রিসেটের জন্য পাসওয়ার্ড দিন:"));
+    if (secureRef.current ? !confirmPass || (await authCall('unlock', { password: confirmPass })).error : confirmPass !== adminPassword) return alert(t("Authentication Failed!", "পাসওয়ার্ড ভুল!"));
     const confirmText = prompt(t(
-      "⚠️ THIS WILL DELETE ALL DATA FROM FIREBASE AND ALL DEVICES PERMANENTLY!\nType RESET to confirm:",
-      "⚠️ এটি Firebase সহ সকল ডিভাইস থেকে সব তথ্য চিরতরে মুছে ফেলবে!\nনিশ্চিত করতে RESET লিখুন:"
+      "THIS WILL DELETE ALL DATA FROM FIREBASE AND ALL DEVICES PERMANENTLY!\nType RESET to confirm:",
+      "এটি Firebase সহ সকল ডিভাইস থেকে সব তথ্য চিরতরে মুছে ফেলবে!\nনিশ্চিত করতে RESET লিখুন:"
     ));
-    if (confirmText !== "RESET") return alert(t("❌ Reset cancelled.", "❌ রিসেট বাতিল।"));
-    if (confirm(t("⚠️ FINAL WARNING: Delete ALL data from ALL devices forever?", "⚠️ শেষ সতর্কতা: সকল ডিভাইস থেকে চিরতরে সব মুছবেন?"))) {
+    if (confirmText !== "RESET") return alert(t("Reset cancelled.", "রিসেট বাতিল।"));
+    if (confirm(t("FINAL WARNING: Delete ALL data from ALL devices forever?", "শেষ সতর্কতা: সকল ডিভাইস থেকে চিরতরে সব মুছবেন?"))) {
       try {
         await transact(() => ({ ...emptyBooks(), companies: initialMedicineCompanies, medNames: initialMedicineNamesList }));
       } catch {
-        return alert(t("❌ Reset failed. Check your internet and try again.", "❌ রিসেট হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"));
+        return alert(t("Reset failed. Check your internet and try again.", "রিসেট হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"));
       }
       forgetDevice();
       // Only device-local preferences live in localStorage now — keep those, clear the rest.
-      const keysToKeep = ['madina_device', 'madina_v7_dark', 'madina_v7_theme', 'madina_v7_sound', 'madina_v7_language'];
+      const keysToKeep = ['madina_device', 'madina_v7_dark', 'madina_v8_theme', 'madina_v7_sound', 'madina_v7_language'];
       const allKeys = Object.keys(localStorage);
       for (const k of allKeys) {
         if (!keysToKeep.includes(k)) localStorage.removeItem(k);
@@ -2319,7 +2317,7 @@ export function useShop() {
       cloudSet('madina_v7_footer', 'ধন্যবাদ, আবার আসবেন!');
 
       setIsLoggedIn(false);
-      alert(t("✅ System reset successful!", "✅ সিস্টেম রিসেট সম্পন্ন!"));
+      alert(t("System reset successful!", "সিস্টেম রিসেট সম্পন্ন!"));
     }
   };
 
@@ -2454,7 +2452,7 @@ export function useShop() {
     try {
       const snapshot = await buildBackupSnapshot();
       if (!snapshot) {
-        addToast(t("❌ No internet — can't read data from cloud!", "❌ ইন্টারনেট নেই — ক্লাউড থেকে তথ্য পড়া যাচ্ছে না!"), 'error');
+        addToast(t("No internet — can't read data from cloud!", "ইন্টারনেট নেই — ক্লাউড থেকে তথ্য পড়া যাচ্ছে না!"), 'error');
         setIsBackingUp(false);
         return;
       }
@@ -2479,9 +2477,9 @@ export function useShop() {
       setLastBackupTime(nowStr);
       localStorage.setItem('madina_v7_last_backup', nowStr);
       playSound('save');
-      addToast(t(`✅ Backup downloaded: ${filename}`, `✅ ব্যাকআপ ডাউনলোড হয়েছে: ${filename}`), 'success');
+      addToast(t(`Backup downloaded: ${filename}`, `ব্যাকআপ ডাউনলোড হয়েছে: ${filename}`), 'success');
     } catch {
-      addToast(t("❌ Backup failed! Try again.", "❌ ব্যাকআপ ব্যর্থ হয়েছে!"), 'error');
+      addToast(t("Backup failed! Try again.", "ব্যাকআপ ব্যর্থ হয়েছে!"), 'error');
     }
     setIsBackingUp(false);
   };
@@ -2492,14 +2490,14 @@ export function useShop() {
   // /madina_data. Creating a backup is always read-only from the live DB.
   const handleFirebaseBackup = async () => {
     if (!isFirebaseConfigured()) {
-      addToast(t("⚠️ Firebase not configured!", "⚠️ Firebase সেটআপ করা নেই!"), 'error');
+      addToast(t("Firebase not configured!", "Firebase সেটআপ করা নেই!"), 'error');
       return;
     }
     setIsBackingUp(true);
     try {
       const snapshot = await buildBackupSnapshot();
       if (!snapshot) {
-        addToast(t("❌ No internet or Firebase error!", "❌ ইন্টারনেট নেই বা Firebase সমস্যা!"), 'error');
+        addToast(t("No internet or Firebase error!", "ইন্টারনেট নেই বা Firebase সমস্যা!"), 'error');
         setIsBackingUp(false);
         return;
       }
@@ -2512,12 +2510,12 @@ export function useShop() {
         setLastBackupTime(nowStr);
         localStorage.setItem('madina_v7_last_backup', nowStr);
         playSound('save');
-        addToast(t("☁️ Backup saved to Firebase cloud!", "☁️ Firebase ক্লাউডে ব্যাকআপ সংরক্ষিত!"), 'success');
+        addToast(t("Backup saved to Firebase cloud!", "Firebase ক্লাউডে ব্যাকআপ সংরক্ষিত!"), 'success');
       } else {
-        addToast(t("❌ Firebase backup failed!", "❌ Firebase ব্যাকআপ ব্যর্থ!"), 'error');
+        addToast(t("Firebase backup failed!", "Firebase ব্যাকআপ ব্যর্থ!"), 'error');
       }
     } catch {
-      addToast(t("❌ No internet or Firebase error!", "❌ ইন্টারনেট নেই বা Firebase সমস্যা!"), 'error');
+      addToast(t("No internet or Firebase error!", "ইন্টারনেট নেই বা Firebase সমস্যা!"), 'error');
     }
     setIsBackingUp(false);
   };
@@ -2537,17 +2535,17 @@ export function useShop() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (waitingCount() > 0) {
-      alert(t("⚠️ Some work is still being saved. Wait until it is finished, then restore.", "⚠️ কিছু কাজ এখনো সেভ হচ্ছে। শেষ হলে তারপর রিস্টোর করুন।"));
+      alert(t("Some work is still being saved. Wait until it is finished, then restore.", "কিছু কাজ এখনো সেভ হচ্ছে। শেষ হলে তারপর রিস্টোর করুন।"));
       e.target.value = "";
       return;
     }
     if (!file.name.endsWith('.json')) {
-      addToast(t("❌ Only .json backup files accepted!", "❌ শুধু .json ব্যাকআপ ফাইল গ্রহণযোগ্য!"), 'error');
+      addToast(t("Only .json backup files accepted!", "শুধু .json ব্যাকআপ ফাইল গ্রহণযোগ্য!"), 'error');
       e.target.value = "";
       return;
     }
     if (!isFirebaseConfigured()) {
-      addToast(t("⚠️ Firebase not configured!", "⚠️ Firebase সেটআপ করা নেই!"), 'error');
+      addToast(t("Firebase not configured!", "Firebase সেটআপ করা নেই!"), 'error');
       e.target.value = "";
       return;
     }
@@ -2561,7 +2559,7 @@ export function useShop() {
         try {
           parsed = JSON.parse(ev.target?.result as string);
         } catch {
-          addToast(t("❌ Could not parse backup file — file may be corrupted.", "❌ ব্যাকআপ ফাইল পড়া যায়নি — ফাইলটি নষ্ট হতে পারে।"), 'error');
+          addToast(t("Could not parse backup file — file may be corrupted.", "ব্যাকআপ ফাইল পড়া যায়নি — ফাইলটি নষ্ট হতে পারে।"), 'error');
           setIsRestoring(false);
           e.target.value = "";
           return;
@@ -2569,7 +2567,7 @@ export function useShop() {
 
         const validationError = validateBackupEnvelope(parsed);
         if (validationError) {
-          addToast(t(`❌ Invalid backup: ${validationError}`, `❌ অবৈধ ব্যাকআপ: ${validationError}`), 'error');
+          addToast(t(`Invalid backup: ${validationError}`, `অবৈধ ব্যাকআপ: ${validationError}`), 'error');
           setIsRestoring(false);
           e.target.value = "";
           return;
@@ -2583,8 +2581,8 @@ export function useShop() {
 
         const confirmed = window.confirm(
           t(
-            `⚠️ RESTORE CONFIRMATION\n\nBackup date: ${backupDate}\nPharmacy: ${backupPharmacy}\nSchema version: ${backupSchema}\nData keys: ${dataKeyCount}\n\nThis will COMPLETELY REPLACE all current live data.\n\nAn emergency backup of your CURRENT data will be saved first.\n\nProceed with restore?`,
-            `⚠️ রিস্টোর নিশ্চিতকরণ\n\nব্যাকআপ তারিখ: ${backupDate}\nফার্মেসি: ${backupPharmacy}\nস্কিমা ভার্সন: ${backupSchema}\nডেটা কী সংখ্যা: ${dataKeyCount}\n\nএটি বর্তমান সব লাইভ ডেটা সম্পূর্ণরূপে প্রতিস্থাপন করবে।\n\nআপনার বর্তমান ডেটার একটি জরুরি ব্যাকআপ প্রথমে সংরক্ষিত হবে।\n\nরিস্টোর করবেন?`
+            `RESTORE CONFIRMATION\n\nBackup date: ${backupDate}\nPharmacy: ${backupPharmacy}\nSchema version: ${backupSchema}\nData keys: ${dataKeyCount}\n\nThis will COMPLETELY REPLACE all current live data.\n\nAn emergency backup of your CURRENT data will be saved first.\n\nProceed with restore?`,
+            `রিস্টোর নিশ্চিতকরণ\n\nব্যাকআপ তারিখ: ${backupDate}\nফার্মেসি: ${backupPharmacy}\nস্কিমা ভার্সন: ${backupSchema}\nডেটা কী সংখ্যা: ${dataKeyCount}\n\nএটি বর্তমান সব লাইভ ডেটা সম্পূর্ণরূপে প্রতিস্থাপন করবে।\n\nআপনার বর্তমান ডেটার একটি জরুরি ব্যাকআপ প্রথমে সংরক্ষিত হবে।\n\nরিস্টোর করবেন?`
           )
         );
         if (!confirmed) {
@@ -2594,37 +2592,37 @@ export function useShop() {
         }
 
         // STEP 3 — Emergency backup of current live data
-        addToast(t("💾 Saving emergency backup of current data...", "💾 বর্তমান ডেটার জরুরি ব্যাকআপ সংরক্ষণ করা হচ্ছে..."), 'info');
+        addToast(t("Saving emergency backup of current data...", "বর্তমান ডেটার জরুরি ব্যাকআপ সংরক্ষণ করা হচ্ছে..."), 'info');
         const emergencyKey = await saveEmergencyBackup();
         if (!emergencyKey) {
           // Emergency backup failed — warn but do NOT proceed.
           // Restoring without a safety net is too risky.
           const forceAnyway = window.confirm(
             t(
-              "⚠️ Emergency backup FAILED (no internet or Firebase error).\n\nProceeding without a safety backup is risky.\n\nDo you want to proceed anyway? (NOT recommended)",
-              "⚠️ জরুরি ব্যাকআপ ব্যর্থ হয়েছে (ইন্টারনেট নেই বা Firebase সমস্যা)।\n\nনিরাপত্তা ব্যাকআপ ছাড়া এগিয়ে যাওয়া ঝুঁকিপূর্ণ।\n\nতবুও এগিয়ে যাবেন? (প্রস্তাবিত নয়)"
+              "Emergency backup FAILED (no internet or Firebase error).\n\nProceeding without a safety backup is risky.\n\nDo you want to proceed anyway? (NOT recommended)",
+              "জরুরি ব্যাকআপ ব্যর্থ হয়েছে (ইন্টারনেট নেই বা Firebase সমস্যা)।\n\nনিরাপত্তা ব্যাকআপ ছাড়া এগিয়ে যাওয়া ঝুঁকিপূর্ণ।\n\nতবুও এগিয়ে যাবেন? (প্রস্তাবিত নয়)"
             )
           );
           if (!forceAnyway) {
-            addToast(t("✅ Restore cancelled for safety.", "✅ নিরাপত্তার জন্য রিস্টোর বাতিল করা হয়েছে।"), 'info');
+            addToast(t("Restore cancelled for safety.", "নিরাপত্তার জন্য রিস্টোর বাতিল করা হয়েছে।"), 'info');
             setIsRestoring(false);
             e.target.value = "";
             return;
           }
         } else {
-          addToast(t(`✅ Emergency backup saved: ${emergencyKey}`, `✅ জরুরি ব্যাকআপ সংরক্ষিত: ${emergencyKey}`), 'success');
+          addToast(t(`Emergency backup saved: ${emergencyKey}`, `জরুরি ব্যাকআপ সংরক্ষিত: ${emergencyKey}`), 'success');
         }
 
         // STEP 4 — Atomic PATCH restore (one request — all keys or nothing)
-        addToast(t("⏳ Restoring data atomically...", "⏳ ডেটা পুনরুদ্ধার করা হচ্ছে..."), 'info');
+        addToast(t("Restoring data atomically...", "ডেটা পুনরুদ্ধার করা হচ্ছে..."), 'info');
         const restoreOk = await atomicRestoreToFirebase(parsed.data);
         if (!restoreOk) {
           // The PATCH request failed — Firebase never wrote anything.
           // Live data is exactly as it was. Emergency backup is still valid.
           addToast(
             t(
-              `❌ Restore FAILED — live data is UNCHANGED.\nYour emergency backup is safe at: ${emergencyKey || 'n/a'}\nCheck your internet connection and try again.`,
-              `❌ রিস্টোর ব্যর্থ — লাইভ ডেটা অপরিবর্তিত আছে।\nআপনার জরুরি ব্যাকআপ নিরাপদ আছে: ${emergencyKey || 'n/a'}\nইন্টারনেট চেক করে আবার চেষ্টা করুন।`
+              `Restore FAILED — live data is UNCHANGED.\nYour emergency backup is safe at: ${emergencyKey || 'n/a'}\nCheck your internet connection and try again.`,
+              `রিস্টোর ব্যর্থ — লাইভ ডেটা অপরিবর্তিত আছে।\nআপনার জরুরি ব্যাকআপ নিরাপদ আছে: ${emergencyKey || 'n/a'}\nইন্টারনেট চেক করে আবার চেষ্টা করুন।`
             ),
             'error'
           );
@@ -2638,8 +2636,8 @@ export function useShop() {
         if (warnings.length > 0) {
           addToast(
             t(
-              `⚠️ Restore completed with warnings:\n${warnings.join('\n')}\nPlease verify data manually.`,
-              `⚠️ সতর্কতা সহ রিস্টোর সম্পন্ন:\n${warnings.join('\n')}\nঅনুগ্রহ করে ডেটা যাচাই করুন।`
+              `Restore completed with warnings:\n${warnings.join('\n')}\nPlease verify data manually.`,
+              `সতর্কতা সহ রিস্টোর সম্পন্ন:\n${warnings.join('\n')}\nঅনুগ্রহ করে ডেটা যাচাই করুন।`
             ),
             'error'
           );
@@ -2650,7 +2648,7 @@ export function useShop() {
         setLastBackupTime(nowStr);
         localStorage.setItem('madina_v7_last_backup', nowStr);
         playSound('success');
-        addToast(t("✅ Data restored successfully! Reloading...", "✅ ডেটা সফলভাবে পুনরুদ্ধার হয়েছে! রিলোড হচ্ছে..."), 'success');
+        addToast(t("Data restored successfully! Reloading...", "ডেটা সফলভাবে পুনরুদ্ধার হয়েছে! রিলোড হচ্ছে..."), 'success');
         setTimeout(() => window.location.reload(), 2000);
 
       } catch (err) {
@@ -2658,8 +2656,8 @@ export function useShop() {
         // Warn the user to check the emergency backup.
         addToast(
           t(
-            `❌ Unexpected restore error. Check your emergency backup in Firebase at /madina_backups if data looks wrong after reload.`,
-            `❌ অপ্রত্যাশিত রিস্টোর ত্রুটি। রিলোডের পরে ডেটা ভুল মনে হলে /madina_backups এ জরুরি ব্যাকআপ চেক করুন।`
+            `Unexpected restore error. Check your emergency backup in Firebase at /madina_backups if data looks wrong after reload.`,
+            `অপ্রত্যাশিত রিস্টোর ত্রুটি। রিলোডের পরে ডেটা ভুল মনে হলে /madina_backups এ জরুরি ব্যাকআপ চেক করুন।`
           ),
           'error'
         );
@@ -2680,8 +2678,8 @@ export function useShop() {
         const diffHours = (Date.now() - lastDate.getTime()) / (1000 * 60 * 60);
         if (diffHours >= 24) {
           addToast(
-            t("💾 Reminder: Last backup was over 24 hours ago! Please backup now.",
-              "💾 স্মরণ করিয়ে দিচ্ছি: ২৪ ঘণ্টারও বেশি সময় ব্যাকআপ হয়নি! এখনই ব্যাকআপ করুন।"),
+            t("Reminder: Last backup was over 24 hours ago! Please backup now.",
+              "স্মরণ করিয়ে দিচ্ছি: ২৪ ঘণ্টারও বেশি সময় ব্যাকআপ হয়নি! এখনই ব্যাকআপ করুন।"),
             'info'
           );
         }
@@ -2717,8 +2715,8 @@ export function useShop() {
         expiringSoon.forEach((m, i) => {
           setTimeout(() => {
             addToast(
-              t(`⚠️ "${m.name}" expires on ${m.expire} — only 1 month left!`,
-                `⚠️ "${m.name}" এর মেয়াদ শেষ ${m.expire} — মাত্র ১ মাস বাকি!`),
+              t(`"${m.name}" expires on ${m.expire} — only 1 month left!`,
+                `"${m.name}" এর মেয়াদ শেষ ${m.expire} — মাত্র ১ মাস বাকি!`),
               'error'
             );
           }, i * 1200);
@@ -2829,7 +2827,7 @@ export function useShop() {
   );
 
   const [invoicePage, setInvoicePage] = useState(1);
-  const INVOICE_PAGE_SIZE = 50;
+  const INVOICE_PAGE_SIZE = 25;
   useEffect(() => { setInvoicePage(1); }, [searchInvoiceQuery]);
   const invoiceTotalPages = Math.max(1, Math.ceil(filteredInvoices.length / INVOICE_PAGE_SIZE));
   const pagedInvoices = useMemo(
@@ -2875,7 +2873,7 @@ export function useShop() {
     playSound('print');
     const win = window.open('', '_blank', 'width=380,height=640');
     if (!win) {
-      addToast(t('⚠️ Popup blocked! Please allow popups to use POS Print.', '⚠️ পপআপ ব্লক করা আছে! POS প্রিন্ট চালাতে পপআপ অনুমতি দিন।'), 'error');
+      addToast(t('Popup blocked! Please allow popups to use POS Print.', 'পপআপ ব্লক করা আছে! POS প্রিন্ট চালাতে পপআপ অনুমতি দিন।'), 'error');
       return;
     }
     win.document.write(`<!DOCTYPE html><html><head><title>${title}</title><meta charset="utf-8" />
@@ -2904,7 +2902,7 @@ export function useShop() {
       ${pharmacyLogo && pharmacyLogo.startsWith('data:image') ? `<img src="${pharmacyLogo}" class="logo" style="margin:0 auto 4px;display:block;" />` : ''}
       <div class="ttl">${pharmacyName}</div>
       <div class="sm">${pharmacySlogan}</div>
-      <div class="sm">📍 ${pharmacyAddress}</div>
+ <div class="sm"> ${pharmacyAddress}</div>
       <div class="line"></div>
       <div class="bold" style="font-size:12px;">${subtitle}</div>
     </div>
@@ -2932,7 +2930,7 @@ export function useShop() {
       </tr>
     `).join('');
     const body = `
-      ${posShopHeader('🧾 ' + t('Sales Receipt', 'বিক্রয় রশিদ'))}
+      ${posShopHeader(' ' + t('Sales Receipt', 'বিক্রয় রশিদ'))}
       <div class="sm" style="margin-bottom:4px;">
         <div class="row"><span>${t('Invoice ID:', 'রশিদ নং:')}</span><span class="bold">${inv.invoiceId}</span></div>
         <div class="row"><span>${t('Customer:', 'গ্রাহক:')}</span><span>${inv.customer}</span></div>
@@ -2952,7 +2950,7 @@ export function useShop() {
         ${inv.previousDuePaid > 0 ? `<div class="row"><span>${t('Old due paid:', 'আগের বাকি পরিশোধ:')}</span><span>${inv.previousDuePaid.toFixed(1)} ${currencySymbol}</span></div>` : ''}
         <div class="row"><span>${t('Cash Received:', 'নগদ পেয়েছি:')}</span><span>${((inv.cashReceived ?? inv.finalBill) as number).toFixed(1)} ${currencySymbol}</span></div>
         <div class="row"><span>${t('Change Given:', 'ফেরত দিয়েছি:')}</span><span>${(inv.changeAmount || 0).toFixed(1)} ${currencySymbol}</span></div>
-        ${inv.due > 0 ? `<div class="row bold" style="margin-top:3px;"><span>⚠️ ${t('Unpaid Due', 'বাকি')}</span><span>${inv.due.toFixed(1)} ${currencySymbol}</span></div>` : ''}
+        ${inv.due > 0 ? `<div class="row bold" style="margin-top:3px;"><span> ${t('Unpaid Due', 'বাকি')}</span><span>${inv.due.toFixed(1)} ${currencySymbol}</span></div>` : ''}
       </div>
       ${posShopFooter(inv.footerMsg || receiptFooterMsg)}
     `;
@@ -2969,7 +2967,7 @@ export function useShop() {
       </tr>
     `).join('');
     const body = `
-      ${posShopHeader('📦 ' + t('Purchase Invoice', 'ক্রয় ভাউচার'))}
+      ${posShopHeader(' ' + t('Purchase Invoice', 'ক্রয় ভাউচার'))}
       <div class="sm" style="margin-bottom:4px;">
         <div class="row"><span>${t('Voucher No:', 'ভাউচার নং:')}</span><span class="bold">${v.voucherId}</span></div>
         <div class="row"><span>${t('Supplier:', 'সরবরাহকারী:')}</span><span>${v.companyName}</span></div>
@@ -2981,7 +2979,7 @@ export function useShop() {
       <div class="sm">
         <div class="row"><span>${t('Total Cost:', 'মোট খরচ:')}</span><span>${v.totalCost.toFixed(1)} ${currencySymbol}</span></div>
         <div class="row"><span>${t('Paid:', 'পরিশোধ:')}</span><span>${v.totalPaid.toFixed(1)} ${currencySymbol}</span></div>
-        <div class="row bold" style="font-size:12px; margin-top:3px;"><span>${v.totalDue > 0 ? '⚠️ ' + t('Due', 'বাকি') : t('Fully Paid', 'সম্পূর্ণ পরিশোধিত')}</span><span>${v.totalDue > 0 ? v.totalDue.toFixed(1) + ' ' + currencySymbol : '✓'}</span></div>
+        <div class="row bold" style="font-size:12px; margin-top:3px;"><span>${v.totalDue > 0 ? ' ' + t('Due', 'বাকি') : t('Fully Paid', 'সম্পূর্ণ পরিশোধিত')}</span><span>${v.totalDue > 0 ? v.totalDue.toFixed(1) + ' ' + currencySymbol : ''}</span></div>
       </div>
       ${posShopFooter(t('Thank You!', 'ধন্যবাদ!'))}
     `;
@@ -3015,7 +3013,7 @@ export function useShop() {
     if (!confirm(t("Delete this invoice permanently? Stock will be restored.", "এই রশিদটি স্থায়ীভাবে মুছে ফেলবেন? স্টক ফেরত যোগ হবে।"))) return;
     dispatch(makeOp('deleteInvoice', { invoiceId }));
     playSound('delete');
-    addToast(t("✅ Invoice deleted and stock restored!", "✅ রশিদ মুছে ফেলা হয়েছে এবং স্টক ফেরত যোগ হয়েছে!"), 'success');
+    addToast(t("Invoice deleted and stock restored!", "রশিদ মুছে ফেলা হয়েছে এবং স্টক ফেরত যোগ হয়েছে!"), 'success');
   };
 
   // ============================================================
@@ -3101,8 +3099,6 @@ export function useShop() {
   
 
   // Theme wrapper style
-  const activeThemeStyle = themeStyles[themeMode] || {};
-  const isCustomTheme = !['light', 'dark'].includes(themeMode);
 
   // ============================================================
   // LOGIN SCREEN
@@ -3500,7 +3496,7 @@ export function useShop() {
   };
   aiToolsRef.current = buildAiTools();
   return {
-    billPhoto, setBillPhoto, addBillToPurchase, pBillNo, setPBillNo, bdMedicineCompanies, historyReady, rxJob, rxHere, setRxHere, closeRx, rxPhoto, setRxPhoto, addManyToCart, openNewDue, dueAdd, setDueAdd, dueAddAmount, setDueAddAmount, dueAddNote, setDueAddNote, handleAddDue, isDarkMode, t, filteredMedicines, cart, setSearchTerm, selectedCategory, setSelectedCategory, posDisplayedMedicines, addToCart, currencySymbol, activeThreshold, searchTerm, setShowCustomerPanel, selectedExistingDue, customerName, showCustomerPanel, setCustomerName, setShowCustomerSuggestions, setSelectedExistingDue, customerNameSuggestions, dueList, setCustomerPhone, customerPhone, setShowPhoneSuggestions, customerPhoneSuggestions, handleQuantityChange, removeFromCart, checkShouldRenderTabOption, discountType, setDiscountType, discountValue, setDiscountValue, currentSubTotal, activeDiscountAmount, vatPercentage, calculatedVatAmount, creditUsed, currentPayable, handleCheckoutIntent, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, expiredMedicines, expiringSoonMedicines, countStockByCategory, language, aiToolsRef, currentUserRole, pagedMedicines, invPage, INV_PAGE_SIZE, editingId, editFormData, handleEditFormChange, saveEditedMedicine, closeEdit, setEditingId, startEditing, deleteMedicine, invTotalPages, setInvPage, suggestionRef, pCompanyName, handleCompanyInputChange, showSuggestions, companySuggestions, setPCompanyName, setShowSuggestions, deleteCompanySuggestion, addItemToPurchaseCart, medicineSuggestRef, pMedicineName, handleMedicineNameInputChange, showMedicineSuggestions, pMedicineSuggestions, setPMedicineName, setPUnitPriceBox, setPRetailPrice, setPCategory, setShowMedicineSuggestions, deleteMedicineNameSuggestion, pCategory, pGenericName, setPGenericName, pBatchNo, setPBatchNo, pQuantity, handleQuantityInputChange, pUnitPriceBox, handleUnitPriceInputChange, pTotalCost, handleTotalCostInputChange, pRetailPrice, pExpireDate, setPExpireDate, pRackLocation, setPRackLocation, pLowStockAlert, setPLowStockAlert, lowStockThreshold, purchaseCart, removeItemFromPurchaseCart, bulkCartTotalCost, pAmountPaid, setPAmountPaid, paidFromDrawer, setPaidFromDrawer, bulkCartCalculatedDue, handleBulkPurchaseMasterSubmit, grandTotalPurchaseCost, grandTotalPurchaseDue, purchaseList, handleSaveNewProduct, npCompanyRef, npCompanyName, handleNpCompanyChange, showNpCompanySuggestions, npCompanySuggestions, setNpCompanyName, setShowNpCompanySuggestions, npMedRef, npMedicineName, handleNpMedNameChange, showNpMedSuggestions, npMedSuggestions, handleNpMedSelect, npGenericName, setNpGenericName, npCategory, setNpCategory, npBuyPrice, setNpBuyPrice, npSalePrice, setNpSalePrice, setNpMedicineName, navigateTab, playSound, addToast, setSelectedVoucher, selectedVoucher, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress, posPrintPurchaseVoucher, companyPurchaseSearch, companyPurchaseSummary, posPrintReport, setCompanyPurchaseSearch, setSupplierPay, setSupplierPayAmount, openEdit, searchInvoiceQuery, setSearchInvoiceQuery, pagedInvoices, viewInvoiceLog, setLastInvoice, setShowReceipt, posPrintInvoice, openReturnInterface, deleteInvoice, filteredInvoices, INVOICE_PAGE_SIZE, invoicePage, invoiceTotalPages, setInvoicePage, totalDueFromCustomers, dueSearch, setDueSearch, setDuePaymentModal, setDuePayAmount, monthlyDueMonth, setMonthlyDueMonth, monthlyDueSearch, setMonthlyDueSearch, dueCollectionLog, dueCollectionSearch, setDueCollectionSearch, expenseList, expenseFilter, editingExpenseId, expenseCategory, setExpenseCategory, EXPENSE_PRESET_CATEGORIES, expenseCustomCategory, setExpenseCustomCategory, expenseAmount, setExpenseAmount, expensePaymentMethod, setExpensePaymentMethod, expenseNote, setExpenseNote, resetExpenseForm, handleSaveExpense, setExpenseFilter, startEditExpense, deleteExpenseEntry, medicines, totalStockRetailValue, computedDailyCashInHand, posShopHeader, computedDailyBkash, computedDailyDiscount, computedDailyExpense, posShopFooter, posPrint, drawerToday, dailyReportDate, setDailyReportDate, monthlyReportMonth, setMonthlyReportMonth, settingsName, setSettingsName, settingsSlogan, setSettingsSlogan, settingsAddress, setSettingsAddress, settingsLogo, setSettingsLogo, handleSaveWebsiteConfig, handleUpdateAdvancedConfig, receiptFooterMsg, handleSetTheme, themeMode, isCustomTheme, activeThemeStyle, handleLanguageChange, toggleSystemLock, systemLocked, creatorNoticeInput, setCreatorNoticeInput, creatorNotice, setCreatorNotice, saveCreatorNotice, isCredentialsFormUnlocked, handleVerifyCurrentPassword, currentPassCheck, setCurrentPassCheck, credentialsUnlockError, setCredentialsUnlockError, handleSaveAllCredentialsCombined, newUsernameInput, setNewUsernameInput, newPasswordInput, setNewPasswordInput, newStaffUsernameInput, setNewStaffUsernameInput, newStaffPasswordInput, setNewStaffPasswordInput, newTelegramBotTokenInput, setNewTelegramBotTokenInput, newTelegramChatIdInput, setNewTelegramChatIdInput, setIsCredentialsFormUnlocked, lastBackupTime, handleDownloadBackup, isBackingUp, handleFirebaseBackup, restoreFileRef, isRestoring, handleRestoreFromFile, resetDatabase, staffVisibleModules, toggleStaffPermissionField, reconReport, reconTab, computeEOD, reconDate, fixDuplicateInvoices, autoFixAndCheck, reconRunning, autoFixed, setReconTab, setReconDate, auditLog, setShowConfirmModal, calculatorInput, setCalculatorInput, setCashReceived, setInvoiceDue, paymentMethod, setPaymentMethod, invoiceDue, executeFinalCheckout, setShowReturnModal, setSelectedInvoiceForReturn, selectedInvoiceForReturn, returnItemsQuantities, handleReturnItemQtyChange, returnActionType, setReturnActionType, returnReason, setReturnReason, processInvoiceMedicineReturn, triggerPrintReceipt, lastInvoice, duePaymentModal, duePayAmount, handleDuePayment, supplierPay, supplierPayAmount, handleSupplierPayment, forgotStep, handleLogoSecretTap, logoTapCount, showForgotPass, loginRole, setLoginRole, loginShake, loginUsername, setLoginUsername, handleLogin, setShowForgotPass, setForgotStep, setForgotError, setForgotCodeInput, setForgotNewUsername, setForgotNewPass, showLoginPass, loginPassword, setLoginPassword, setShowLoginPass, loginError, loginLoading, forgotError, handleSendResetCode, forgotSending, forgotCodeInput, handleVerifyResetCode, forgotNewUsername, forgotNewPass, handleResetCredentials, isLoggedIn, loadFailed, isMounted, handleLogout, toastQueue, showSuccessAlert, setShowSuccessAlert, syncStatus, handleToggleTheme, activeTab, openGroups, toggleGroup, mobileMenuOpen, setMobileMenuOpen, showConfirmModal, showReturnModal, showReceipt,
+    billPhoto, setBillPhoto, addBillToPurchase, pBillNo, setPBillNo, bdMedicineCompanies, historyReady, rxJob, rxHere, setRxHere, closeRx, rxPhoto, setRxPhoto, addManyToCart, openNewDue, dueAdd, setDueAdd, dueAddAmount, setDueAddAmount, dueAddNote, setDueAddNote, handleAddDue, isDarkMode, t, filteredMedicines, cart, setSearchTerm, selectedCategory, setSelectedCategory, posDisplayedMedicines, addToCart, currencySymbol, activeThreshold, searchTerm, setShowCustomerPanel, selectedExistingDue, customerName, showCustomerPanel, setCustomerName, setShowCustomerSuggestions, setSelectedExistingDue, customerNameSuggestions, dueList, setCustomerPhone, customerPhone, setShowPhoneSuggestions, customerPhoneSuggestions, handleQuantityChange, removeFromCart, checkShouldRenderTabOption, discountType, setDiscountType, discountValue, setDiscountValue, currentSubTotal, activeDiscountAmount, vatPercentage, calculatedVatAmount, creditUsed, currentPayable, handleCheckoutIntent, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, expiredMedicines, expiringSoonMedicines, countStockByCategory, language, aiToolsRef, currentUserRole, pagedMedicines, invPage, INV_PAGE_SIZE, editingId, editFormData, handleEditFormChange, saveEditedMedicine, closeEdit, setEditingId, startEditing, deleteMedicine, invTotalPages, setInvPage, suggestionRef, pCompanyName, handleCompanyInputChange, showSuggestions, companySuggestions, setPCompanyName, setShowSuggestions, deleteCompanySuggestion, addItemToPurchaseCart, medicineSuggestRef, pMedicineName, handleMedicineNameInputChange, showMedicineSuggestions, pMedicineSuggestions, setPMedicineName, setPUnitPriceBox, setPRetailPrice, setPCategory, setShowMedicineSuggestions, deleteMedicineNameSuggestion, pCategory, pGenericName, setPGenericName, pBatchNo, setPBatchNo, pQuantity, handleQuantityInputChange, pUnitPriceBox, handleUnitPriceInputChange, pTotalCost, handleTotalCostInputChange, pRetailPrice, pExpireDate, setPExpireDate, pRackLocation, setPRackLocation, pLowStockAlert, setPLowStockAlert, lowStockThreshold, purchaseCart, removeItemFromPurchaseCart, bulkCartTotalCost, pAmountPaid, setPAmountPaid, paidFromDrawer, setPaidFromDrawer, bulkCartCalculatedDue, handleBulkPurchaseMasterSubmit, grandTotalPurchaseCost, grandTotalPurchaseDue, purchaseList, handleSaveNewProduct, npCompanyRef, npCompanyName, handleNpCompanyChange, showNpCompanySuggestions, npCompanySuggestions, setNpCompanyName, setShowNpCompanySuggestions, npMedRef, npMedicineName, handleNpMedNameChange, showNpMedSuggestions, npMedSuggestions, handleNpMedSelect, npGenericName, setNpGenericName, npCategory, setNpCategory, npBuyPrice, setNpBuyPrice, npSalePrice, setNpSalePrice, setNpMedicineName, navigateTab, playSound, addToast, setSelectedVoucher, selectedVoucher, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress, posPrintPurchaseVoucher, companyPurchaseSearch, companyPurchaseSummary, posPrintReport, setCompanyPurchaseSearch, setSupplierPay, setSupplierPayAmount, openEdit, searchInvoiceQuery, setSearchInvoiceQuery, pagedInvoices, viewInvoiceLog, setLastInvoice, setShowReceipt, posPrintInvoice, openReturnInterface, deleteInvoice, filteredInvoices, INVOICE_PAGE_SIZE, invoicePage, invoiceTotalPages, setInvoicePage, totalDueFromCustomers, dueSearch, setDueSearch, setDuePaymentModal, setDuePayAmount, monthlyDueMonth, setMonthlyDueMonth, monthlyDueSearch, setMonthlyDueSearch, dueCollectionLog, dueCollectionSearch, setDueCollectionSearch, expenseList, expenseFilter, editingExpenseId, expenseCategory, setExpenseCategory, EXPENSE_PRESET_CATEGORIES, expenseCustomCategory, setExpenseCustomCategory, expenseAmount, setExpenseAmount, expensePaymentMethod, setExpensePaymentMethod, expenseNote, setExpenseNote, resetExpenseForm, handleSaveExpense, setExpenseFilter, startEditExpense, deleteExpenseEntry, medicines, totalStockRetailValue, computedDailyCashInHand, posShopHeader, computedDailyBkash, computedDailyDiscount, computedDailyExpense, posShopFooter, posPrint, drawerToday, dailyReportDate, setDailyReportDate, monthlyReportMonth, setMonthlyReportMonth, settingsName, setSettingsName, settingsSlogan, setSettingsSlogan, settingsAddress, setSettingsAddress, settingsLogo, setSettingsLogo, handleSaveWebsiteConfig, handleUpdateAdvancedConfig, receiptFooterMsg, handleSetTheme, themeMode, handleLanguageChange, toggleSystemLock, systemLocked, creatorNoticeInput, setCreatorNoticeInput, creatorNotice, setCreatorNotice, saveCreatorNotice, isCredentialsFormUnlocked, handleVerifyCurrentPassword, currentPassCheck, setCurrentPassCheck, credentialsUnlockError, setCredentialsUnlockError, handleSaveAllCredentialsCombined, newUsernameInput, setNewUsernameInput, newPasswordInput, setNewPasswordInput, newStaffUsernameInput, setNewStaffUsernameInput, newStaffPasswordInput, setNewStaffPasswordInput, newTelegramBotTokenInput, setNewTelegramBotTokenInput, newTelegramChatIdInput, setNewTelegramChatIdInput, setIsCredentialsFormUnlocked, lastBackupTime, handleDownloadBackup, isBackingUp, handleFirebaseBackup, restoreFileRef, isRestoring, handleRestoreFromFile, resetDatabase, staffVisibleModules, toggleStaffPermissionField, reconReport, reconTab, computeEOD, reconDate, fixDuplicateInvoices, autoFixAndCheck, reconRunning, autoFixed, setReconTab, setReconDate, auditLog, setShowConfirmModal, calculatorInput, setCalculatorInput, setCashReceived, setInvoiceDue, paymentMethod, setPaymentMethod, invoiceDue, executeFinalCheckout, setShowReturnModal, setSelectedInvoiceForReturn, selectedInvoiceForReturn, returnItemsQuantities, handleReturnItemQtyChange, returnActionType, setReturnActionType, returnReason, setReturnReason, processInvoiceMedicineReturn, triggerPrintReceipt, lastInvoice, duePaymentModal, duePayAmount, handleDuePayment, supplierPay, supplierPayAmount, handleSupplierPayment, forgotStep, handleLogoSecretTap, logoTapCount, showForgotPass, loginRole, setLoginRole, loginShake, loginUsername, setLoginUsername, handleLogin, setShowForgotPass, setForgotStep, setForgotError, setForgotCodeInput, setForgotNewUsername, setForgotNewPass, showLoginPass, loginPassword, setLoginPassword, setShowLoginPass, loginError, loginLoading, forgotError, handleSendResetCode, forgotSending, forgotCodeInput, handleVerifyResetCode, forgotNewUsername, forgotNewPass, handleResetCredentials, isLoggedIn, loadFailed, isMounted, handleLogout, toastQueue, showSuccessAlert, setShowSuccessAlert, syncStatus, handleToggleTheme, activeTab, openGroups, toggleGroup, mobileMenuOpen, setMobileMenuOpen, showConfirmModal, showReturnModal, showReceipt,
   };
 }
 export type Shop = ReturnType<typeof useShop>;

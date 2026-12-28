@@ -1,5 +1,6 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { Icon } from './icons';
 import React, { useState, useEffect, startTransition } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -157,13 +158,6 @@ export const allCategories = [
 ];
 
 
-// Theme CSS variable injection (static - defined outside component)
-export const themeStyles: Record<string, React.CSSProperties> = {
-  light: {},
-  dark: {},
-}
-
-
 // ============================================================
 // UNIQUE ID GENERATOR — plain `Date.now()` (or `Date.now() + Math.random()`)
 // collides when several list items are created in the same millisecond
@@ -181,279 +175,6 @@ export const txId = (kind = '') => `TXN-${kind}${genId()}-${Math.random().toStri
 
 export const genId = () => Date.now() * 1000 + (++__idSeq % 1000);
 
-
-
-// ── Hoisted static animation CSS (moved out of component so it
-// isn't recreated as a new string on every single re-render) ──
-export const CSS_SPIN = `
-          @keyframes spin-slow { to { transform: rotate(360deg); } }
-          @keyframes pulse-ring { 0%,100%{transform:scale(1);opacity:0.6} 50%{transform:scale(1.15);opacity:0.3} }
-          @keyframes fadein { from{opacity:0;transform:translateY(10px)} to{opacity:1;transform:translateY(0)} }
-        `;
-
-export const CSS_FLOAT_2 = `
-        @keyframes float-up { 0%{transform:translateY(100vh) scale(0);opacity:0} 10%{opacity:0.6} 90%{opacity:0.2} 100%{transform:translateY(-20px) scale(1);opacity:0} }
-        @keyframes login-slide-in { from{opacity:0;transform:translateY(30px) scale(0.97)} to{opacity:1;transform:translateY(0) scale(1)} }
-        @keyframes clock-tick { 0%{transform:scale(1)} 50%{transform:scale(1.03)} 100%{transform:scale(1)} }
-        @keyframes logo-pulse { 0%,100%{box-shadow:0 0 0 0 rgba(20,184,166,0.4)} 50%{box-shadow:0 0 0 12px rgba(20,184,166,0)} }
-        @keyframes spin-slow { to { transform: rotate(360deg); } }
-        @keyframes fadein { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
-        @keyframes shake { 0%,100%{transform:translateX(0)} 15%{transform:translateX(-8px)} 30%{transform:translateX(8px)} 45%{transform:translateX(-6px)} 60%{transform:translateX(6px)} 75%{transform:translateX(-3px)} 90%{transform:translateX(3px)} }
-        @keyframes sidebar-item { from{opacity:0;transform:translateX(-12px)} to{opacity:1;transform:translateX(0)} }
-        @keyframes tab-content { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:translateY(0)} }
-        @keyframes toast-in { from{opacity:0;transform:translateX(110%) scale(0.9)} to{opacity:1;transform:translateX(0) scale(1)} }
-        @keyframes toast-out { from{opacity:1;transform:translateX(0)} to{opacity:0;transform:translateX(110%)} }
-        @keyframes badge-pop { 0%{transform:scale(1)} 50%{transform:scale(1.5)} 100%{transform:scale(1)} }
-        @keyframes progress-stripe { from{background-position:40px 0} to{background-position:0 0} }
-        @keyframes header-glow { 0%,100%{box-shadow:0 1px 0 rgba(20,184,166,0)} 50%{box-shadow:0 1px 8px rgba(20,184,166,0.15)} }
-        .animate-login-slide { animation: login-slide-in 0.5s cubic-bezier(0.22,1,0.36,1) forwards; }
-        .animate-clock { animation: clock-tick 1s ease-in-out infinite; }
-        .animate-logo-pulse { animation: logo-pulse 2s ease-in-out infinite; }
-        .animate-shake { animation: shake 0.5s cubic-bezier(.36,.07,.19,.97) both; }
-        .animate-sidebar-item { animation: sidebar-item 0.3s ease forwards; }
-        .animate-tab-content { animation: tab-content 0.05s ease forwards; }
-        .animate-toast-in { animation: toast-in 0.35s cubic-bezier(0.22,1,0.36,1) forwards; }
-        .animate-badge-pop { animation: badge-pop 0.3s ease; }
-        .btn-press { transition: transform 0.12s, box-shadow 0.12s; }
-        .btn-press:active { transform: scale(0.95) !important; }
-        .card-hover { transition: transform 0.2s, box-shadow 0.2s; }
-        .card-hover:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.12); }
-        @media (max-width: 768px) {
-          .ccard svg { display: none !important; }
-          .card-hover:hover { transform: none !important; box-shadow: none !important; }
-          [style*="willChange"], [style*="will-change"] { will-change: auto !important; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
-        }
-        @keyframes emoji-bounce { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-8px)} }
-        @keyframes emoji-spin { 0%{transform:rotate(0deg)} 100%{transform:rotate(360deg)} }
-        @keyframes emoji-pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.3)} }
-        @keyframes emoji-float { 0%,100%{transform:translateY(0) rotate(-5deg)} 50%{transform:translateY(-10px) rotate(5deg)} }
-        @keyframes emoji-rise { 0%,100%{transform:translateY(0) scale(1)} 50%{transform:translateY(-10px) scale(1.2)} }
-        @keyframes emoji-shake { 0%,100%{transform:rotate(0deg)} 25%{transform:rotate(-15deg)} 75%{transform:rotate(15deg)} }
-        @keyframes emoji-swing { 0%,100%{transform:rotate(-10deg)} 50%{transform:rotate(10deg)} }
-        @keyframes emoji-pop { 0%,100%{transform:scale(1)} 30%{transform:scale(1.35)} 60%{transform:scale(0.9)} }
-        .anim-bounce { animation: emoji-bounce 1.2s ease-in-out infinite; display:inline-block; }
-        .anim-spin   { animation: emoji-spin 3s linear infinite; display:inline-block; }
-        .anim-pulse  { animation: emoji-pulse 1.5s ease-in-out infinite; display:inline-block; }
-        .anim-float  { animation: emoji-float 2s ease-in-out infinite; display:inline-block; }
-        .anim-rise   { animation: emoji-rise 1.8s ease-in-out infinite; display:inline-block; }
-        .anim-shake  { animation: emoji-shake 0.8s ease-in-out infinite; display:inline-block; }
-        .anim-swing  { animation: emoji-swing 1.4s ease-in-out infinite; display:inline-block; }
-        .anim-pop    { animation: emoji-pop 1.6s ease-in-out infinite; display:inline-block; }
-        /* ── Unified professional card border system ── */
-        .ccard { border-width: 1px !important; border-style: solid !important; }
-        .cc-teal, .cc-indigo, .cc-amber, .cc-emerald, .cc-blue, .cc-red,
-        .cc-orange, .cc-violet, .cc-pink, .cc-rose, .cc-green, .cc-slate,
-        .cc-cyan, .cc-purple { border-color: #e2e8f0 !important; }
-        .dark .cc-teal, .dark .cc-indigo, .dark .cc-amber, .dark .cc-emerald,
-        .dark .cc-blue, .dark .cc-red, .dark .cc-orange, .dark .cc-violet,
-        .dark .cc-pink, .dark .cc-rose, .dark .cc-green, .dark .cc-slate,
-        .dark .cc-cyan, .dark .cc-purple { border-color: #334155 !important; }
-
-        /* ══════════════════════════════════════════════════════════
-           GLASSMORPHISM / TRANSPARENCY LAYER — site-wide
-           Applied purely via CSS on top of existing utility classes,
-           so no component markup needs to change and nothing breaks.
-           Falls back gracefully on browsers without backdrop-filter.
-           ══════════════════════════════════════════════════════════ */
-        @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-
-          /* Light-mode solid card surfaces → frosted glass */
-          .ccard.bg-white,
-          .bg-white.border-slate-200,
-          .ccard.bg-slate-50,
-          .ccard.bg-slate-100,
-          .ccard.bg-amber-50 {
-            background-color: rgba(255,255,255,0.66) !important;
-            backdrop-filter: blur(18px) saturate(180%);
-            -webkit-backdrop-filter: blur(18px) saturate(180%);
-            border-color: rgba(226,232,240,0.7) !important;
-          }
-
-          /* Dark-mode solid card surfaces → frosted glass */
-          .ccard.bg-slate-800,
-          .ccard.bg-slate-800\/60,
-          .ccard.bg-slate-800\/40,
-          .bg-slate-800.border-slate-700,
-          .ccard.bg-slate-900\/40,
-          .ccard.bg-rose-950\/50 {
-            background-color: rgba(30,41,59,0.55) !important;
-            backdrop-filter: blur(18px) saturate(180%);
-            -webkit-backdrop-filter: blur(18px) saturate(180%);
-            border-color: rgba(51,65,85,0.6) !important;
-          }
-
-          /* Sidebar navigation */
-          nav.sidebar-collapse.bg-white,
-          nav.sidebar-collapse {
-            backdrop-filter: blur(20px) saturate(160%);
-            -webkit-backdrop-filter: blur(20px) saturate(160%);
-          }
-          nav.sidebar-collapse.bg-white { background-color: rgba(255,255,255,0.72) !important; }
-          nav.sidebar-collapse.bg-slate-900\/50 { background-color: rgba(15,23,42,0.55) !important; }
-
-          /* Top header bar already uses bg-*/90 + blur — deepen it slightly */
-          .bg-white\/90. { background-color: rgba(255,255,255,0.78) !important; }
-          .bg-slate-900\/90. { background-color: rgba(15,23,42,0.7) !important; }
-
-          /* Modal sheets (mobile bottom sheets, receipts, etc.) */
-          .bg-white\/60. { background-color: rgba(255,255,255,0.62) !important; }
-          .bg-slate-900\/50. { background-color: rgba(15,23,42,0.5) !important; }
-        }
-
-        /* Subtle premium polish: soft shadow + gentle lift on glass cards */
-        .ccard {
-          box-shadow: 0 4px 24px -8px rgba(15,23,42,0.10), 0 1px 2px rgba(15,23,42,0.04);
-          transition: background-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
-        }
-        .dark .ccard, [class*="bg-slate-8"].ccard, [class*="bg-slate-9"].ccard {
-          box-shadow: 0 4px 28px -8px rgba(0,0,0,0.35), 0 1px 2px rgba(0,0,0,0.2);
-        }
-        @media (hover: hover) {
-          .ccard.card-hover:hover { box-shadow: 0 12px 32px -8px rgba(15,23,42,0.16), 0 2px 6px rgba(15,23,42,0.08); }
-        }
-        /* Input fields — colorful focus */
-        input:focus, select:focus, textarea:focus {
-          outline: none !important;
-          border-color: #14b8a6 !important;
-          box-shadow: 0 0 0 3px rgba(20,184,166,0.2) !important;
-        }
-        /* Table rows */
-        tbody tr:nth-child(even) { background-color: rgba(20,184,166,0.035); }
-        tbody tr:hover { background-color: rgba(20,184,166,0.07) !important; }
-
-        .sidebar-nav-btn { transition: all 0.18s ease; border: 2px solid transparent; border-radius: 11px; }
-        .sidebar-nav-btn:hover { padding-left: 16px !important; }
-
-        /* ── Collapsible sidebar: thin icon-rail by default, expands on hover ──
-           Was a deliberate ~0.38s "slide" animation. Sped way up per request
-           so hovering reveals the menu almost instantly. Pure CSS — no
-           JS/render logic involved, so this doesn't touch POS/Dashboard. */
-        .sidebar-collapse {
-          width: 4.5rem;
-          transition: width 0.04s linear;
-          will-change: width;
-          overflow: hidden;
-        }
-        .sidebar-collapse:hover {
-          width: 17rem;
-        }
-        .sidebar-collapse .sidebar-nav-btn:hover { padding-left: 12px !important; }
-
-        /* Auto-width reveal (grid 0fr→1fr) — always fits the text, never clips */
-        .sc-wrap {
-          display: grid;
-          grid-template-columns: 0fr;
-          min-width: 0;
-          transition: grid-template-columns 0.04s linear;
-        }
-        .sidebar-collapse:hover .sc-wrap {
-          grid-template-columns: 1fr;
-        }
-        .sc-wrap > * {
-          overflow: hidden;
-          min-width: 0;
-          white-space: nowrap;
-        }
-        .sc-fade {
-          opacity: 0;
-          transition: opacity 0.04s linear;
-        }
-        .sidebar-collapse:hover .sc-fade {
-          opacity: 1;
-          transition: opacity 0.04s linear;
-        }
-
-        .sc-row { justify-content: center; }
-        .sidebar-collapse:hover .sc-row { justify-content: space-between; }
-        .sc-row-solo { justify-content: center; }
-        .sidebar-collapse:hover .sc-row-solo { justify-content: flex-start; }
-        .sidebar-collapse .sidebar-nav-btn { gap: 0; }
-        .sidebar-collapse:hover .sidebar-nav-btn { gap: 0.5rem; }
-        .sidebar-collapse .sc-icons { gap: 0; }
-        .sidebar-collapse:hover .sc-icons { gap: 0.5rem; }
-        .sc-icons { justify-content: center; }
-        .sidebar-collapse:hover .sc-icons { justify-content: flex-start; }
-
-        .sc-heading {
-          white-space: nowrap;
-          overflow: hidden;
-          opacity: 0;
-          max-height: 0;
-          margin-bottom: 0;
-          transition: opacity 0.18s ease, max-height 0.3s ease, margin 0.3s ease;
-        }
-        .sidebar-collapse:hover .sc-heading {
-          opacity: 1;
-          max-height: 2rem;
-          margin-bottom: 0.375rem;
-          transition: opacity 0.32s ease 0.1s, max-height 0.34s ease, margin 0.34s ease;
-        }
-
-        /* Bottom clock / user info — hard swap between a compact icon and full
-           content, so nothing ever wraps or overflows the narrow collapsed rail */
-        .sc-bottom { transition: padding 0.32s ease; }
-        .sc-collapsed-only { display: flex; }
-        .sidebar-collapse:hover .sc-collapsed-only { display: none; }
-        .sc-expanded-only { display: none; }
-        .sidebar-collapse:hover .sc-expanded-only { display: block; }
-        .snav-pos     { border-width: 2px !important; border-style: solid !important; border-color: #4f46e5 !important; }
-        .snav-dash    { border-width: 2px !important; border-style: solid !important; border-color: #6366f1 !important; }
-        .snav-stock   { border-width: 2px !important; border-style: solid !important; border-color: #f59e0b !important; }
-        .snav-stockin { border-width: 2px !important; border-style: solid !important; border-color: #10b981 !important; }
-        .snav-newprod { border-width: 2px !important; border-style: solid !important; border-color: #22c55e !important; }
-        .snav-ph      { border-width: 2px !important; border-style: solid !important; border-color: #8b5cf6 !important; }
-        .snav-cph     { border-width: 2px !important; border-style: solid !important; border-color: #a78bfa !important; }
-        .snav-inv     { border-width: 2px !important; border-style: solid !important; border-color: #3b82f6 !important; }
-        .snav-due     { border-width: 2px !important; border-style: solid !important; border-color: #ef4444 !important; }
-        .snav-duecol  { border-width: 2px !important; border-style: solid !important; border-color: #10b981 !important; }
-        .snav-report  { border-width: 2px !important; border-style: solid !important; border-color: #f97316 !important; }
-        .snav-ret     { border-width: 2px !important; border-style: solid !important; border-color: #ec4899 !important; }
-        .snav-set     { border-width: 2px !important; border-style: solid !important; border-color: #64748b !important; }
-        .snav-perm    { border-width: 2px !important; border-style: solid !important; border-color: #f43f5e !important; }
-        .snav-closing { border-width: 2px !important; border-style: solid !important; border-color: #a855f7 !important; }
-        .snav-daily   { border-width: 2px !important; border-style: solid !important; border-color: #0ea5e9 !important; }
-        .snav-monthly { border-width: 2px !important; border-style: solid !important; border-color: #7c3aed !important; }
-        .snav-exp     { border-width: 2px !important; border-style: solid !important; border-color: #f43f5e !important; }
-        .snav-pos.bg-indigo-500,.snav-dash.bg-indigo-500,.snav-stock.bg-indigo-500,
-        .snav-stockin.bg-indigo-500,.snav-newprod.bg-indigo-500,.snav-ph.bg-indigo-500,.snav-cph.bg-indigo-500,
-        .snav-inv.bg-indigo-500,.snav-due.bg-indigo-500,.snav-duecol.bg-indigo-500,.snav-report.bg-indigo-500,
-        .snav-ret.bg-indigo-500,.snav-set.bg-indigo-500,.snav-perm.bg-indigo-500,.snav-closing.bg-indigo-500,.snav-exp.bg-indigo-500
-        { border-color: rgba(255,255,255,0.45) !important; box-shadow: 0 0 10px rgba(20,184,166,0.35); }
-        @media print {
-          .receipt-print, .receipt-print * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
-          .cph-print-report, .cph-print-report * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
-          .cph-print-report { position: static !important; }
-          @page { size: auto; margin: 10mm; }
-          body, html { background: #fff !important; }
-
-          /* Make all printed receipt/report text clear & bold — easy to read on paper */
-          .receipt-print *, .cph-print-report * {
-            font-weight: 600 !important;
-            opacity: 1 !important;
-          }
-          .receipt-print .text-slate-200, .cph-print-report .text-slate-200,
-          .receipt-print .text-slate-300, .cph-print-report .text-slate-300,
-          .receipt-print .text-slate-400, .cph-print-report .text-slate-400,
-          .receipt-print .text-slate-500, .cph-print-report .text-slate-500,
-          .receipt-print .text-slate-600, .cph-print-report .text-slate-600 {
-            color: #1e293b !important;
-          }
-          .receipt-print .font-semibold, .cph-print-report .font-semibold,
-          .receipt-print .font-bold, .cph-print-report .font-bold,
-          .receipt-print .font-black, .cph-print-report .font-black,
-          .receipt-print th, .cph-print-report th {
-            font-weight: 800 !important;
-          }
-          .receipt-print .text-sm, .cph-print-report .text-sm {
-            font-size: 0.95rem !important;
-            line-height: 1.5 !important;
-          }
-          .receipt-print table, .cph-print-report table { font-size: 0.95rem !important; }
-        }
-      `;
 
 
 // ── Isolated live-clock components ───────────────────────────
@@ -505,61 +226,40 @@ export const LiveDayText = React.memo(function LiveDayText({ language }: { langu
 });
 
 
-// ── POS product grid card, memoized ──────────────────────────
-// This is the #1 remaining POS cost: with the old inline JSX, EVERY
-// keystroke (even in the cart's discount box, customer name, qty field —
-// anything, anywhere in the app) re-created all ~60 of these buttons from
-// scratch, including re-running Date() checks and rebuilding class-name
-// strings for every card. As a real React.memo component, a card only
-// re-renders if that specific medicine's own data (or the few passed
-// display props) actually changed — typing in an unrelated field no
-// longer touches these at all.
-export const ProductCard = React.memo(function ProductCard({ med, onAdd, isDarkMode, currencySymbol, activeThreshold, outText, expText, outLabel, expLabel }: {
-  med: any; onAdd: (med: any) => void; isDarkMode: boolean; currencySymbol: string; activeThreshold: number;
-  outText: string; expText: string; outLabel: string; expLabel: string;
+// ── Sell page pieces, memoized: typing elsewhere never redraws them ──
+export const ProductCard = React.memo(function ProductCard({ med, onAdd, currencySymbol, activeThreshold, outText, expText }: {
+  med: any; onAdd: (med: any) => void; currencySymbol: string; activeThreshold: number; outText: string; expText: string;
 }) {
-  const isExpired = new Date(med.expire) < new Date();
-  const isLowStock = med.stock <= (med.lowStockAlert || activeThreshold);
+  const expired = new Date(med.expire) < new Date(), out = med.stock === 0, low = med.stock <= (med.lowStockAlert || activeThreshold);
   return (
-    <button
-      onClick={() => onAdd(med)}
-      disabled={med.stock === 0 || isExpired}
-
-      className={`p-2.5 rounded-xl border ccard cc-teal text-left transition hover:shadow-sm disabled:opacity-50 disabled:cursor-not-allowed ${isDarkMode ? 'bg-slate-800/60 border-slate-700 hover:border-indigo-500/50' : 'bg-white border-slate-200 hover:border-indigo-300 shadow-sm'}`}
-    >
-      <div className="font-black text-sm truncate mb-1">{med.name}</div>
-      <div className={`text-sm font-semibold ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>{med.category}</div>
-      <div className="flex items-center justify-between mt-1.5">
-        <span className="font-mono font-black text-indigo-500 text-sm">{med.price} {currencySymbol}</span>
-        <span className={`text-sm font-black px-1.5 py-0.5 rounded ${med.stock === 0 ? 'bg-red-500 text-white' : isExpired ? 'bg-red-500 text-white' : isLowStock ? 'bg-amber-500 text-white' : isDarkMode ? 'bg-slate-700 text-slate-300' : 'bg-slate-100 text-slate-500'}`}>
-          {med.stock === 0 ? outText : isExpired ? expText : `${med.stock}`}
-        </span>
-      </div>
+    <button type="button" onClick={() => onAdd(med)} disabled={out || expired} className="group flex items-center gap-3 w-full px-4 py-3 text-left hover:bg-tint disabled:opacity-50 disabled:hover:bg-transparent">
+      <span className="min-w-0 flex-1">
+        <span className="block font-semibold truncate">{med.name}</span>
+        <span className="block text-[13px] text-mute">{med.category}</span>
+      </span>
+      <span className={`chip ${out || expired ? 'chip-bad' : low ? 'chip-warn' : ''} tnum`}>{out ? outText : expired ? expText : med.stock}</span>
+      <span className="w-20 text-right font-bold text-[15px] tnum">{med.price} {currencySymbol}</span>
+      <span className="grid place-items-center w-8 h-8 rounded-full bg-tint text-ink group-hover:bg-brand group-hover:text-on-brand group-disabled:invisible"><Icon name="plus" size={17} /></span>
     </button>
   );
 });
 
-
-// ── POS cart row, memoized ────────────────────────────────────
-// Same reasoning as ProductCard: only re-renders when this specific
-// cart item's own fields change, not on every unrelated keystroke.
-export const CartRow = React.memo(function CartRow({ item, isDarkMode, currencySymbol, onQtyChange, onRemove }: {
-  item: any; isDarkMode: boolean; currencySymbol: string;
-  onQtyChange: (id: number, val: string) => void; onRemove: (item: any) => void;
+export const CartRow = React.memo(function CartRow({ item, currencySymbol, onQtyChange, onRemove, removeText, qtyText }: {
+  item: any; currencySymbol: string; onQtyChange: (id: number, val: string) => void; onRemove: (item: any) => void; removeText: string; qtyText: string;
 }) {
+  const qty = parseInt(item.qty) || 0;
   return (
-    <div className={`flex items-center gap-2 p-2 rounded-xl ${isDarkMode ? 'bg-slate-900/60' : 'bg-slate-50'}`}>
+    <div className="flex items-center gap-3 py-3">
       <div className="flex-1 min-w-0">
-        <div className="font-bold text-sm truncate">{item.name}</div>
-        <div className="text-sm text-indigo-500 font-mono">{item.price} {currencySymbol}</div>
+        <div className="font-medium truncate">{item.name}</div>
+        <div className="text-[13px] text-mute tnum">{item.price} {currencySymbol}</div>
       </div>
-      <input type="number" min={1} value={item.qty} onChange={e => onQtyChange(item.id, e.target.value)} className={`w-12 px-1 py-0.5 text-center font-mono text-sm rounded border ${isDarkMode ? 'bg-slate-800 border-slate-700 text-white' : 'bg-white border-slate-200'}`} />
-      <span className="text-sm font-mono font-black w-14 text-right">{((parseInt(item.qty) || 0) * item.price).toFixed(1)}</span>
-      <button onClick={() => onRemove(item)} className="text-red-400 hover:text-red-600 text-sm">✕</button>
+      <input type="number" inputMode="numeric" min={1} value={item.qty} aria-label={qtyText} onChange={e => onQtyChange(item.id, e.target.value)} className="w-[68px] text-center font-medium" />
+      <span className="w-[72px] text-right font-semibold tnum">{(qty * item.price).toFixed(1)}</span>
+      <button type="button" onClick={() => onRemove(item)} aria-label={removeText} className="btn btn-icon btn-sm hover:!text-bad"><Icon name="close" size={16} /></button>
     </div>
   );
 });
-
 
 // ── Isolated, self-contained search box ───────────────────────
 // This is the real fix for typing lag. Previously the typed text was
@@ -613,8 +313,8 @@ export function More({ list, children, size = 30, row = false }: { list: any[]; 
   const [shown, setShown] = useState(size);
   const left = list.length - shown;
   const button = left > 0 && (
-    <button type="button" onClick={() => setShown(shown + size * 2)} className="w-full py-2.5 my-1 rounded-xl text-sm font-bold bg-indigo-500/10 text-indigo-500 hover:bg-indigo-500/20 print:hidden">
-      ⬇️ আরও দেখুন / Show more ({left})
+    <button type="button" onClick={() => setShown(shown + size * 2)} className="btn w-full my-1 print:hidden">
+      <Icon name="down" /> আরও দেখুন / Show more ({left})
     </button>
   );
   return <>{list.slice(0, shown).map(children)}{button && (row ? <tr><td colSpan={20}>{button}</td></tr> : button)}</>;

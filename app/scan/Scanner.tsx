@@ -192,8 +192,8 @@ export default function Scanner({ className }: { className: string }) {
                 <div className={`${css.frame} ${css.hero}`}>
                   <div className={css.paper}>
                     <svg viewBox="0 0 176 208" aria-hidden="true">
-                      <rect width="176" height="208" rx="12" fill="#fffdf5" /><rect x="18" y="18" width="78" height="9" rx="4.500" fill="#0f766e" /><rect x="18" y="33" width="52" height="6" rx="3" fill="#99f6e4" /><path d="M18 52h140" stroke="#cbd5e1" strokeWidth="2" />
-                      <text x="18" y="84" fontSize="26" fontWeight="700" fontFamily="Georgia, serif" fill="#0f766e">{mode === 'buy' ? 'Bill' : 'Rx'}</text>
+                      <rect width="176" height="208" rx="12" fill="#fffdf5" /><rect x="18" y="18" width="78" height="9" rx="4.500" fill="#2a50f5" /><rect x="18" y="33" width="52" height="6" rx="3" fill="#99f6e4" /><path d="M18 52h140" stroke="#cbd5e1" strokeWidth="2" />
+                      <text x="18" y="84" fontSize="26" fontWeight="700" fontFamily="Georgia, serif" fill="#2a50f5">{mode === 'buy' ? 'Bill' : 'Rx'}</text>
                       <g fill="none" stroke="#1e3a8a" strokeWidth="2.600" strokeLinecap="round" strokeLinejoin="round"><path d="M22 106c5-14 9-14 8 0 4-10 9-10 9 0 5-12 10-8 8 0 6-9 12-9 11 0l9-14 1 14c8-10 14-8 13 0M106 100h8m-4-4v8m10-4c0-6 7-6 7 0s-7 6-7 0m14 0h8m-4-4v8" /><path d="M22 136c4-13 12-15 11-4s-9 7-7-1c6 9 12 7 14 1 1 8 6 7 8 0 2 9 9 7 10-1l7 7 5-13 3 13M104 131h7m-3.500-4v8m10-8v9m8-5h7m-3.500-4v8" /><path d="M22 166c8-17 13-15 11-2 5-11 11-9 9 0 7-13 12-9 10-1 6-8 13-8 12 1 5-7 9-7 14-1M100 162h8m9-6c7-2 8 4 2 9h8m8-10v10" /></g>
                     </svg>
                     <div className={css.beam} />

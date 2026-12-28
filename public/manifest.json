@@ -4,8 +4,8 @@
   "description": "Professional Pharmacy POS System",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#2563eb",
+  "background_color": "#090a10",
+  "theme_color": "#090a10",
   "orientation": "portrait-primary",
   "icons": [
     {

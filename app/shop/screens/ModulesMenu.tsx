@@ -1,14 +1,15 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { Icon } from '../icons';
 import React from 'react';
 import type { Shop } from '../useShop';
 
 export default function ModulesMenu({ shop }: { shop: Shop }) {
-  const { t, isDarkMode, staffVisibleModules, toggleStaffPermissionField } = shop;
+  const { t, staffVisibleModules, toggleStaffPermissionField } = shop;
   const permGroups = [
     {
       label: t("Main Menus", "প্রধান মেনু"),
-      icon: "📌",
+      icon: <Icon name="pin" />,
       items: [
         { key: "pos", label: t("Sell / POS", "বিক্রয়") },
         { key: "analytics", label: t("Dashboard", "ড্যাশবোর্ড") },
@@ -33,7 +34,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
     },
     {
       label: t("Daily Report", "দৈনিক রিপোর্ট"),
-      icon: "🗓️",
+      icon: <Icon name="month" />,
       items: [
         { key: "daily_report", label: t("Daily Report (Tab)", "দৈনিক রিপোর্ট (ট্যাব)") },
         { key: "daily_report_sell", label: t("Total Sell Card", "মোট বিক্রয় কার্ড") },
@@ -46,7 +47,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
     },
     {
       label: t("Monthly Report", "মাসিক রিপোর্ট"),
-      icon: "📅",
+      icon: <Icon name="calendar" />,
       items: [
         { key: "monthly_report", label: t("Monthly Report (Tab)", "মাসিক রিপোর্ট (ট্যাব)") },
         { key: "monthly_report_sell", label: t("Total Sell Card", "মোট বিক্রয় কার্ড") },
@@ -59,7 +60,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
     },
     {
       label: t("Closing Report Sections", "ক্লোজিং রিপোর্ট সেকশন"),
-      icon: "🌙",
+      icon: <Icon name="moon" />,
       items: [
         { key: "closing_total_sales", label: t("Total Sales Card", "মোট বিক্রয় কার্ড") },
         { key: "closing_cash_received", label: t("Cash Received Card", "নগদ পেয়েছি কার্ড") },
@@ -73,7 +74,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
     },
     {
       label: t("Dashboard Cards", "ড্যাশবোর্ড কার্ড"),
-      icon: "📊",
+      icon: <Icon name="chart" />,
       items: [
         { key: "daily_sale_view", label: t("Today's Sale", "আজকের বিক্রয়") },
         { key: "monthly_sale_view", label: t("Monthly Sale", "মাসিক বিক্রয়") },
@@ -103,7 +104,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
     },
     {
       label: t("Inventory & Stock", "ইনভেন্টরি ও স্টক"),
-      icon: "📦",
+      icon: <Icon name="stock" />,
       items: [
         { key: "rack_management", label: t("Rack Location", "র‍‍্যাক লোকেশন") },
         { key: "expiry_tracker", label: t("Expiry Tracker", "মেয়াদ ট্র্যাকার") },
@@ -115,7 +116,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
     },
     {
       label: t("Sales & Reports", "বিক্রয় ও রিপোর্ট"),
-      icon: "🧾",
+      icon: <Icon name="invoice" />,
       items: [
         { key: "sales_reports", label: t("Sales Reports", "বিক্রয় রিপোর্ট") },
         { key: "purchase_reports", label: t("Purchase Reports", "ক্রয় রিপোর্ট") },
@@ -126,7 +127,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
     },
     {
       label: t("POS / Checkout Options", "বিক্রয় / চেকআউট"),
-      icon: "🛒",
+      icon: <Icon name="cart" />,
       items: [
         { key: "discount_manager", label: t("Discount Manager", "ছাড় ব্যবস্থাপনা") },
         { key: "vat_tax_calculator", label: t("VAT / Tax Calculator", "ভ্যাট ক্যালকুলেটর") },
@@ -137,7 +138,7 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
     },
     {
       label: t("System Access", "সিস্টেম অ্যাক্সেস"),
-      icon: "🔐",
+      icon: <Icon name="lock" />,
       items: [
         { key: "user_role_switcher", label: t("Role Switcher", "রোল সুইচার") },
         { key: "backup_restore", label: t("Factory Reset", "ফ্যাক্টরি রিসেট") },
@@ -146,13 +147,13 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
   ];
   return (
     <div className="flex flex-col gap-5">
-      <div className={`ccard cc-amber p-4 rounded-xl border shadow-sm ${isDarkMode ? 'bg-slate-800/60 border-slate-700' : 'bg-white border-slate-200'}`}>
-        <h3 className="text-sm font-black uppercase tracking-wider text-indigo-500 mb-1">🛡️ {t("Staff Permissions", "স্টাফ অনুমতি")}</h3>
-        <p className="text-sm text-slate-400 font-semibold mb-5">{t("Toggle each feature on/off for staff. Admin always sees everything regardless.", "প্রতিটি ফিচার স্টাফের জন্য চালু/বন্ধ করুন। অ্যাডমিন সবসময় সব দেখতে পাবে।")}</p>
+      <div className="p-4 rounded-xl border bg-surface border-line">
+        <h3 className="text-base font-semibold text-ink mb-1">{t("Staff Permissions", "স্টাফ অনুমতি")}</h3>
+        <p className="text-sm text-mute font-semibold mb-5">{t("Toggle each feature on/off for staff. Admin always sees everything regardless.", "প্রতিটি ফিচার স্টাফের জন্য চালু/বন্ধ করুন। অ্যাডমিন সবসময় সব দেখতে পাবে।")}</p>
         <div className="flex flex-col gap-5">
           {permGroups.map(group => (
             <div key={group.label}>
-              <h4 className={`text-sm font-black uppercase tracking-widest mb-2 flex items-center gap-1.5 ${isDarkMode ? 'text-slate-400' : 'text-slate-500'}`}>
+              <h4 className="text-sm font-semibold mb-2 flex items-center gap-1.5 text-mute">
                 <span>{group.icon}</span><span>{group.label}</span>
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
@@ -162,14 +163,14 @@ export default function ModulesMenu({ shop }: { shop: Shop }) {
                     <div
                       key={key}
                       onClick={() => toggleStaffPermissionField(key)}
-                      className={`ccard cc-teal p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer select-none transition-all ${isOn ? 'border-indigo-500 bg-indigo-500/5' : isDarkMode ? 'bg-slate-900/40 border-slate-700/60 opacity-50' : 'bg-slate-50 border-slate-200 opacity-50'}`}
+                      className={`p-3 rounded-xl border flex items-center justify-between gap-3 cursor-pointer select-none transition-all ${isOn ? 'border-line bg-tint' : 'bg-tint border-line opacity-50'}`}
                     >
                       <div className="flex items-center gap-2">
-                        <span className="text-sm">{isOn ? '✅' : '❌'}</span>
-                        <span className={`text-sm font-bold ${isOn ? (isDarkMode ? 'text-white' : 'text-slate-700') : 'text-slate-400'}`}>{label}</span>
+                        <span className="text-sm">{isOn ? <Icon name="ok" /> : <Icon name="error" />}</span>
+                        <span className={`text-sm font-medium ${isOn ? 'text-ink' : 'text-mute'}`}>{label}</span>
                       </div>
-                      <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${isOn ? 'bg-indigo-500' : isDarkMode ? 'bg-slate-700' : 'bg-slate-300'}`}>
-                        <div className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${isOn ? 'translate-x-4' : 'translate-x-0'}`}></div>
+                      <div className={`w-9 h-5 rounded-full transition-colors flex items-center px-0.5 ${isOn ? 'bg-brand' : 'bg-line'}`}>
+                        <div className={`w-4 h-4 rounded-full bg-surface transition-transform ${isOn ? 'translate-x-4' : 'translate-x-0'}`}></div>
                       </div>
                     </div>
                   );

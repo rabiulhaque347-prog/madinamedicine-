@@ -1,5 +1,6 @@
 "use client";
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { Icon } from './icons';
 import React, { useState, useRef, useEffect } from 'react';
 
 
@@ -104,7 +105,7 @@ export function AiRichText({ text }: { text: string }) {
   const inline = (s: string) =>
     s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((p, j) => {
       if (p.length > 4 && p.startsWith('**') && p.endsWith('**')) return <strong key={j}>{p.slice(2, -2)}</strong>;
-      if (p.length > 2 && p.startsWith('`') && p.endsWith('`')) return <code key={j} className="px-1 rounded text-[0.92em]" style={{ background: 'rgba(100,116,139,0.18)' }}>{p.slice(1, -1)}</code>;
+      if (p.length > 2 && p.startsWith('`') && p.endsWith('`')) return <code key={j} className="px-1 rounded-md bg-tint text-[0.92em]" >{p.slice(1, -1)}</code>;
       return <React.Fragment key={j}>{p}</React.Fragment>;
     });
   return (
@@ -112,7 +113,7 @@ export function AiRichText({ text }: { text: string }) {
       {text.split('\n').map((line, i) => {
         if (!line.trim()) return <div key={i} style={{ height: '0.55em' }} />;
         const h = line.match(/^\s*#{1,4}\s+(.*)$/);
-        if (h) return <div key={i} className="font-bold mt-1">{inline(h[1])}</div>;
+        if (h) return <div key={i} className="font-medium mt-1">{inline(h[1])}</div>;
         const b = line.match(/^\s*[*-]\s+(.*)$/);
         if (b) return <div key={i} className="flex gap-2 pl-1"><span className="opacity-50">•</span><span className="min-w-0">{inline(b[1])}</span></div>;
         const n = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
@@ -143,8 +144,7 @@ export const AiIcon = {
 };
 
 
-export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
-  isDarkMode: boolean;
+export function AiAssistantPanel({ t, language, toolsRef }: {
   t: (en: string, bn: string) => string;
   language: string;
   toolsRef: React.MutableRefObject<AiToolbox | null>;
@@ -317,44 +317,44 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
 
   const decide = (ok: boolean) => decisionRef.current?.(ok);
 
-  const suggestions: { icon: string; label: string; prompt: string }[] = [
+  const suggestions: { icon: React.ReactNode; label: string; prompt: string }[] = [
     {
-      icon: '🩺', label: t("Find and fix problems", "সমস্যা খুঁজে ঠিক করো"),
+      icon: <Icon name="health" />, label: t("Find and fix problems", "সমস্যা খুঁজে ঠিক করো"),
       prompt: t("Run a full health check on my shop data. Tell me the problems you find and prepare fixes for the ones that are safe to fix.", "আমার দোকানের পুরো ডেটা চেক করো। কী কী সমস্যা আছে বলো, আর যেগুলো নিরাপদে ঠিক করা যায় সেগুলোর ফিক্স তৈরি করো।")
     },
     {
-      icon: '📦', label: t("Low stock and expiry", "কম স্টক ও মেয়াদ"),
+      icon: <Icon name="stock" />, label: t("Low stock and expiry", "কম স্টক ও মেয়াদ"),
       prompt: t("Which medicines are out of stock, low, or expiring soon? Give me a short reorder priority list.", "কোন ওষুধ শেষ, কম আছে বা শিগগির মেয়াদ শেষ হবে? অর্ডারের একটা ছোট অগ্রাধিকার তালিকা দাও।")
     },
     {
-      icon: '📊', label: t("Sales this week", "এই সপ্তাহের বিক্রয়"),
+      icon: <Icon name="chart" />, label: t("Sales this week", "এই সপ্তাহের বিক্রয়"),
       prompt: t("Summarize the last 7 days of sales, with the best-selling medicines.", "গত ৭ দিনের বিক্রয় আর সবচেয়ে বেশি বিক্রি হওয়া ওষুধের সারাংশ দাও।")
     },
     {
-      icon: '👥', label: t("Who owes the most?", "কার কাছে সবচেয়ে বেশি বাকি?"),
+      icon: <Icon name="users" />, label: t("Who owes the most?", "কার কাছে সবচেয়ে বেশি বাকি?"),
       prompt: t("Who has the highest outstanding due? Show the top 10.", "সবচেয়ে বেশি বাকি কার কাছে? শীর্ষ ১০ জন দেখাও।")
     },
   ];
 
-  const muted = isDarkMode ? 'text-slate-400' : 'text-slate-500';
-  const line = isDarkMode ? 'border-slate-800' : 'border-slate-200/80';
+  const muted = 'text-mute';
+  const line = 'border-line';
   const canSend = !busy && input.trim().length > 0;
 
   return (
     <div className="max-w-3xl mx-auto">
       <div
-        className={`flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[440px] overflow-hidden border ${isDarkMode ? 'bg-slate-900/60 border-slate-800' : 'bg-white border-slate-200/80'}`}
-        style={{ borderRadius: 24, boxShadow: isDarkMode ? 'none' : '0 1px 2px rgba(15,23,42,.04), 0 12px 32px rgba(15,23,42,.06)' }}
+        className="flex flex-col h-[calc(100dvh-11rem)] md:h-[calc(100dvh-8rem)] min-h-[440px] overflow-hidden border bg-surface border-line"
+        style={{ borderRadius: 16 }}
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full flex items-center justify-center text-white shrink-0" style={{ background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }}>
+            <div className="w-8 h-8 rounded-full flex items-center justify-center bg-brand-soft text-brand shrink-0">
               {AiIcon.spark(15)}
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-bold leading-tight truncate">{t("Assistant", "সহকারী")}</div>
-              <div className={`text-[11px] leading-tight truncate ${muted}`}>Gemini{isLocal && <span className="ml-1.5 px-1.5 py-0.5 rounded-full font-semibold" style={{ background: 'rgba(245,158,11,0.15)', color: '#b45309' }}>{t("Test data", "টেস্ট ডেটা")}</span>}</div>
+              <div className="text-sm font-medium leading-tight truncate">{t("Assistant", "সহকারী")}</div>
+              <div className={`text-[11px] leading-tight truncate ${muted}`}>Gemini{isLocal && <span className="ml-1.5 px-1.5 py-0.5 rounded-md bg-warn-soft text-warn font-medium">{t("Test data", "টেস্ট ডেটা")}</span>}</div>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -362,19 +362,16 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
               onClick={() => setDataAccess(v => !v)}
               disabled={busy}
               title={t("Let the assistant read your shop data", "সহকারীকে দোকানের ডেটা পড়তে দিন")}
-              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition disabled:opacity-60 ${dataAccess
-                ? (isDarkMode ? 'border-indigo-500/50 text-indigo-300 bg-indigo-500/10' : 'border-indigo-200 text-indigo-700 bg-indigo-50')
-                : (isDarkMode ? 'border-slate-700 text-slate-400' : 'border-slate-200 text-slate-500')
-                }`}
+              className={`flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border transition disabled:opacity-60 ${dataAccess ? 'border-line text-brand bg-tint' : 'border-line text-mute'}`}
             >
-              <span className={`inline-block w-1.5 h-1.5 rounded-full ${dataAccess ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+              <span className={`inline-block w-1.5 h-1.5 rounded-full ${dataAccess ? 'bg-good' : 'bg-line'}`} />
               {t("Shop data", "দোকানের ডেটা")}
             </button>
             {ui.length > 0 && (
               <button
                 onClick={newChat}
                 title={t("New chat", "নতুন চ্যাট")}
-                className={`w-8 h-8 rounded-full flex items-center justify-center border transition ${isDarkMode ? 'border-slate-700 text-slate-300 hover:bg-slate-800' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                className="w-8 h-8 rounded-full flex items-center justify-center border transition border-line text-mute hover:bg-tint"
               >
                 {AiIcon.plus}
               </button>
@@ -387,10 +384,10 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
           {ui.length === 0 && (
             <div className="min-h-full flex flex-col items-center justify-center text-center max-w-md mx-auto py-2">
-              <div className="w-12 h-12 rounded-full flex items-center justify-center text-white mb-4" style={{ background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }}>
+              <div className="w-12 h-12 rounded-full flex items-center justify-center bg-brand-soft text-brand mb-4">
                 {AiIcon.spark(22)}
               </div>
-              <div className="text-lg font-bold mb-1">{t("How can I help?", "কীভাবে সাহায্য করতে পারি?")}</div>
+              <div className="text-lg font-medium mb-1">{t("How can I help?", "কীভাবে সাহায্য করতে পারি?")}</div>
               <div className={`text-sm mb-6 ${muted}`}>
                 {t("Ask about medicines, stock, sales or dues, or let me check your data for problems.", "ওষুধ, স্টক, বিক্রয় বা বাকি নিয়ে জিজ্ঞাসা করুন, অথবা ডেটায় সমস্যা আছে কিনা আমাকে দেখতে দিন।")}
               </div>
@@ -399,7 +396,7 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
                   <button
                     key={s.label}
                     onClick={() => { if (!dataAccess) setDataAccess(true); send(s.prompt, true); }}
-                    className={`w-full flex items-center gap-3 text-left text-sm font-medium px-4 py-3 border transition ${isDarkMode ? 'border-slate-800 hover:bg-slate-800/70' : 'border-slate-200 hover:bg-slate-50'}`}
+                    className="w-full flex items-center gap-3 text-left text-sm font-medium px-4 py-3 border transition border-line hover:bg-tint"
                     style={{ borderRadius: 16 }}
                   >
                     <span className="text-base">{s.icon}</span>
@@ -414,7 +411,7 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
             if (item.kind === 'user') {
               return (
                 <div key={item.id} className="flex justify-end">
-                  <div className="max-w-[85%] px-4 py-2.5 text-sm text-white whitespace-pre-wrap break-words" style={{ background: '#4f46e5', borderRadius: '18px 18px 4px 18px' }}>
+                  <div className="max-w-[85%] px-4 py-2.5 text-sm bg-tint text-ink whitespace-pre-wrap break-words" style={{ borderRadius: '18px 18px 4px 18px' }}>
                     {item.text}
                   </div>
                 </div>
@@ -422,7 +419,7 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
             }
             if (item.kind === 'ai') {
               return (
-                <div key={item.id} className={`max-w-[94%] text-sm leading-relaxed break-words ${isDarkMode ? 'text-slate-100' : 'text-slate-800'}`}>
+                <div key={item.id} className="max-w-[94%] text-sm leading-relaxed break-words text-ink">
                   <AiRichText text={item.text} />
                 </div>
               );
@@ -431,10 +428,10 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
               return (
                 <div key={item.id} className={`flex items-center gap-2 text-xs ${muted}`}>
                   {item.state === 'running'
-                    ? <span className="inline-block w-3 h-3 rounded-full border-2 border-current border-t-transparent animate-spin" />
+                    ? <span className="inline-block w-3 h-3 rounded-full border border-current border-t-transparent animate-spin" />
                     : item.state === 'done'
-                      ? <span className="text-emerald-500">{AiIcon.check}</span>
-                      : <span className="text-red-400">!</span>}
+                      ? <span className="text-good">{AiIcon.check}</span>
+                      : <span className="text-bad">!</span>}
                   <span>{item.label}</span>
                 </div>
               );
@@ -442,8 +439,8 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
             // action card
             const done = item.status !== 'pending';
             return (
-              <div key={item.id} className={`border p-4 ${isDarkMode ? 'border-slate-700 bg-slate-800/50' : 'border-slate-200 bg-slate-50/80'}`} style={{ borderRadius: 16 }}>
-                <div className="text-sm font-bold mb-2">{item.title}</div>
+              <div key={item.id} className="border p-4 border-line bg-tint" style={{ borderRadius: 16 }}>
+                <div className="text-sm font-medium mb-2">{item.title}</div>
                 <div className={`space-y-2 max-h-56 overflow-y-auto pr-1 ${done ? 'opacity-70' : ''}`}>
                   {item.rows.map((r, i) => (
                     <div key={i} className="text-xs">
@@ -454,18 +451,18 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
                 </div>
                 {item.status === 'pending' && (
                   <div className="flex gap-2 mt-3">
-                    <button onClick={() => decide(true)} className="px-4 py-2 text-sm font-bold text-white transition hover:opacity-90" style={{ background: '#4f46e5', borderRadius: 12 }}>
+                    <button onClick={() => decide(true)} className="btn btn-primary">
                       {t("Apply", "প্রয়োগ করুন")}
                     </button>
-                    <button onClick={() => decide(false)} className={`px-4 py-2 text-sm font-semibold border transition ${isDarkMode ? 'border-slate-600 text-slate-300 hover:bg-slate-700' : 'border-slate-300 text-slate-600 hover:bg-white'}`} style={{ borderRadius: 12 }}>
+                    <button onClick={() => decide(false)} className="px-4 py-2 text-sm font-semibold border transition border-line text-mute hover:bg-surface" style={{ borderRadius: 12 }}>
                       {t("Cancel", "বাতিল")}
                     </button>
                   </div>
                 )}
                 {item.status === 'applying' && <div className={`mt-3 text-xs ${muted}`}>{t("Applying...", "প্রয়োগ হচ্ছে...")}</div>}
-                {item.status === 'applied' && <div className="mt-3 text-xs font-semibold text-emerald-600">✓ {t("Applied", "প্রয়োগ হয়েছে")}</div>}
+                {item.status === 'applied' && <div className="mt-3 text-xs font-semibold text-good"><Icon name="check" /> {t("Applied", "প্রয়োগ হয়েছে")}</div>}
                 {item.status === 'cancelled' && <div className={`mt-3 text-xs font-semibold ${muted}`}>{t("Cancelled", "বাতিল করা হয়েছে")}</div>}
-                {item.status === 'failed' && <div className="mt-3 text-xs font-semibold text-red-500">⚠ {item.note || t("Failed", "ব্যর্থ হয়েছে")}</div>}
+                {item.status === 'failed' && <div className="mt-3 text-xs font-semibold text-bad"><Icon name="alert" /> {item.note || t("Failed", "ব্যর্থ হয়েছে")}</div>}
               </div>
             );
           })}
@@ -473,13 +470,13 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
           {busy && !ui.some(u => (u.kind === 'tool' && u.state === 'running') || (u.kind === 'action' && (u.status === 'pending' || u.status === 'applying'))) && (
             <div className="flex items-center gap-1.5 py-1" aria-label="thinking">
               {[0, 1, 2].map(i => (
-                <span key={i} className={`w-1.5 h-1.5 rounded-full animate-pulse ${isDarkMode ? 'bg-slate-500' : 'bg-slate-400'}`} style={{ animationDelay: `${i * 160}ms` }} />
+                <span key={i} className="w-1.5 h-1.5 rounded-full animate-pulse bg-line" style={{ animationDelay: `${i * 160}ms` }} />
               ))}
             </div>
           )}
 
           {error && (
-            <div className={`px-4 py-2.5 text-sm border ${isDarkMode ? 'bg-red-950/40 border-red-900/60 text-red-300' : 'bg-red-50 border-red-100 text-red-700'}`} style={{ borderRadius: 14 }}>
+            <div className="px-4 py-2.5 text-sm border bg-bad-soft border-bad-line text-bad" style={{ borderRadius: 14 }}>
               {error}
             </div>
           )}
@@ -489,7 +486,7 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
         {/* Composer */}
         <div className="px-4 pb-3 pt-1">
           <div
-            className={`flex items-end gap-2 border px-4 py-2 transition focus-within:border-indigo-400 ${isDarkMode ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}
+            className="flex items-end gap-2 border px-4 py-2 transition focus-within:border-line bg-tint border-line"
             style={{ borderRadius: 24 }}
           >
             <textarea
@@ -506,15 +503,15 @@ export function AiAssistantPanel({ isDarkMode, t, language, toolsRef }: {
                 }
               }}
               placeholder={t("Message the assistant...", "সহকারীকে লিখুন...")}
-              className="flex-1 min-w-0 bg-transparent outline-none resize-none text-sm py-1.5 max-h-[120px]"
+              className="flex-1 min-w-0 resize-none max-h-[120px]"
               style={{ border: 'none', boxShadow: 'none' }}
             />
             {busy ? (
-              <button onClick={stop} title={t("Stop", "থামান")} className={`w-9 h-9 shrink-0 rounded-full flex items-center justify-center transition ${isDarkMode ? 'bg-slate-700 text-white' : 'bg-slate-800 text-white'}`}>
+              <button onClick={stop} title={t("Stop", "থামান")} className="btn w-9 h-9 shrink-0 flex items-center justify-center">
                 {AiIcon.stop}
               </button>
             ) : (
-              <button onClick={() => send(input)} disabled={!canSend} title={t("Send", "পাঠান")} className="w-9 h-9 shrink-0 rounded-full flex items-center justify-center text-white transition disabled:opacity-35 disabled:cursor-not-allowed" style={{ background: '#4f46e5' }}>
+              <button onClick={() => send(input)} disabled={!canSend} title={t("Send", "পাঠান")} className="btn btn-primary btn-icon !bg-brand !text-on-brand">
                 {AiIcon.send}
               </button>
             )}
