@@ -443,6 +443,9 @@ export const start = (h: Handlers): (() => void) => {
     if (!stopped) h.onStage(s, s === 'all' && !base.meds.length && !base.companies.length);
   };
 
+  // Ask the browser never to throw this device's copy away: downloading everything again is the only big download left.
+  if ('userAgentData' in navigator) void navigator.storage?.persist?.().catch(() => { /* only a wish */ }); // other browsers would show a question
+
   const begin = async () => {
     try { indexedDB.deleteDatabase(`madina_${DATA_ROOT}`); } catch { /* copy of the previous version */ }
     const full = (await readKept('m/')).length > 0;

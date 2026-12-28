@@ -49,6 +49,9 @@ let renew: (() => Promise<boolean>) | null = null;
 /** What to do when the database refuses a request. True = there is a new token, try again. */
 export const onDenied = (f: () => Promise<boolean>) => { renew = f; };
 const request = async (address: string, options: RequestInit): Promise<Response> => {
+  // Firebase answers a write with a copy of everything written, and counts it as a download. "silent" stops that.
+  // It refuses "silent" together with If-Match (the lock), whose answers are a few letters anyway.
+  if ((options.method === 'PATCH' || options.method === 'PUT') && !new Headers(options.headers).has('If-Match')) address += `${address.includes('?') ? '&' : '?'}print=silent`;
   const res = await fetch(address, options);
   if (res.status !== 401 || !renew || !await renew()) return res;
   const [path, query = ''] = address.split('?');
