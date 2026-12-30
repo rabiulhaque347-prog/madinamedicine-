@@ -41,7 +41,6 @@ export const useMenu = (shop: Shop): Group[] => {
       { id: 'report', icon: 'file', en: 'Stock report', bn: 'স্টক রিপোর্ট', may: 'report_view' },
     ] },
     { en: 'System', bn: 'সিস্টেম', items: [
-      { id: 'reconciliation', icon: 'shield', en: 'Account check', bn: 'হিসাব যাচাই', may: 'ADMIN' },
       { id: 'modules_menu', icon: 'users', en: 'Permissions', bn: 'অনুমতি', may: 'ADMIN' },
       { id: 'settings', icon: 'settings', en: 'Settings', bn: 'সেটিংস', may: 'settings' },
     ] },

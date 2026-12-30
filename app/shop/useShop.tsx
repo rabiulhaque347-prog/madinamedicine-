@@ -4,6 +4,8 @@ import { useState, useCallback, useRef, useEffect, useMemo, startTransition } fr
 import { DEV_BYPASS_LOGIN, saveListeners, isFirebaseConfigured, fetchWithTimeout, cloudSet, getSetting, putBackup, DATA_ROOT, BACKUP_SCHEMA_VERSION, MIN_RESTORE_SCHEMA_VERSION } from '../../lib/cloud';
 import { shopDay, totals, makeOp, cashAtSale, cashRefundOf, isBoxOnly, r2, recordDay, applyAudit, buildSale, quoteReturn, supplierDue, emptyBooks } from '../../lib/accounting';
 import { start, transact, dispatch, getBooks, forgetDevice, exportAll, importAll, waitingCount } from '../../lib/store';
+import { boxOf, companyPage, customerPage } from '../../lib/carry';
+import { daysBefore, medicineStory, periodOf, reorderPlan, stuckStock } from '../../lib/insight';
 import { answerPhone, finishRx, type Rx } from '../../lib/inbox';
 import { authCall, wasSecure, whoAmI } from '../../lib/auth';
 import { getSharedAudioContext, createSound, initialMedicineCompanies, initialMedicineNamesList, genId, txId } from './shared';
@@ -289,7 +291,7 @@ export function useShop() {
     "purchase_history", "company_purchase_history", "invoices",
     "due_list", "monthly_due", "due_collection", "report", "closing_report",
     "returns", "expense_tracker", "settings", "modules_menu", "daily_report", "monthly_report",
-    "reconciliation", "ai_assistant"
+    "ai_assistant"
   ];
   const getTabFromHash = () => {
     if (typeof window === 'undefined') return "pos";
@@ -448,16 +450,6 @@ export function useShop() {
   const auditLogRef = useRef<any[]>([]);
   useEffect(() => { auditLogRef.current = auditLog; }, [auditLog]);
 
-  // Reconciliation report result (null = not yet run)
-  const [reconReport, setReconReport] = useState<any | null>(null);
-  const [reconRunning, setReconRunning] = useState(false);
-  const [reconDate, setReconDate] = useState(() => {
-    const parts = new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit'
-    }).formatToParts(new Date());
-    return `${parts.find(p => p.type === 'year')!.value}-${parts.find(p => p.type === 'month')!.value}-${parts.find(p => p.type === 'day')!.value}`;
-  });
-  const [reconTab, setReconTab] = useState<'summary' | 'sales' | 'cash' | 'due' | 'stock' | 'profit' | 'purchase' | 'return' | 'expense' | 'eod' | 'audit'>('summary');
 
   // ── Daily / Monthly Report states ───────────────────────────
   const [dailyReportDate, setDailyReportDate] = useState(() => {
@@ -1347,8 +1339,6 @@ export function useShop() {
 
   // ── Main Reconciliation Runner ───────────────────────────────
   const runReconciliation = async () => {
-    setReconRunning(true);
-
     try {
       const b = getBooks();
       const invoicesList: any[] = b.invoices, purchasesList: any[] = b.purchases, dueListArr: any[] = b.dueList, dueCLog: any[] = b.dueLog;
@@ -1630,7 +1620,6 @@ export function useShop() {
       };
 
       reconReportRef.current = report;
-      setReconReport(report);
 
       // Log the reconciliation run to audit trail
       dispatch(makeOp('audit', auditEntry({
@@ -1639,69 +1628,11 @@ export function useShop() {
       })));
 
     } catch (err: any) {
-      setReconReport({ error: String(err), runAt: new Date().toISOString(), issues: [] });
-    } finally {
-      setReconRunning(false);
+      reconReportRef.current = ({ error: String(err), runAt: new Date().toISOString(), issues: [] });
     }
   };
 
-  // ── EOD Calculation for a specific date ─────────────────────
-  const computeEOD = (date: string, report: any) => {
-    if (!report || !report.invoicesList) return null;
-    const onDay = (list: any[]) => list.filter(x => recordDay(x) === date);
-    const dayInvoices = onDay(report.invoicesList), dayPurchases = onDay(report.purchasesList), dayDueCLog = onDay(report.dueCLog);
-    const dayExpenses = onDay(report.expenseArr), dayCashLedger = onDay(report.cashLedgerArr);
-
-    // FIX #7: grossSales uses finalBill which is ALREADY reduced at return time
-    // (the return handler subtracts calculatedRefundAmount from inv.finalBill).
-    // Subtracting refundsDay a second time double-counts the deduction and
-    // makes netSales too low.  Instead:
-    //   • grossSales = sum of the ORIGINAL invoice amounts (before any return)
-    //     = finalBill + refundedAmount (for returned invoices)
-    //   • netSales   = grossSales − refundsDay  (correct single deduction)
-    //   • OR: since finalBill already nets out the return, netSales = grossSales
-    //     (i.e. finalBill IS the net amount for returned invoices).
-    // We choose the latter — netSales = sum of finalBill (already net) — which is
-    // the simplest and matches computeSalesAndProfit's accounting rule.
-    const netSales = dayInvoices.reduce((s: number, i: any) => s + (i.finalBill || 0), 0);
-    // grossSales shows the pre-return total for display context
-    const grossSales = dayInvoices.reduce((s: number, i: any) => {
-      const base = i.finalBill || 0;
-      const refund = i.isReturned ? (i.returnDetails?.refundedAmount || 0) : 0;
-      return s + base + refund;
-    }, 0);
-    const cashSales = dayInvoices.reduce((s: number, i: any) => s + cashAtSale(i), 0);
-    const creditSales = dayInvoices.reduce((s: number, i: any) => s + Math.max(0, i.due || 0), 0);
-    const totalDueCreatedDay = creditSales;
-    const totalDueCollectedDay = dayDueCLog.reduce((s: number, d: any) => s + (d.amount || 0), 0);
-    // refund je din deya hoyeche sei din-er hisabe
-    const refundsDay = dayCashLedger.filter((c: any) => c.type === 'REFUND').reduce((s: number, c: any) => s + (c.amount || 0), 0);
-    const expensesDay = dayExpenses.reduce((s: number, e: any) => s + (e.amount || 0), 0);
-    const purchasesDay = dayPurchases.reduce((s: number, p: any) => s + (p.totalCost || 0), 0);
-    const profitDay = dayInvoices.reduce((s: number, i: any) => s + (i.profit || 0), 0);
-    const numSales = dayInvoices.length;
-    const numReturns = dayInvoices.filter((i: any) => i.isReturned).length;
-
-    // Cash equation (ledger-based)
-    const cashInDay = dayCashLedger.filter((c: any) => c.direction === 'IN').reduce((s: number, c: any) => s + (c.amount || 0), 0);
-    const cashOutDay = dayCashLedger.filter((c: any) => c.direction === 'OUT').reduce((s: number, c: any) => s + (c.amount || 0), 0);
-    const ledgerNetDay = cashInDay - cashOutDay;
-
-    // Expected cash: cashSales + dueCollected - refunds - expenses
-    const purchasePaidDay = dayCashLedger.filter((c: any) => c.type === 'PURCHASE_PAYMENT').reduce((s: number, c: any) => s + (c.amount || 0), 0);
-    const expectedCashDay = cashSales + totalDueCollectedDay - refundsDay - expensesDay - purchasePaidDay;
-    const cashDiffDay = Math.abs(ledgerNetDay - expectedCashDay);
-
-    return {
-      date, grossSales, cashSales, creditSales, totalDueCreatedDay, totalDueCollectedDay,
-      refundsDay, expensesDay, purchasesDay, purchasePaidDay, profitDay, netSales, numSales, numReturns,
-      cashInDay, cashOutDay, ledgerNetDay, expectedCashDay, cashDiffDay,
-      cashOk: cashDiffDay < 0.01,
-    };
-  };
-
   // ── AUTO FIX: শুধু সেই ভুল ঠিক করে যার সঠিক মান রেকর্ড থেকে নিশ্চিত জানা যায় ──
-  const [autoFixed, setAutoFixed] = useState<string[]>([]);
   const autoBusyRef = useRef(false);
 
   const autoFixAndCheck = async () => {
@@ -1756,52 +1687,20 @@ export function useShop() {
       if (!saved) throw new Error('BACKUP_FAILED');
       return applyAudit({ ...b, payments: newPay, cash: newCash, movements: newMov }, auditEntry({ action: 'AUTO_FIX', note: done.join(', ') }));
       });
-      setAutoFixed(done);
       await runReconciliation();
       localStorage.setItem('madina_v7_last_autofix', new Date().toDateString());
       return done;
     } catch (e: any) {
       autoFixReasonRef.current = String(e?.message || 'ERROR');
-      addToast(t('Auto check could not finish. Check internet.', 'অটো চেক শেষ হয়নি। ইন্টারনেট দেখুন।'), 'error');
     } finally {
       autoBusyRef.current = false;
     }
   };
 
-  const fixDuplicateInvoices = async () => {
-    if (autoBusyRef.current) return;
-    if (!confirm(t('Fix duplicate invoice numbers? Different sales get a new number ending in -2.', 'ডুপ্লিকেট রশিদ নম্বর ঠিক করব? আলাদা বিক্রয় হলে নতুন নম্বর পাবে (শেষে -2)। হুবহু কপি হলে মুছে যাবে।'))) return;
-    autoBusyRef.current = true;
-    try {
-      await transact(async b => {
-      const inv = b.invoices, pay = b.payments, cash = b.cash;
-      const saved = await putBackup(`dupfix_${DATA_ROOT}_${Date.now()}`, { inv, pay, cash });
-      if (!saved) throw new Error('BACKUP_FAILED');
-      const copies = new Set<string>(), used = new Set<string>(inv.map((x: any) => x.invoiceId)), seen = new Set<string>();
-      const renamed: Record<string, string> = {};
-      // পুরনো রশিদ (তালিকার শেষে) আগের নম্বরই রাখে
-      const fixed = [...inv].reverse().filter((x: any) => { const k = JSON.stringify(x); if (copies.has(k)) return false; copies.add(k); return true; })
-        .map((x: any) => {
-          if (!seen.has(x.invoiceId)) { seen.add(x.invoiceId); return x; }
-          let n = 2; while (used.has(`${x.invoiceId}-${n}`)) n++;
-          const id = `${x.invoiceId}-${n}`; used.add(id);
-          if (x.transactionId) renamed[x.transactionId] = id;
-          return { ...x, invoiceId: id };
-        }).reverse();
-      const relink = (list: any[]) => list.map((r: any) => renamed[r.transactionId] && r.invoiceId ? { ...r, invoiceId: renamed[r.transactionId] } : r);
-      return { ...b, invoices: fixed, payments: relink(pay), cash: relink(cash) };
-      });
-      addToast(t('Invoice numbers fixed', 'রশিদ নম্বর ঠিক হয়েছে'), 'success');
-      await runReconciliation();
-    } catch {
-      addToast(t('Could not fix. Check internet.', 'ঠিক করা যায়নি। ইন্টারনেট দেখুন।'), 'error');
-    } finally { autoBusyRef.current = false; }
-  };
-
-  // Admin রিকন্সিলিয়েশন খুললে, এবং দিনে একবার নিজে নিজে চলবে
+  // Once a day, quietly, on the admin's device
   useEffect(() => {
     if (!historyReady || !isLoggedIn || currentUserRole !== 'ADMIN') return;
-    if ((activeTab === 'reconciliation' && (!reconReport || Date.now() - new Date(reconReport.runAt).getTime() > 300000)) || localStorage.getItem('madina_v7_last_autofix') !== new Date().toDateString()) {
+    if (localStorage.getItem('madina_v7_last_autofix') !== new Date().toDateString()) {
       void autoFixAndCheck();
     }
   }, [historyReady, isLoggedIn, currentUserRole, activeTab]);
@@ -3221,9 +3120,81 @@ export function useShop() {
     };
 
     // ---------- READ tools ----------
-    const read = async (name: string, a: any): Promise<any> => {
+    const outside = async (body: any) => { const r = await fetch('/api/outside', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(50000) }); return r.ok ? r.json() : { ok: false, error: "The outside world could not be reached." }; };
+    const read = async (name: string, a: any, typed = ""): Promise<any> => {
       a = a || {};
       switch (name) {
+        case "get_news": return outside({ kind: "news", words: a.keywords });
+        case "get_medicine_facts": return outside({ kind: "medicine", generic: a.generic });
+        case "get_exchange_rate": return outside({ kind: "rate", currency: a.currency });
+        case "read_web_page": { const url = String(a.url || ""); return outside({ kind: "page", url, question: a.question, typedByUser: url.length > 10 && typed.includes(url.replace(/^https?:\/\//, "").replace(/\/$/, "")) }); }
+
+        case "get_period_report": {
+          if (!canSales) return denied("sales");
+          const from = isDay(a.from) ? a.from : todayISO.slice(0, 8) + "01", to = isDay(a.to) ? a.to : todayISO;
+          if (!isDay(a.from) || !isDay(a.to)) return { ok: false, error: "Give from and to as YYYY-MM-DD, for the period the user asked about." };
+          if (from > to) return { ok: false, error: "The start is after the end." };
+          const show = (x: string, y: string) => {
+            const { profit, expenses, netProfit, purchases, newDue, dueCollected, ...p } = periodOf(getBooks(), x, y);
+            return { from: x, to: y, ...p, ...(canDue ? { newDue, dueCollected } : {}), ...(canPurchase ? { purchases } : {}), ...(canExpense ? { expenses } : {}), ...(canProfit ? { profit, ...(canExpense ? { netProfit } : {}) } : {}) };
+          };
+          const main = show(from, to), own = isDay(a.compare_from) && isDay(a.compare_to) && a.compare_from <= a.compare_to;
+          const { byHour: _h, byWeekday: _w, ...before } = own ? show(a.compare_from, a.compare_to) : show(daysBefore(from, main.days), daysBefore(from, 1));
+          const oldest = getBooks().invoices.reduce((m: string, i: any) => { const d = recordDay(i); return d && d < m ? d : m; }, todayISO);
+          return { ok: true, currency: sym, period: main, comparedWith: before, firstBillInRecords: oldest, ...(before.from < oldest ? { WARNING: `Records begin on ${oldest}: comparedWith is not a full period. Tell the user the comparison is not fair.` } : {}), note: "A period that includes today is not finished." };
+        }
+
+        case "get_reorder_plan": {
+          if (!can("inventory")) return denied("the inventory");
+          const cover = lim(a.cover_days, 15, 120), co = String(a.company || "").trim().toLowerCase();
+          const all = reorderPlan(getBooks(), todayISO, cover, thr).filter(x => !co || String(x.med.supplier || "").toLowerCase().includes(co)), shown = all.slice(0, lim(a.limit, 30, 60));
+          const by: Record<string, any[]> = {};
+          shown.forEach(x => (by[x.med.supplier || "No company"] = by[x.med.supplier || "No company"] || []).push({ name: x.med.name, stock: x.med.stock, soldLast30Days: x.sold, daysLeft: x.daysLeft, orderPieces: x.order, ...(canProfit ? { cost: x.cost } : {}) }));
+          return { ok: true, currency: sym, coverDays: cover, medicines: all.length, shown: shown.length, ...(canProfit ? { totalCost: r2(all.reduce((s, x) => s + x.cost, 0)) } : {}), byCompany: by, note: "Pieces, not boxes. Sorted by what runs out first. Medicines that did not sell in 30 days are left out." };
+        }
+
+        case "get_stuck_stock": {
+          if (!can("inventory")) return denied("the inventory");
+          const s = stuckStock(getBooks(), todayISO, lim(a.days, 60, 365));
+          return { ok: true, currency: sym, days: s.days, medicines: s.items.length, ...(canProfit ? { moneyTiedUp: s.tied } : {}), items: s.items.slice(0, lim(a.limit, 25, 60)).map(x => ({ name: x.med.name, stock: x.med.stock, expire: x.med.expire, supplier: x.med.supplier, ...(canProfit ? { tied: x.tied } : {}) })) };
+        }
+
+        case "get_medicine_details": {
+          if (!can("inventory")) return denied("the inventory");
+          const med = aiResolveMed(a.ref, medicinesRef.current);
+          if (!med) return { ok: false, error: "Unknown ref. Use search_medicines first." };
+          const { purchases, sameGeneric, ...s } = medicineStory(getBooks(), med, todayISO);
+          return { ok: true, currency: sym, medicine: medView(med), ...s, ...(canPurchase ? { lastPurchases: purchases.map((p: any) => ({ date: recordDay(p), company: p.companyName, pieces: p.quantity, unitPrice: r2(p.unitPrice) })) } : {}), sameGeneric: sameGeneric.slice(0, 12).map((m: any) => ({ name: m.name, stock: m.stock, price: m.price, expire: m.expire })) };
+        }
+
+        case "get_cash_box": {
+          if (!can("cash_box")) return denied("the cash box");
+          const from = isDay(a.from) ? a.from : todayISO, to = isDay(a.to) ? a.to : from > todayISO ? from : todayISO;
+          const box = boxOf(getBooks().cash, from, to);
+          if (!box) return { ok: true, notCounted: true, note: "Nobody has counted the box yet (or not before this day), so there is no B/F. Count the money on Day closing and save it once." };
+          return { ok: true, currency: sym, from, to, broughtForward: box.bf, movements: box.lines, countingDifference: box.diff, carriedForward: box.cf, countingBeganOn: box.firstDay, countsAndMoves: box.entries.slice(0, 15).map((e: any) => ({ day: recordDay(e), type: e.type, direction: e.direction, amount: e.amount, counted: e.type === "CASH_COUNT" ? e.balance : undefined, difference: e.difference, note: e.note })) };
+        }
+
+        case "get_company_debts": {
+          if (!isAdmin) return adminOnly();
+          const q = String(a.query || "").trim().toLowerCase(), by = new Map<string, { company: string; owed: number; lastPurchase: string }>();
+          getBooks().purchases.forEach((p: any) => { const k = String(p.companyName || "").trim().toLowerCase(); if (q && !k.includes(q)) return; const x = by.get(k) || { company: p.companyName, owed: 0, lastPurchase: "" }; x.owed += Number(p.due) || 0; const d = recordDay(p); if (d > x.lastPurchase) x.lastPurchase = d; by.set(k, x); });
+          const list = [...by.values()].map(x => ({ ...x, owed: r2(x.owed) })).filter(x => x.owed > 0).sort((x, y) => y.owed - x.owed);
+          return { ok: true, currency: sym, totalOwed: r2(list.reduce((s, x) => s + x.owed, 0)), companies: list.slice(0, 40) };
+        }
+
+        case "get_account_page": {
+          const from = isDay(a.from) ? a.from : daysAgoISO(90), q = String(a.name || "").trim().toLowerCase(), b = getBooks();
+          if (!q) return { ok: false, error: "A name is needed." };
+          const company = a.kind === "company";
+          if (company ? !isAdmin : !canDue) return company ? adminOnly() : denied("customer dues");
+          const names: any[] = company ? [...new Map(b.purchases.map((p: any) => [String(p.companyName || "").trim().toLowerCase(), p.companyName])).values()] : b.dueList;
+          const nameOf = (x: any) => String(company ? x : x.customerName || "").trim(), exact = names.filter(x => nameOf(x).toLowerCase() === q), found = exact.length ? exact : names.filter(x => nameOf(x).toLowerCase().includes(q));
+          if (found.length !== 1) return { ok: false, error: found.length ? "Several match. Ask which one." : "Nobody with this name.", matches: found.slice(0, 10).map(x => company ? x : { customer: x.customerName, due: r2(x.totalDue) }) };
+          const p = company ? companyPage(b, found[0], from) : customerPage(b, found[0], from);
+          return { ok: true, currency: sym, name: nameOf(found[0]), from, broughtForward: p.bf, carriedForward: p.cf, entries: p.rows.length, rows: p.rows.slice(-40).map(x => ({ day: x.day, kind: x.kind, ref: x.ref || undefined, amount: x.amount, balance: x.balance, note: x.note })) };
+        }
+
         case "get_overview": {
           const meds = medicinesRef.current;
           const out: any = {
@@ -3507,6 +3478,17 @@ export function useShop() {
       get_purchases: ["Reading purchases", "ক্রয় দেখছি"],
       get_stock_movements: ["Reading the stock ledger", "স্টক লেজার দেখছি"],
       get_audit_log: ["Reading the audit log", "অডিট লগ দেখছি"],
+      get_period_report: ["Working out the period", "সময়ের হিসাব করছি"],
+      get_reorder_plan: ["Working out what to order", "কী অর্ডার করতে হবে দেখছি"],
+      get_stuck_stock: ["Looking for stock that does not sell", "কোন ওষুধ চলছে না দেখছি"],
+      get_medicine_details: ["Looking at this medicine", "ওষুধটির হিসাব দেখছি"],
+      get_cash_box: ["Looking at the cash box", "ক্যাশ বাক্স দেখছি"],
+      get_company_debts: ["Reading company debts", "কোম্পানির দেনা দেখছি"],
+      get_account_page: ["Opening the account page", "হিসাবের খাতা দেখছি"],
+      get_news: ["Reading the newspapers", "পত্রিকার খবর দেখছি"],
+      get_medicine_facts: ["Looking up the medicine", "ওষুধের তথ্য খুঁজছি"],
+      get_exchange_rate: ["Looking up the exchange rate", "টাকার রেট দেখছি"],
+      read_web_page: ["Opening a web page", "ওয়েব পেজ পড়ছি"],
       run_health_check: ["Checking your data for problems", "ডেটায় সমস্যা খুঁজছি"],
     };
 
@@ -3520,7 +3502,7 @@ export function useShop() {
   aiToolsRef.current = buildAiTools();
   return {
     boxCount, boxMove, boxRemove, cashLedger, paymentLedger, stockMovements,
-    billPhoto, setBillPhoto, addBillToPurchase, pBillNo, setPBillNo, bdMedicineCompanies, historyReady, rxJob, rxHere, setRxHere, closeRx, rxPhoto, setRxPhoto, addManyToCart, openNewDue, dueAdd, setDueAdd, dueAddAmount, setDueAddAmount, dueAddNote, setDueAddNote, handleAddDue, isDarkMode, t, filteredMedicines, cart, setSearchTerm, selectedCategory, setSelectedCategory, posDisplayedMedicines, addToCart, currencySymbol, activeThreshold, searchTerm, setShowCustomerPanel, selectedExistingDue, customerName, showCustomerPanel, setCustomerName, setShowCustomerSuggestions, setSelectedExistingDue, customerNameSuggestions, dueList, setCustomerPhone, customerPhone, setShowPhoneSuggestions, customerPhoneSuggestions, handleQuantityChange, removeFromCart, checkShouldRenderTabOption, discountType, setDiscountType, discountValue, setDiscountValue, currentSubTotal, activeDiscountAmount, vatPercentage, calculatedVatAmount, creditUsed, currentPayable, handleCheckoutIntent, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, expiredMedicines, expiringSoonMedicines, countStockByCategory, language, aiToolsRef, currentUserRole, pagedMedicines, invPage, INV_PAGE_SIZE, editingId, editFormData, handleEditFormChange, saveEditedMedicine, closeEdit, setEditingId, startEditing, deleteMedicine, invTotalPages, setInvPage, suggestionRef, pCompanyName, handleCompanyInputChange, showSuggestions, companySuggestions, setPCompanyName, setShowSuggestions, deleteCompanySuggestion, addItemToPurchaseCart, medicineSuggestRef, pMedicineName, handleMedicineNameInputChange, showMedicineSuggestions, pMedicineSuggestions, setPMedicineName, setPUnitPriceBox, setPRetailPrice, setPCategory, setShowMedicineSuggestions, deleteMedicineNameSuggestion, pCategory, pGenericName, setPGenericName, pBatchNo, setPBatchNo, pQuantity, handleQuantityInputChange, pUnitPriceBox, handleUnitPriceInputChange, pTotalCost, handleTotalCostInputChange, pRetailPrice, pExpireDate, setPExpireDate, pRackLocation, setPRackLocation, pLowStockAlert, setPLowStockAlert, lowStockThreshold, purchaseCart, removeItemFromPurchaseCart, bulkCartTotalCost, pAmountPaid, setPAmountPaid, paidFromDrawer, setPaidFromDrawer, bulkCartCalculatedDue, handleBulkPurchaseMasterSubmit, grandTotalPurchaseCost, grandTotalPurchaseDue, purchaseList, handleSaveNewProduct, npCompanyRef, npCompanyName, handleNpCompanyChange, showNpCompanySuggestions, npCompanySuggestions, setNpCompanyName, setShowNpCompanySuggestions, npMedRef, npMedicineName, handleNpMedNameChange, showNpMedSuggestions, npMedSuggestions, handleNpMedSelect, npGenericName, setNpGenericName, npCategory, setNpCategory, npBuyPrice, setNpBuyPrice, npSalePrice, setNpSalePrice, setNpMedicineName, navigateTab, playSound, addToast, setSelectedVoucher, selectedVoucher, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress, posPrintPurchaseVoucher, companyPurchaseSearch, companyPurchaseSummary, posPrintReport, setCompanyPurchaseSearch, setSupplierPay, setSupplierPayAmount, openEdit, searchInvoiceQuery, setSearchInvoiceQuery, pagedInvoices, viewInvoiceLog, setLastInvoice, setShowReceipt, posPrintInvoice, openReturnInterface, deleteInvoice, filteredInvoices, INVOICE_PAGE_SIZE, invoicePage, invoiceTotalPages, setInvoicePage, totalDueFromCustomers, dueSearch, setDueSearch, setDuePaymentModal, setDuePayAmount, monthlyDueMonth, setMonthlyDueMonth, monthlyDueSearch, setMonthlyDueSearch, dueCollectionLog, dueCollectionSearch, setDueCollectionSearch, expenseList, expenseFilter, editingExpenseId, expenseCategory, setExpenseCategory, EXPENSE_PRESET_CATEGORIES, expenseCustomCategory, setExpenseCustomCategory, expenseAmount, setExpenseAmount, expensePaymentMethod, setExpensePaymentMethod, expenseNote, setExpenseNote, resetExpenseForm, handleSaveExpense, setExpenseFilter, startEditExpense, deleteExpenseEntry, medicines, totalStockRetailValue, computedDailyCashInHand, posShopHeader, computedDailyBkash, computedDailyDiscount, computedDailyExpense, posShopFooter, posPrint, drawerToday, dailyReportDate, setDailyReportDate, monthlyReportMonth, setMonthlyReportMonth, settingsName, setSettingsName, settingsSlogan, setSettingsSlogan, settingsAddress, setSettingsAddress, settingsLogo, setSettingsLogo, handleSaveWebsiteConfig, handleUpdateAdvancedConfig, receiptFooterMsg, handleSetTheme, themeMode, handleLanguageChange, toggleSystemLock, systemLocked, creatorNoticeInput, setCreatorNoticeInput, creatorNotice, setCreatorNotice, saveCreatorNotice, isCredentialsFormUnlocked, handleVerifyCurrentPassword, currentPassCheck, setCurrentPassCheck, credentialsUnlockError, setCredentialsUnlockError, handleSaveAllCredentialsCombined, newUsernameInput, setNewUsernameInput, newPasswordInput, setNewPasswordInput, newStaffUsernameInput, setNewStaffUsernameInput, newStaffPasswordInput, setNewStaffPasswordInput, newTelegramBotTokenInput, setNewTelegramBotTokenInput, newTelegramChatIdInput, setNewTelegramChatIdInput, setIsCredentialsFormUnlocked, lastBackupTime, handleDownloadBackup, isBackingUp, handleFirebaseBackup, restoreFileRef, isRestoring, handleRestoreFromFile, resetDatabase, staffVisibleModules, toggleStaffPermissionField, reconReport, reconTab, computeEOD, reconDate, fixDuplicateInvoices, autoFixAndCheck, reconRunning, autoFixed, setReconTab, setReconDate, auditLog, setShowConfirmModal, calculatorInput, setCalculatorInput, setCashReceived, setInvoiceDue, paymentMethod, setPaymentMethod, invoiceDue, executeFinalCheckout, setShowReturnModal, setSelectedInvoiceForReturn, selectedInvoiceForReturn, returnItemsQuantities, handleReturnItemQtyChange, returnActionType, setReturnActionType, returnReason, setReturnReason, processInvoiceMedicineReturn, triggerPrintReceipt, lastInvoice, duePaymentModal, duePayAmount, handleDuePayment, supplierPay, supplierPayAmount, handleSupplierPayment, forgotStep, handleLogoSecretTap, logoTapCount, showForgotPass, loginRole, setLoginRole, loginShake, loginUsername, setLoginUsername, handleLogin, setShowForgotPass, setForgotStep, setForgotError, setForgotCodeInput, setForgotNewUsername, setForgotNewPass, showLoginPass, loginPassword, setLoginPassword, setShowLoginPass, loginError, loginLoading, forgotError, handleSendResetCode, forgotSending, forgotCodeInput, handleVerifyResetCode, forgotNewUsername, forgotNewPass, handleResetCredentials, isLoggedIn, loadFailed, isMounted, handleLogout, toastQueue, showSuccessAlert, setShowSuccessAlert, syncStatus, handleToggleTheme, activeTab, openGroups, toggleGroup, mobileMenuOpen, setMobileMenuOpen, showConfirmModal, showReturnModal, showReceipt,
+    billPhoto, setBillPhoto, addBillToPurchase, pBillNo, setPBillNo, bdMedicineCompanies, historyReady, rxJob, rxHere, setRxHere, closeRx, rxPhoto, setRxPhoto, addManyToCart, openNewDue, dueAdd, setDueAdd, dueAddAmount, setDueAddAmount, dueAddNote, setDueAddNote, handleAddDue, isDarkMode, t, filteredMedicines, cart, setSearchTerm, selectedCategory, setSelectedCategory, posDisplayedMedicines, addToCart, currencySymbol, activeThreshold, searchTerm, setShowCustomerPanel, selectedExistingDue, customerName, showCustomerPanel, setCustomerName, setShowCustomerSuggestions, setSelectedExistingDue, customerNameSuggestions, dueList, setCustomerPhone, customerPhone, setShowPhoneSuggestions, customerPhoneSuggestions, handleQuantityChange, removeFromCart, checkShouldRenderTabOption, discountType, setDiscountType, discountValue, setDiscountValue, currentSubTotal, activeDiscountAmount, vatPercentage, calculatedVatAmount, creditUsed, currentPayable, handleCheckoutIntent, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, computedYearlySalesAmount, computedYearlyPurchaseAmount, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, expiredMedicines, expiringSoonMedicines, countStockByCategory, language, aiToolsRef, currentUserRole, pagedMedicines, invPage, INV_PAGE_SIZE, editingId, editFormData, handleEditFormChange, saveEditedMedicine, closeEdit, setEditingId, startEditing, deleteMedicine, invTotalPages, setInvPage, suggestionRef, pCompanyName, handleCompanyInputChange, showSuggestions, companySuggestions, setPCompanyName, setShowSuggestions, deleteCompanySuggestion, addItemToPurchaseCart, medicineSuggestRef, pMedicineName, handleMedicineNameInputChange, showMedicineSuggestions, pMedicineSuggestions, setPMedicineName, setPUnitPriceBox, setPRetailPrice, setPCategory, setShowMedicineSuggestions, deleteMedicineNameSuggestion, pCategory, pGenericName, setPGenericName, pBatchNo, setPBatchNo, pQuantity, handleQuantityInputChange, pUnitPriceBox, handleUnitPriceInputChange, pTotalCost, handleTotalCostInputChange, pRetailPrice, pExpireDate, setPExpireDate, pRackLocation, setPRackLocation, pLowStockAlert, setPLowStockAlert, lowStockThreshold, purchaseCart, removeItemFromPurchaseCart, bulkCartTotalCost, pAmountPaid, setPAmountPaid, paidFromDrawer, setPaidFromDrawer, bulkCartCalculatedDue, handleBulkPurchaseMasterSubmit, grandTotalPurchaseCost, grandTotalPurchaseDue, purchaseList, handleSaveNewProduct, npCompanyRef, npCompanyName, handleNpCompanyChange, showNpCompanySuggestions, npCompanySuggestions, setNpCompanyName, setShowNpCompanySuggestions, npMedRef, npMedicineName, handleNpMedNameChange, showNpMedSuggestions, npMedSuggestions, handleNpMedSelect, npGenericName, setNpGenericName, npCategory, setNpCategory, npBuyPrice, setNpBuyPrice, npSalePrice, setNpSalePrice, setNpMedicineName, navigateTab, playSound, addToast, setSelectedVoucher, selectedVoucher, pharmacyLogo, pharmacyName, pharmacySlogan, pharmacyAddress, posPrintPurchaseVoucher, companyPurchaseSearch, companyPurchaseSummary, posPrintReport, setCompanyPurchaseSearch, setSupplierPay, setSupplierPayAmount, openEdit, searchInvoiceQuery, setSearchInvoiceQuery, pagedInvoices, viewInvoiceLog, setLastInvoice, setShowReceipt, posPrintInvoice, openReturnInterface, deleteInvoice, filteredInvoices, INVOICE_PAGE_SIZE, invoicePage, invoiceTotalPages, setInvoicePage, totalDueFromCustomers, dueSearch, setDueSearch, setDuePaymentModal, setDuePayAmount, monthlyDueMonth, setMonthlyDueMonth, monthlyDueSearch, setMonthlyDueSearch, dueCollectionLog, dueCollectionSearch, setDueCollectionSearch, expenseList, expenseFilter, editingExpenseId, expenseCategory, setExpenseCategory, EXPENSE_PRESET_CATEGORIES, expenseCustomCategory, setExpenseCustomCategory, expenseAmount, setExpenseAmount, expensePaymentMethod, setExpensePaymentMethod, expenseNote, setExpenseNote, resetExpenseForm, handleSaveExpense, setExpenseFilter, startEditExpense, deleteExpenseEntry, medicines, totalStockRetailValue, computedDailyCashInHand, posShopHeader, computedDailyBkash, computedDailyDiscount, computedDailyExpense, posShopFooter, posPrint, drawerToday, dailyReportDate, setDailyReportDate, monthlyReportMonth, setMonthlyReportMonth, settingsName, setSettingsName, settingsSlogan, setSettingsSlogan, settingsAddress, setSettingsAddress, settingsLogo, setSettingsLogo, handleSaveWebsiteConfig, handleUpdateAdvancedConfig, receiptFooterMsg, handleSetTheme, themeMode, handleLanguageChange, toggleSystemLock, systemLocked, creatorNoticeInput, setCreatorNoticeInput, creatorNotice, setCreatorNotice, saveCreatorNotice, isCredentialsFormUnlocked, handleVerifyCurrentPassword, currentPassCheck, setCurrentPassCheck, credentialsUnlockError, setCredentialsUnlockError, handleSaveAllCredentialsCombined, newUsernameInput, setNewUsernameInput, newPasswordInput, setNewPasswordInput, newStaffUsernameInput, setNewStaffUsernameInput, newStaffPasswordInput, setNewStaffPasswordInput, newTelegramBotTokenInput, setNewTelegramBotTokenInput, newTelegramChatIdInput, setNewTelegramChatIdInput, setIsCredentialsFormUnlocked, lastBackupTime, handleDownloadBackup, isBackingUp, handleFirebaseBackup, restoreFileRef, isRestoring, handleRestoreFromFile, resetDatabase, staffVisibleModules, toggleStaffPermissionField, auditLog, setShowConfirmModal, calculatorInput, setCalculatorInput, setCashReceived, setInvoiceDue, paymentMethod, setPaymentMethod, invoiceDue, executeFinalCheckout, setShowReturnModal, setSelectedInvoiceForReturn, selectedInvoiceForReturn, returnItemsQuantities, handleReturnItemQtyChange, returnActionType, setReturnActionType, returnReason, setReturnReason, processInvoiceMedicineReturn, triggerPrintReceipt, lastInvoice, duePaymentModal, duePayAmount, handleDuePayment, supplierPay, supplierPayAmount, handleSupplierPayment, forgotStep, handleLogoSecretTap, logoTapCount, showForgotPass, loginRole, setLoginRole, loginShake, loginUsername, setLoginUsername, handleLogin, setShowForgotPass, setForgotStep, setForgotError, setForgotCodeInput, setForgotNewUsername, setForgotNewPass, showLoginPass, loginPassword, setLoginPassword, setShowLoginPass, loginError, loginLoading, forgotError, handleSendResetCode, forgotSending, forgotCodeInput, handleVerifyResetCode, forgotNewUsername, forgotNewPass, handleResetCredentials, isLoggedIn, loadFailed, isMounted, handleLogout, toastQueue, showSuccessAlert, setShowSuccessAlert, syncStatus, handleToggleTheme, activeTab, openGroups, toggleGroup, mobileMenuOpen, setMobileMenuOpen, showConfirmModal, showReturnModal, showReceipt,
   };
 }
 export type Shop = ReturnType<typeof useShop>;

@@ -28,7 +28,6 @@ const load = {
   Settings: () => import('./shop/screens/Settings'),
   CloudSetup: () => import('./shop/screens/CloudSetup'),
   ModulesMenu: () => import('./shop/screens/ModulesMenu'),
-  Reconciliation: () => import('./shop/screens/Reconciliation'),
   CheckoutWindow: () => import('./shop/screens/CheckoutWindow'),
   ReturnWindow: () => import('./shop/screens/ReturnWindow'),
   ReceiptWindow: () => import('./shop/screens/ReceiptWindow'),
@@ -70,7 +69,6 @@ const MonthlyReport = screen('MonthlyReport');
 const Settings = screen('Settings');
 const CloudSetup = screen('CloudSetup');
 const ModulesMenu = screen('ModulesMenu');
-const Reconciliation = screen('Reconciliation');
 const CheckoutWindow = screen('CheckoutWindow');
 const ReturnWindow = screen('ReturnWindow');
 const ReceiptWindow = screen('ReceiptWindow');
@@ -156,7 +154,6 @@ export default function Home() {
             {activeTab === 'settings' && checkShouldRenderTabOption('settings') && <Settings shop={shop} />}
             {activeTab === 'settings' && checkShouldRenderTabOption('settings') && <CloudSetup shop={shop} />}
             {activeTab === 'modules_menu' && currentUserRole === 'ADMIN' && <ModulesMenu shop={shop} />}
-            {activeTab === 'reconciliation' && historyReady && currentUserRole === 'ADMIN' && <Reconciliation shop={shop} />}
           </div>
         </main>
       </div>

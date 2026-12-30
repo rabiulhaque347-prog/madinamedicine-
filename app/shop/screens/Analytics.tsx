@@ -27,7 +27,7 @@ const Big = ({ label, value, look = '', children }: { label: string; value: stri
 );
 
 export default function Analytics({ shop }: { shop: Shop }) {
-  const { t, checkShouldRenderTabOption, currencySymbol, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, dueList, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, activeThreshold, expiredMedicines, expiringSoonMedicines, countStockByCategory, navigateTab } = shop;
+  const { t, checkShouldRenderTabOption, currencySymbol, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, computedYearlySalesAmount, computedYearlyPurchaseAmount, purchaseList, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, dueList, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, activeThreshold, expiredMedicines, expiringSoonMedicines, countStockByCategory, navigateTab } = shop;
   const may = checkShouldRenderTabOption, dayNow = shopDay();
   const tk = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
 
@@ -38,6 +38,14 @@ export default function Analytics({ shop }: { shop: Shop }) {
     for (const inv of invoices as any[]) { const d = recordDay(inv); if (d === dayNow) today.push(inv); else if (d.startsWith(prev)) lastMonthSales += inv.finalBill || 0; }
     return { today, lastMonthSales };
   }, [invoices, dayNow]);
+
+  // Last year's totals, to stand beside this year's
+  const year = dayNow.slice(0, 4), yearBn = year.replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[+d]);
+  const lastYear = React.useMemo(() => {
+    const y = String(Number(year) - 1), sum = (list: any[], of: (x: any) => number) => list.reduce((s, x) => recordDay(x).startsWith(y) ? s + (of(x) || 0) : s, 0);
+    return { sales: sum(invoices as any[], i => i.finalBill), purchase: sum(purchaseList as any[], p => p.totalCost) };
+  }, [invoices, purchaseList, year]);
+  const lastYearNote = (n: number) => <span className="text-[13px] text-mute tnum">{t('Last year', 'গত বছর')}: {tk(n)}</span>;
 
   const top = useTopSellers(shop, true);
   const paid = (inv: any) => (inv.paymentMethod || '').toLowerCase();
@@ -121,6 +129,13 @@ export default function Analytics({ shop }: { shop: Shop }) {
         {may('daily_profit_view') && <Big label={t("Today's profit", 'আজকের লাভ')} value={tk(computedDailyProfitAmount)}><span className="text-[13px] text-mute tnum">{computedDailySalesAmount > 0 ? ((computedDailyProfitAmount / computedDailySalesAmount) * 100).toFixed(1) : 0}% {t('of sales', 'বিক্রয়ের')}</span></Big>}
         {may('due_list_view') && <Big label={t('Outstanding due', 'মোট বাকি')} value={tk(totalDue)} look={totalDue > 0 ? 'text-bad' : ''}><button type="button" onClick={() => navigateTab('due_list')} className="flex items-center gap-1.5 text-[13px] text-mute hover:text-ink">{dueList.length} {t('customers', 'জন গ্রাহক')} · {t('collected today', 'আজ আদায়')} <span className="text-ink font-semibold tnum">{tk(computedDailyDueCollection)}</span></button></Big>}
       </div>
+
+      {(may('yearly_sales_view') || may('yearly_purchase_view')) && (
+        <div className="grid sm:grid-cols-2 gap-4">
+          {may('yearly_sales_view') && <Big label={t(`Yearly sales (${year})`, `বার্ষিক বিক্রয় (${yearBn})`)} value={tk(computedYearlySalesAmount)}>{lastYearNote(lastYear.sales)}</Big>}
+          {may('yearly_purchase_view') && <Big label={t(`Yearly purchase (${year})`, `বার্ষিক ক্রয় (${yearBn})`)} value={tk(computedYearlyPurchaseAmount)}>{lastYearNote(lastYear.purchase)}</Big>}
+        </div>
+      )}
 
       {stats.length > 0 && (
         <dl className="card grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-px bg-line overflow-hidden">

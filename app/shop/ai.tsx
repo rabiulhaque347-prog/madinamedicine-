@@ -2,6 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { Icon } from './icons';
 import React, { useState, useRef, useEffect } from 'react';
+import { strangeFigures } from '../../lib/figures';
 
 
 
@@ -31,7 +32,7 @@ export type AiToolbox = {
   canWrite: boolean;
   isWrite: (name: string) => boolean;
   label: (name: string, args: any) => string;
-  read: (name: string, args: any) => Promise<any>;
+  read: (name: string, args: any, typed?: string) => Promise<any>;
   preview: (name: string, args: any) => { ok: boolean; error?: string; title?: string; rows?: AiActionRow[] };
   apply: (name: string, args: any) => Promise<any>;
 };
@@ -41,7 +42,7 @@ export type AiToolbox = {
 export const __aiChat: { ui: AiUi[]; history: AiContent[]; dataAccess: boolean; seq: number } = { ui: [], history: [], dataAccess: true, seq: 0 };
 
 
-export const AI_MAX_STEPS = 8;
+export const AI_MAX_STEPS = 10;
 
 
 // Short, easy-to-copy handles ("M12") for medicines, so the model never has to
@@ -103,7 +104,9 @@ export function aiTrimHistory(hist: AiContent[], dataAccess: boolean): AiContent
 // Small markdown renderer: **bold**, `code`, "- " / "* " bullets, "1. " lists, "#" headings.
 export function AiRichText({ text }: { text: string }) {
   const inline = (s: string) =>
-    s.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((p, j) => {
+    s.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]\n]+\]\(https:\/\/[^\s)]+\))/g).map((p, j) => {
+      const link = p.match(/^\[([^\]]+)\]\((https:\/\/[^\s)]+)\)$/);
+      if (link) return <a key={j} href={link[2]} target="_blank" rel="noopener noreferrer" className="text-brand underline underline-offset-2">{link[1]}</a>;
       if (p.length > 4 && p.startsWith('**') && p.endsWith('**')) return <strong key={j}>{p.slice(2, -2)}</strong>;
       if (p.length > 2 && p.startsWith('`') && p.endsWith('`')) return <code key={j} className="px-1 rounded-md bg-tint text-[0.92em]" >{p.slice(1, -1)}</code>;
       return <React.Fragment key={j}>{p}</React.Fragment>;
@@ -179,6 +182,9 @@ export function AiAssistantPanel({ t, language, toolsRef }: {
   const addUi = (item: AiUi) => setUi(u => [...u, item]);
   const patchUi = (id: number, patch: Partial<AiUi>) => setUi(u => u.map(x => (x.id === id ? ({ ...x, ...patch } as AiUi) : x)));
 
+  // What the user typed: only a link from here may be opened on an unknown site.
+  const hist = () => __aiChat.history.filter(c => c.role === 'user').flatMap(c => c.parts.map(p => typeof p.text === 'string' ? p.text : ''));
+
   const execTool = async (name: string, args: any): Promise<{ result: any; touched: boolean }> => {
     const tb = toolsRef.current;
     if (!tb) return { result: { ok: false, error: 'Tools are not ready.' }, touched: false };
@@ -206,7 +212,7 @@ export function AiAssistantPanel({ t, language, toolsRef }: {
     const id = nid();
     addUi({ id, kind: 'tool', label: tb.label(name, args), state: 'running' });
     try {
-      const r = await tb.read(name, args);
+      const r = await tb.read(name, args, hist().join('\n'));
       patchUi(id, { state: r?.ok === false ? 'error' : 'done' });
       return { result: aiCapResult(r), touched: true };
     } catch {
@@ -234,7 +240,7 @@ export function AiAssistantPanel({ t, language, toolsRef }: {
     abortRef.current = ctrl;
     stoppedRef.current = false;
     let completed = false;
-    let touched = false;
+    let touched = false, checked = false, given: string[] = [];
     let timedOut = false;
 
     try {
@@ -264,19 +270,27 @@ export function AiAssistantPanel({ t, language, toolsRef }: {
         const reply = String(data.text || '').trim();
 
         if (!calls.length) {
+          // Amounts that no record gave are sent back once before anything is shown.
+          const strange = given.length && !checked ? strangeFigures(reply, [...given, text]) : [];
+          if (strange.length) {
+            checked = true;
+            hist.push({ role: 'user', parts: [{ text: `[Automatic check by the app, not the user] These figures in your answer are in no tool result: ${strange.slice(0, 12).join(', ')}. Write the whole answer again with the exact figures from the tool results; leave out any figure you cannot find there. Same language and script. Do not mention this check.` }] });
+            continue;
+          }
           addUi({ id: nid(), kind: 'ai', text: reply || t("Done.", "হয়ে গেছে।") });
           completed = true;
           return;
         }
         if (reply) addUi({ id: nid(), kind: 'ai', text: reply });
 
-        const responses: AiPart[] = [];
-        for (const p of calls) {
-          const { name, args, id } = p.functionCall;
-          const out = await execTool(String(name), args || {});
-          if (out.touched) touched = true;
-          responses.push({ functionResponse: { name, ...(id ? { id } : {}), response: out.result && typeof out.result === 'object' && !Array.isArray(out.result) ? out.result : { result: out.result } } });
-        }
+        const answer = (p: AiPart, result: any): AiPart => ({ functionResponse: { name: p.functionCall.name, ...(p.functionCall.id ? { id: p.functionCall.id } : {}), response: result && typeof result === 'object' && !Array.isArray(result) ? result : { result } } });
+        // Reading can happen side by side; changes wait for the user, one at a time.
+        const responses: AiPart[] = new Array(calls.length);
+        const run = async (i: number) => { const p = calls[i], out = await execTool(String(p.functionCall.name), p.functionCall.args || {}); if (out.touched) touched = true; responses[i] = answer(p, out.result); };
+        const writes = calls.map((p, i) => toolsRef.current?.isWrite(String(p.functionCall.name)) ? i : -1).filter(i => i >= 0);
+        await Promise.all(calls.map((_, i) => writes.includes(i) ? null : run(i)));
+        for (const i of writes) await run(i);
+        given = [...given, ...responses.map(r => JSON.stringify(r.functionResponse?.response ?? ''))];
         hist.push({ role: 'user', parts: responses });
       }
       addUi({ id: nid(), kind: 'ai', text: t("I stopped because this needed too many steps. Please ask a smaller question.", "অনেক ধাপ লাগছিল তাই থেমে গেছি। ছোট করে প্রশ্ন করুন।") });
@@ -324,15 +338,19 @@ export function AiAssistantPanel({ t, language, toolsRef }: {
     },
     {
       icon: <Icon name="stock" />, label: t("Low stock and expiry", "কম স্টক ও মেয়াদ"),
-      prompt: t("Which medicines are out of stock, low, or expiring soon? Give me a short reorder priority list.", "কোন ওষুধ শেষ, কম আছে বা শিগগির মেয়াদ শেষ হবে? অর্ডারের একটা ছোট অগ্রাধিকার তালিকা দাও।")
+      prompt: t("What should I order now, and which medicines expire soon? Keep it short.", "এখন কোন কোন ওষুধ অর্ডার করা দরকার, আর কোনগুলোর মেয়াদ শিগগির শেষ হবে? ছোট করে বলো।")
     },
     {
-      icon: <Icon name="chart" />, label: t("Sales this week", "এই সপ্তাহের বিক্রয়"),
-      prompt: t("Summarize the last 7 days of sales, with the best-selling medicines.", "গত ৭ দিনের বিক্রয় আর সবচেয়ে বেশি বিক্রি হওয়া ওষুধের সারাংশ দাও।")
+      icon: <Icon name="chart" />, label: t("How is the shop doing?", "দোকান কেমন চলছে?"),
+      prompt: t("How is the shop doing this month compared with before? Sales, expenses, net profit, and what I should look at.", "এই মাসে দোকান কেমন চলছে, আগের তুলনায়? বিক্রয়, খরচ, নিট লাভ, আর কোন দিকে নজর দেওয়া দরকার বলো।")
     },
     {
       icon: <Icon name="users" />, label: t("Who owes the most?", "কার কাছে সবচেয়ে বেশি বাকি?"),
       prompt: t("Who has the highest outstanding due? Show the top 10.", "সবচেয়ে বেশি বাকি কার কাছে? শীর্ষ ১০ জন দেখাও।")
+    },
+    {
+      icon: <Icon name="file" />, label: t("Today's medicine and health news", "আজকের ওষুধ ও স্বাস্থ্যের খবর"),
+      prompt: t("What is the newest medicine and health news in Bangladesh? Tell me what matters for a pharmacy, with sources.", "বাংলাদেশে ওষুধ আর স্বাস্থ্যের নতুন খবর কী? ফার্মেসির জন্য যা জরুরি সেটা সূত্রসহ বলো।")
     },
   ];
 
@@ -389,7 +407,7 @@ export function AiAssistantPanel({ t, language, toolsRef }: {
               </div>
               <div className="text-lg font-medium mb-1">{t("How can I help?", "কীভাবে সাহায্য করতে পারি?")}</div>
               <div className={`text-sm mb-6 ${muted}`}>
-                {t("Ask about medicines, stock, sales or dues, or let me check your data for problems.", "ওষুধ, স্টক, বিক্রয় বা বাকি নিয়ে জিজ্ঞাসা করুন, অথবা ডেটায় সমস্যা আছে কিনা আমাকে দেখতে দিন।")}
+                {t("Ask about the shop, medicines, how to use this website, or the news outside.", "দোকানের হিসাব, ওষুধ, ওয়েবসাইট চালানোর নিয়ম, বা বাইরের খবর, যা দরকার জিজ্ঞাসা করুন।")}
               </div>
               <div className="w-full space-y-2">
                 {suggestions.map(s => (
