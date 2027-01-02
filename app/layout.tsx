@@ -59,11 +59,8 @@ export default function RootLayout({
         {children}
         <Script id="service-worker" strategy="afterInteractive">
           {`
-            if ('serviceWorker' in navigator) {
-              window.addEventListener('load', function() {
-                navigator.serviceWorker.register('/sw.js');
-              });
-            }
+            // This script can run after the page's load event, so it must not wait for that event.
+            if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function () {});
           `}
         </Script>
       </body>
