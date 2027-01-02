@@ -27,7 +27,7 @@ const Big = ({ label, value, look = '', children }: { label: string; value: stri
 );
 
 export default function Analytics({ shop }: { shop: Shop }) {
-  const { t, checkShouldRenderTabOption, currencySymbol, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, computedYearlySalesAmount, computedYearlyPurchaseAmount, computedYearlyProfitAmount, purchaseList, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, dueList, computedDailyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, activeThreshold, expiredMedicines, expiringSoonMedicines, countStockByCategory, navigateTab } = shop;
+  const { t, checkShouldRenderTabOption, currencySymbol, computedDailySalesAmount, weeklySalesData, computedMonthlySalesAmount, computedYearlySalesAmount, computedYearlyPurchaseAmount, computedYearlyProfitAmount, purchaseList, invoices, computedDailyProfitAmount, computedMonthlyProfitAmount, dueList, computedDailyDueCollection, computedMonthlyDueCollection, computedDailyDue, computedMonthlyDue, computedDailyPurchaseAmount, totalStockValue, lowStockMedicines, stockOutMedicines, activeThreshold, expiredMedicines, expiringSoonMedicines, countStockByCategory, navigateTab } = shop;
   const may = checkShouldRenderTabOption, dayNow = shopDay();
   const tk = (n: number) => `${currencySymbol}${Math.round(n).toLocaleString('en-IN')}`;
 
@@ -124,10 +124,12 @@ export default function Analytics({ shop }: { shop: Shop }) {
         </section>
       )}
 
-      <div className="grid sm:grid-cols-3 gap-4 mt-3">
+      <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-4 mt-3">
         {may('monthly_sale_view') && <Big label={t('Monthly sales', 'মাসিক বিক্রয়')} value={tk(computedMonthlySalesAmount)}><Change now={computedMonthlySalesAmount} before={lastMonthSales} note={t('vs last month', 'গত মাসের তুলনায়')} /></Big>}
         {may('daily_profit_view') && <Big label={t("Today's profit", 'আজকের লাভ')} value={tk(computedDailyProfitAmount)}><span className="text-[13px] text-mute tnum">{computedDailySalesAmount > 0 ? ((computedDailyProfitAmount / computedDailySalesAmount) * 100).toFixed(1) : 0}% {t('of sales', 'বিক্রয়ের')}</span></Big>}
-        {may('due_list_view') && <Big label={t('Outstanding due', 'মোট বাকি')} value={tk(totalDue)} look={totalDue > 0 ? 'text-bad' : ''}><button type="button" onClick={() => navigateTab('due_list')} className="flex items-center gap-1.5 text-[13px] text-mute hover:text-ink">{dueList.length} {t('customers', 'জন গ্রাহক')} · {t('collected today', 'আজ আদায়')} <span className="text-ink font-semibold tnum">{tk(computedDailyDueCollection)}</span></button></Big>}
+        {may('due_list_view') && <Big label={t('Outstanding due', 'মোট বাকি')} value={tk(totalDue)} look={totalDue > 0 ? 'text-bad' : ''}><button type="button" onClick={() => navigateTab('due_list')} className="flex items-center gap-1.5 text-[13px] text-mute hover:text-ink">{dueList.length} {t('customers', 'জন গ্রাহক')}</button></Big>}
+        {/* Money for old bills: those bills were counted as sales on the day they were made, so this is never part of sales. */}
+        {may('daily_due_collection_view') && <Big label={t("Today's due collection", 'আজকের বাকি আদায়')} value={tk(computedDailyDueCollection)}><button type="button" disabled={!may('due_collection_view')} onClick={() => navigateTab('due_collection')} className="text-[13px] text-mute enabled:hover:text-ink">{t('This month', 'এই মাসে')}: <span className="text-ink font-semibold tnum">{tk(computedMonthlyDueCollection)}</span></button></Big>}
       </div>
 
       {(may('yearly_sales_view') || may('yearly_purchase_view') || may('yearly_profit_view')) && (
